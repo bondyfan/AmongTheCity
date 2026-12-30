@@ -24,6 +24,7 @@ import { pointInPolygon } from './geo.js';
 import { at, box, part, drum, post, bar } from './propkit.js';
 import { isTamTam } from './liege/carre-site.js';
 import { isEpee } from './epee/site.js';
+import { terraceDetail } from './street-details/pavement.js';
 
 const EAT = new Set(['cafe', 'restaurant', 'pub', 'bar', 'ice_cream', 'coffee', 'pastry',
   'confectionery', 'tea', 'biergarten']);
@@ -75,13 +76,13 @@ function parasol(sink, x, y, z, h, col, hexA, hexB) {
   }
 }
 
-/** Every eating place this chunk owns, as [x, z, seed]. */
+/** Every eating place this chunk owns, as [x, z, trade]. */
 function venuesOf(cell, key, chunkOf) {
   const out = [];
   for (const v of cell.venues ?? []) {
     const p = v.p?.[0];
     if (v.n === 'Prostě Bar' && p?.[0] === 1174.9 && p[1] === -523.1) continue;
-    if (p && EAT.has(v.t) && chunkOf(p[0], p[1]) === key) out.push([p[0], p[1]]);
+    if (p && EAT.has(v.t) && chunkOf(p[0], p[1]) === key) out.push([p[0], p[1], v.t]);
   }
   for (const f of cell.buildings ?? []) {
     if (!f.u || !EAT.has(f.u) || !f.o?.length) continue;
@@ -89,7 +90,7 @@ function venuesOf(cell, key, chunkOf) {
     let sx = 0, sz = 0;
     for (const q of f.o) { sx += q[0]; sz += q[1]; }
     const x = sx / f.o.length, z = sz / f.o.length;
-    if (chunkOf(x, z) === key) out.push([x, z]);
+    if (chunkOf(x, z) === key) out.push([x, z, f.u]);
   }
   return out;
 }
@@ -176,10 +177,11 @@ export function terracePlan(cell, x, z, seed, blocked) {
  * @param blocked (x, z, margin) => on a carriageway
  * @param chunkOf (x, z) => chunk key
  */
-export function terracesInto(sink, cell, key, stand, col, rnd, blocked, chunkOf) {
+export function terracesInto(sink, cell, key, stand, col, rnd, blocked, chunkOf, floor=null) {
   if (!stand) return 0;
   let n = 0;
-  for (const [x, z] of venuesOf(cell, key, chunkOf)) {
+  const details=[];
+  for (const [x, z, trade] of venuesOf(cell, key, chunkOf)) {
     const plan = terracePlan(cell, x, z, rnd(x, z, 0), blocked);
     if (!plan) continue;
     const { spots, fx, fz } = plan;
@@ -208,6 +210,7 @@ export function terracesInto(sink, cell, key, stand, col, rnd, blocked, chunkOf)
     const ux = (m[0] + m2[0]) / 2 + fz * 0.42, uz = (m[1] + m2[1]) / 2 - fx * 0.42;
     const k = (rnd(x, z, 3) * CANOPY.length) | 0;
     parasol(sink, ux, stand.heightAt(ux, uz), uz, hA, col, CANOPY[k], rnd(x, z, 4) < 0.5 ? CANOPY[0] : CANOPY[k]);
+    if (floor && details.length<3) terraceDetail(sink,cell,stand,col,plan,x,z,trade,floor,details);
     n++;
   }
   return n;

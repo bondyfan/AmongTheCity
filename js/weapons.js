@@ -377,6 +377,7 @@ export class Weapons {
       if (this.blastIds.size>512) this.blastIds.delete(this.blastIds.values().next().value);
     }
     ctx?.peds?.panic?.(x, z, r * 5);
+    ctx?.peds?.reactions?.event('blast',x,z,Math.min(48,r*5),y);
 
     // …and only now, with the world already changed, tell the network. A
     // subscriber that throws is a bug in the subscriber, not a reason for the

@@ -1,5 +1,40 @@
 /* Keep the map and its route together, and leave the middle free for the road. */
 #hud-help, #controls-hint { display: none; }
+#vehicle-suspicion {
+  display: flex;
+  justify-content: space-between;
+  width: 132px;
+  padding: 0 0 7px;
+  position: relative;
+  color: var(--sem-warn);
+  font: 700 12px/1.1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px #010611, 0 0 6px #010611;
+}
+#vehicle-suspicion.high { color: var(--sem-bad); }
+#vehicle-suspicion::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  border-radius: 2px;
+  box-shadow: 0 1px 4px #010611a0;
+  background: linear-gradient(to right, currentColor var(--level), var(--hud-glass) var(--level));
+}
+.mobile #vehicle-suspicion { width: 94px; font-size: 11px; }
+/* Leave the same gap below the status stack with and without stars. */
+html:not(.mobile) body:has(#hud:not(.hidden) #vehicle-suspicion:not(.hidden)) #atc-gear,
+#hud:has(#vehicle-suspicion:not(.hidden)) > .atc-fullscreen { margin-top: 26px; }
+/* The dispatch notice follows the same two rows as the controls. Both
+   can be visible if the driver was already wanted for another offence. */
+body:not(.car-puzzle) #hud:not(.hidden):not(:has(> .atc-win-low)) ~ #toasts {
+  margin-top: calc(var(--stars-offset, 0px) + var(--suspicion-offset, 0px));
+}
+#hud:has(#wanted:not(.hidden)) ~ #toasts { --stars-offset: 22px; }
+#hud:has(#vehicle-suspicion:not(.hidden)) ~ #toasts { --suspicion-offset: 26px; }
+@media (min-height: 591px) {
+  #hud:has(#vehicle-suspicion:not(.hidden)) .atc-win-low { margin-top: 26px; }
+}
 .atc-net-row:has(.atc-net-net.atc-net-hide):not(:has(.atc-friend-hud:not([hidden]))) { display: none; }
 html:not(.mobile) {
   --radar-size: clamp(134px, min(22vh, 15vw), 182px);

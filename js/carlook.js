@@ -78,7 +78,11 @@ const TRUCK = [
 ];
 const BUS = [[0xb5271f, 6, 'red'], [0x9a2822, 2, 'red'], [0xd8d5ce, 1, 'white']];
 const TROLLEY = [[0xb5271f, 2, 'red'], [0x9a2822, 1, 'red']];
-const POOLS = { bmw: PREMIUM, mercedes: PREMIUM, tesla: TESLA, roadster: ROADSTER, van: VAN, truck: TRUCK, semi: TRUCK, bus: BUS, trolleybus: TROLLEY };
+export const SILVIA_PEARL = 0x078a98;
+const SILVIA = [[SILVIA_PEARL, 1, 'bright']];
+export const RX7_WINE = 0xc0183b;
+const RX7 = [[RX7_WINE, 1, 'red']];
+const POOLS = { silvia: SILVIA, bmw: PREMIUM, mercedes: PREMIUM, tesla: TESLA, roadster: ROADSTER, van: VAN, truck: TRUCK, semi: TRUCK, bus: BUS, trolleybus: TROLLEY, rx7: RX7 };
 const cumulative = (pool) => { let s = 0; const c = pool.map((e) => (s += e[1])); return { pool, c, s }; };
 const _cum = new Map();
 function poolFor(kind) {
@@ -96,7 +100,7 @@ export function pickColor(kind, r) {
   return pool[lo][0];
 }
 const _family = new Map();
-for (const p of [FLEET, PREMIUM, TESLA, ROADSTER, VAN, TRUCK, BUS, TROLLEY]) for (const e of p) if (!_family.has(e[0])) _family.set(e[0], e[2]);
+for (const p of [SILVIA, FLEET, PREMIUM, TESLA, ROADSTER, VAN, TRUCK, BUS, TROLLEY, RX7]) for (const e of p) if (!_family.has(e[0])) _family.set(e[0], e[2]);
 /** 'silver' | 'grey' | 'white' | 'black' | 'blue' | 'red' | 'brown' | 'beige' | 'green' | 'bright' | 'gold' | 'pink' | 'other' */
 export const colorFamily = (hex) => _family.get(hex) ?? 'other';
 
@@ -125,6 +129,7 @@ const CLASS = { bmw: 'premium', mercedes: 'premium', tesla: 'tesla', roadster: '
 const below = (r, c) => { let i = 0; while (i < c.length && r >= c[i]) i++; return i; };
 /** The look byte of a car of `kind` born from `seed`. */
 export function lookFromSeed(kind, seed) {
+  if (kind === 'rx7' || kind === 'silvia') return packLook(FINISH.GLOSS, 0, seed & 7, false);
   const o = ODDS[CLASS[kind] ?? 'car'];
   const finish = below(draw(seed, 11), o.fin);
   let dirt = below(draw(seed, 12), o.dirt);

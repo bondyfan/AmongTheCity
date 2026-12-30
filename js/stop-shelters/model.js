@@ -4,7 +4,7 @@ import { slabBounds } from './platforms.js';
 
 // The open side (+v) faces traffic. Everything below the roof comes from
 // this one plan, including glass contacts, model detail and street panels.
-function layout(p) {
+export function layout(p) {
   const half=p.w/2, deep=p.d/2, H=p.height;
   const walls=[], benches=[], posts=[];
   const n=p.wide ? Math.max(1,Math.round(p.w/10)) : Math.max(1,Math.round(p.w/5));
@@ -156,10 +156,13 @@ export const stopModel={
 
 // Use the street atlas for transmission, the second face and sky glints.
 // Neither the roof nor the benches create their own draw calls.
-export function stopPanels(deco,f,stand) {
+export function stopPanels(deco,f,stand,seat=null) {
   const p=f._stopShelter, F=new Frame(null,p.x,p.z,p.nx,p.nz);
-  const {half,walls}=layout(p);
+  const {half,walls,benches}=layout(p);
   const {at,y}=levels(p,F,stand);
+  if (seat) for (const {u,v,w} of benches) {
+    if (w>=1.94) seat(...F.xz(u,v),at(u,v)+.52,Math.atan2(p.nx,p.nz),w/2);
+  }
   const panel=(name,u,v,h,w,d,dir,back=null)=>{
     const [x,z]=F.xz(u,v);
     deco.panel(name,x,h,z,w,d,...F.dir(...dir),back);

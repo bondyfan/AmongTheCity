@@ -27,7 +27,7 @@ const MAHE = region().id === 'mahe';
 import * as THREE from 'three';
 import { crewOf, roleCrew } from './carcrew.js';
 import { fallenDriver } from './characters/fallen-driver.js';
-import { carShape, attachCabin, cabinTrimMat } from './vehicles.js';
+import { carShape, attachCabin, detachCabin, cabinTrimMat } from './vehicles.js';
 import { bodyMatFor } from './carbodymat.js';
 import { setCarState } from './carmesh.js';
 
@@ -141,6 +141,7 @@ function build(car, seat) {
   hold.position.set(-spec.side * spec.hingeX, 0, -spec.zF);
   pivot.add(hold);
   const leaf = new THREE.Mesh(st.body.geometry, bodyMatFor(st.key, st.hex, st.decal, st.lit, false, spec.leaf));
+  leaf.finishSource = st.body;
   leaf.castShadow = false; leaf.receiveShadow = true;
   leaf.renderOrder = st.body.renderOrder;
   const card = new THREE.Mesh(cardGeo(spec), cabinTrimMat);
@@ -151,23 +152,25 @@ function build(car, seat) {
   // the hole, and the leaf's own lamps-on / lamps-off twin (carmesh.js setCarState)
   st.door = spec.hole; st.leaf = leaf; st.leafDoor = spec.leaf;
   setCarState(group, st.lit, st.brake);
-  // The cabin the hole looks into. Put in here so that it is there on the
-  // very frame the hole appears, and taken out by whoever owns cabins (main.js
-  // fpCabin, which keeps it for as long as a door is open or the driver's eyes
-  // are in use).
+  // A door left open keeps the cabin even after the player releases it.
   const cab = attachCabin(car);
   const mine = cab?.userData.doorCards?.[spec.side > 0 ? 1 : 0] ?? null;
   if (mine) mine.visible = false;
   const restoreStrip = moveWindowStrip(cab?.userData.seals, spec.side, hold);
-  return { seat, spec, pivot, leaf, cabCard: mine, restoreStrip, k: 0 };
+  const restoreMarkings = group.userData.moveDoorMarkings?.(spec, hold);
+  const removed = () => { drop(car); detachCabin(car); };
+  group.addEventListener('removed', removed);
+  return { seat, spec, pivot, leaf, cabCard: mine, restoreStrip, restoreMarkings, removed, k: 0 };
 }
 
 function drop(car) {
   const d = car._door, group = car.mesh, st = group?.userData?.carState;
   car._door = null;
   if (!d) return;
+  group.removeEventListener('removed', d.removed);
   d.pivot.parent?.remove(d.pivot);
   d.restoreStrip?.();
+  d.restoreMarkings?.();
   if (d.cabCard) d.cabCard.visible = true;
   if (st) {
     st.door = null; st.leaf = null; st.leafDoor = null;

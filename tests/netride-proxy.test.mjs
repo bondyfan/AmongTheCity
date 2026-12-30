@@ -314,24 +314,26 @@ for (const [kd, creep] of [['octavia', 0], ['octavia', 1.5], ['tesla', 0], ['roa
   });
 }
 
-test('Grand Picasso passengers can enter and leave all six seats, including the centre seat', () => {
-  for (let seat=1; seat<7; seat++) {
-    const s = session('picasso');
-    try {
-      for (let i=1; i<seat; i++) s.rides.observe('rider'+i, { k:'car', st:i, ho:DRIVER });
-      assert.equal(s.rides.seatFor(s.car),seat);
-      assert.ok(s.player.boardVehicle(s.car,seat));
-      assert.ok(s.run(15,()=>s.player.inCar===s.car), 'boarding seat '+seat);
-      assert.equal(s.player.seat,seat);
-      assert.ok(inside(s.player.mesh,s.car.mesh));
-      if (seat===6) assert.equal(s.player.mesh.position.x,0);
-      assert.ok(s.player.beginExit());
-      assert.ok(s.run(5,()=>!s.player.exiting && !s.player.doorAnim));
-      assert.ok(Math.abs(s.player.pos.x-s.car.x)>s.car.wid/2);
-      assert.ok(!s.car.seats[seat]);
-    } finally { s.ghosts.dispose(); }
-  }
-});
+for (const [kd,last] of [['picasso',6]]) {
+  test(kd+' passengers can enter and leave every seat, including the centre seat', () => {
+    for (let seat=1; seat<=last; seat++) {
+      const s = session(kd);
+      try {
+        for (let i=1; i<seat; i++) s.rides.observe('rider'+i, { k:'car', st:i, ho:DRIVER });
+        assert.equal(s.rides.seatFor(s.car),seat);
+        assert.ok(s.player.boardVehicle(s.car,seat));
+        assert.ok(s.run(15,()=>s.player.inCar===s.car), 'boarding seat '+seat);
+        assert.equal(s.player.seat,seat);
+        assert.ok(inside(s.player.mesh,s.car.mesh));
+        if (seat===last) assert.equal(s.player.mesh.position.x,0);
+        assert.ok(s.player.beginExit());
+        assert.ok(s.run(5,()=>!s.player.exiting && !s.player.doorAnim));
+        assert.ok(Math.abs(s.player.pos.x-s.car.x)>s.car.wid/2);
+        assert.ok(!s.car.seats[seat]);
+      } finally { s.ghosts.dispose(); }
+    }
+  });
+}
 
 test('a two-seater with its passenger seat taken is full, and says who has it', () => {
   const s = session('roadster');

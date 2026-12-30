@@ -10,8 +10,10 @@ import { packSoles, packTyres } from './contact-shadows.js';
 import { ProbeGrid } from './gi-grid.js';
 import { spruceBoughs } from './spruce.js';
 import { SeatImages } from './seats.js';
+import { packResponseCabin, RESPONSE_DETAIL_SQ } from './response-cabin.js';
 import { Woodland } from './woodland.js';
 import { PendingGround } from './pending-ground.js';
+import { Cemeteries } from '../cemetery/view.js';
 import { HillView } from '../kuneticka/horizon.js';
 import { hasMeadowBed } from '../meadow-bed.js';
 import { streetInstance } from './street-instance.js';
@@ -26,10 +28,12 @@ import { CloudVolumes } from './cloud-volumes.js';
 import { packCruise } from './cruise-clouds.js';
 import * as T from 'three';
 import { carBodyData } from '../carbody-data.js';
+import { SILVIA_PEARL } from '../carlook.js';
 import { distantTree, treeInstance, packGrove, groveValid } from './trees.js';
 import { geometryBuffers, upload } from './geometry.js';
 import { sceneBuffers } from './scene-buffers.js';
 import { walkerLod } from './walker-lod.js';
+import { fittedGeometry } from './activewear.js';
 import { CROWD_MIN, crowdDensity } from '../characters/crowd-lod.js';
 import { writeProduct, writeRect, writeGlass } from './scene-instances.js';
 import { collectTreePool } from './tree-views.js';
@@ -49,6 +53,7 @@ export const STRIDE = 40;
 const model = new T.Matrix4(), local = new T.Matrix4(), bind = new T.Matrix4();
 const identity = new T.Matrix4(), zero = new T.Vector3();
 const white = new T.Color();
+const pearl = new T.Color(SILVIA_PEARL).toArray(new Float32Array(3));
 const spriteSize = new T.Vector3(), spritePoint = new T.Vector3(), spin = new T.Quaternion();
 const forward = new T.Vector3(0,0,1);
 const matrixAt = T.InstancedMesh.prototype.getMatrixAt;
@@ -81,6 +86,7 @@ export class SceneDraws {
   lenses = new VehicleLenses();
   woodland = new Woodland();
   pendingGround = new PendingGround();
+  cemeteries = new Cemeteries();
   hill = new HillView();
   cloudBounds = new T.Sphere();
   volumes = new CloudVolumes();
@@ -288,6 +294,12 @@ export class SceneDraws {
     }
     collectRainPools(this,device,cache,world,camera,climate);
     this.pendingGround.update(world,camera.position);
+    this.cemeteries.update(world,camera.position,settings);
+    for (const m of this.cemeteries.meshes) {
+      const visible=this.cameraView.intersectsObject(m);
+      const shadow=this.refreshShadow && m.castShadow && this.shadowView.intersectsObject(m);
+      if (visible || shadow) this.collect(device,cache,m,m.geometry,m.material,null,camera,visible,shadow);
+    }
     const hill=this.hill.visible(world,camera,this.cameraView,sky,climate);
     if (hill) this.collect(device,cache,hill,hill.geometry,hill.material,null,camera,true,false);
     for (const m of this.pendingGround.meshes.values()) if (this.cameraView.intersectsObject(m))
@@ -333,12 +345,16 @@ export class SceneDraws {
 
   collect(device, cache, o, g, m, group, camera, visible, shadow, indirect=false, mirror=0) {
     if (!m?.visible || !supported(m)) return;
+    // A flat still uses its deformed geometry until it is repaired.
+    if (o.rimGeometry && !o.userData.rubber) g = o.rimGeometry;
     if (o.hgDetail) {
       o.hgMotion = visible ? o.hgDetail(camera) : null;
       if (o.hgMotion) g = o.hgMotion.geometry;
     }
     if (o.hgFace && visible) g = o.hgFace(g,camera);
     if (o.hgCut) g = o.hgCut(g);
+    const sports = !this.bare && (o.streetClothes ?? o.instanceColor?.clothes?.[0])?.activewear;
+    if (sports) g = fittedGeometry(g, o.geometry.userData.hgLevel, sports);
     const base = g;
     if (visible && this.nearModels.enabled) g = this.nearModels.geometry(o, g);
     const start = Math.max(group?.start ?? 0,g.drawRange.start);
@@ -353,6 +369,7 @@ export class SceneDraws {
     const draw = { buffers, material:m, start, size:end-start, first, count, order:o.renderOrder, blocks:null, kind:-1,
       facade:undefined, retained:undefined, leaves:undefined, boughs:undefined, crown:undefined,
       distance:(pos[12]-eye.x)**2 + (pos[13]-eye.y)**2 + (pos[14]-eye.z)**2 };
+    if (g.userData?.responseBaseCount && draw.distance>RESPONSE_DETAIL_SQ) draw.size=g.userData.responseBaseCount;
     if (o.userData.treePool) {
       const views=1+Number(shadow)+Number(indirect)+(mirror ? this.windows.active.length : 0);
       this.instances=reserve(this.instances,(first+count*views)*STRIDE);
@@ -657,7 +674,7 @@ export class SceneDraws {
     out[k+25] = m.metalness ?? 0;
     out[k+26] = m.alphaTest || 0;
     // Inland water also has a surf attribute. It encodes the bank, not paving.
-    out[k+27] = m.userData.woodland || (m.name === 'Inland water' ? 4 : a.cfx ? 2 : m.userData.orthoDetail ? 11 :
+    out[k+27] = m.userData.burial || m.userData.woodland || (m.name === 'Inland water' ? 4 : a.cfx ? 2 : m.userData.orthoDetail ? 11 :
       m.userData.streetSurface || a.surf ? 3 : (m.isMeshBasicMaterial || o.isSprite) ? 1 : 0);
     if (this.photoGround && m.userData.farPhoto) out[k+27]=11;
     // The ground pass supplies its own roughness. Use the spare float
@@ -713,7 +730,7 @@ export class SceneDraws {
       // their cut and dye data immediately after the skeleton.
       out[k+27] = GARMENT;
       out[k+23] = -this.boneCount / 16;
-      const rows = garment;
+      const rows = g.userData.activewear ? garment.activewear.rows : garment;
       this.bones = reserve(this.bones, this.boneCount + rows.length);
       this.bones.set(rows, this.boneCount);
       this.boneCount += rows.length;
@@ -760,17 +777,32 @@ export class SceneDraws {
       out.set([u.phase.value,u.amount.value,u.seconds.value,u.speed.value],k+20);
       out.set([u.reach.value,u.halfWidth.value,u.normalIn.value.z,u.base.value],k+28);
     } else if (a.cfx) {
-      const state = carBodyData.get(m);
-      out[k+20] = paint ? +(paint.getW(i)>=1.5) : state?.lit ?? 0;
+      // The armoured shell has a shared material. Its donor still owns
+      // the per-car brake, lamp and crew state under the hidden group.
+      const response = g.userData.responseCabin;
+      const part = g.userData.tankPart;
+      const donor = response || part==='hull';
+      const state = donor ? o.parent?.parent?.userData.carState : carBodyData.get(m);
+      // 0 off, 1 automatic, 2 full lamps even in daylight. Keep the
+      // occupancy and brake bits independent of the driver's switch.
+      const manual = donor ? state?.body?.userData.headlights : o.userData.headlights;
+      out[k+20] = paint ? paint.getW(i) >> 1 : manual == null ? state?.lit ?? 0 : manual ? 2 : 0;
       out[k+21] = state?.brake ?? 0;
       out[k+22] = a.iLook?.getX(i) ?? m.clearcoat ?? 1;
-      if (this.dark && out[k+20]>.5) this.lenses.collect(g,out,k,out[k+21],this.tails);
-      carShade(this.carShades,g,out,k);
+      // Body vertices use their own decal UVs. Reuse the free matrix
+      // coefficient for the angle-sensitive colour of this paint.
+      out[k+37] = !donor && !part && out[k+16] === pearl[0] &&
+        out[k+17] === pearl[1] && out[k+18] === pearl[2] ? 1 : 0;
+      if (this.dark && (out[k+20] || (manual === false && out[k+21])))
+        this.lenses.collect(g,out,k,out[k+21],this.tails);
+      if (!part || part==='hull') carShade(this.carShades,g,out,k);
       const cab = m.userData.glassU;
-      if (cab?.uCabC && !paint) {
+      if (response) {
+        packResponseCabin(this,k,response,state,reserve);
+      } else if (cab?.uCabC && !paint) {
         const requested=this.seats.requested;
         const rows=cab.uCabP?.value;
-        const show=cab.uCabD.value.w>1.5 || (cab.uCabD.value.w>.5 && out[k+20]>.5);
+        const show=cab.uCabD.value.w>1.5 || (cab.uCabD.value.w>.5 && state?.lit);
         out[k+28]=show ? (rows?.x>=0 ? this.seats.row(rows.x) : -2) : -1;
         out[k+29]=this.seats.row(rows?.y);
         out[k+30]=Math.sign(cab.uCabW?.value?.x || -1);
@@ -791,7 +823,9 @@ export class SceneDraws {
         if (!visible || out[k+28]===-3 || !(Math.fround(cab.uCabC.value.w)>.5))
           this.seats.requested=requested;
       }
-      out[k+38] = state?.decal ? 0 : -1;
+      // Negative values leave the civilian decals off. The three rigid
+      // tank assemblies use their own local coordinates for the finish.
+      out[k+38] = part ? (part==='hull' ? -2 : part==='turret' ? -3 : -4) : state?.decal ? 0 : -1;
     } else if (contacts) {
       packSoles(out,k,contacts,i,m.uniforms.strength.value);
     } else if (a.chassis) {

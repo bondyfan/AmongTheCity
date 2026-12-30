@@ -1,6 +1,7 @@
 import { peopleReady } from '../../characters/avatars.js';
 import { lightKitchen } from './kitchen/lighting.js';
 import { updateRoom } from '../../roomlight.js';
+import { setCarLod } from '../../vehicles.js';
 import { downtown } from './downtown.js';
 import { paving } from './paving.js';
 
@@ -37,6 +38,26 @@ export function locations(ctx, extended = false, mobile = false) {
   const visit = { house: null, pos: camera.position };
   const previous = scene.onBeforeRender;
   const bubbles = new Map();
+  // The walker is still at the station. Borrow the existing near bodies and
+  // wheels for this synchronous camera draw, before the fleet fills its pools.
+  const promoted = new Set();
+  function restoreCars() {
+    for (const mesh of promoted) setCarLod(mesh,true);
+    promoted.clear();
+  }
+  function detailCars() {
+    const fleet = ctx.vehicles;
+    if (!fleet?.cars || fleet.forceLod) return;
+    const {x,z} = camera.position;
+    for (const car of fleet.cars) {
+      const {mesh} = car;
+      if (!mesh?.visible || !mesh.userData?.lod?.far_) continue;
+      if ((car.x-x)**2 + (car.z-z)**2 > 54**2) continue;
+      if (!promoted.size) queueMicrotask(restoreCars);
+      promoted.add(mesh);
+      setCarLod(mesh,false);
+    }
+  }
   let closed = false;
   if (!extended || !mobile) prepareCentre();
   // Chatter runs after the camera. Keep the actual NPCs, dialogue and
@@ -83,6 +104,7 @@ export function locations(ctx, extended = false, mobile = false) {
   }
   function dispose() {
     closed = true;
+    restoreCars();
     road?.dispose();
     centre?.release();
     if (scene.onBeforeRender === render) scene.onBeforeRender = previous;
@@ -94,6 +116,6 @@ export function locations(ctx, extended = false, mobile = false) {
     road?.dispose();
     centre?.releaseCentre();
   }
-  return { ready, interior, leave, dispose, prepareCentre, releaseCentre,
+  return { ready, interior, leave, dispose, prepareCentre, releaseCentre, detailCars,
     releaseJunction: () => centre?.release(), paving: road?.request };
 }

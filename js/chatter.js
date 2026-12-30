@@ -59,7 +59,7 @@
 // WebGL and no DOM anywhere in the process.
 // ==========================================================================
 
-import { CARJACK_LINES, BY_CAT, castFor, clipId } from './chatterlines.js';
+import { CARJACK_LINES, BY_CAT, BY_ID, castFor, clipId } from './chatterlines.js';
 import { SPEECH, dialoguesFor, fitsScene, inPardubice, sentenceId } from './chatter-dialogues.js';
 import { bodyArch, driverArch } from './driver-voice.js';
 import { PROP } from './pedprops.js';
@@ -147,6 +147,16 @@ const HOLD_BASE = 1.15, HOLD_CHAR = 0.052, HOLD_MAX = 4.6;
 const HEAD_Y = 1.75 * 0.9 + 0.34;    // = 1.915 m
 const CAR_Y = 1.28;                  // driver's window, over the left flank
 const HEADROOM = 0.34;               // clear air between hair and bubble tail
+
+// Only use recordings made by the actor already at the wheel.
+const protest = id => CARJACK_LINES.m1.find(l => l.id === id);
+const driverProtests = {
+  m1: [protest('carjack_moje_auto'), BY_ID.get('bump_hovado'), BY_ID.get('near_miss_ty_ses_blbej')],
+  m2: [BY_ID.get('bump_jeste_jednou'), BY_ID.get('bump_hovado'), BY_ID.get('near_miss_ty_ses_blbej')],
+  f1: [BY_ID.get('bump_no_dovolte'), BY_ID.get('driver_zblaznil'), BY_ID.get('near_miss_ty_ses_blbej')],
+  f2: [BY_ID.get('driver_zblaznil'), BY_ID.get('near_miss_ty_ses_blbej'), BY_ID.get('bump_no_dovolte')],
+};
+const driverAlarm = [protest('carjack_nechte_me'), BY_ID.get('near_miss_jezismarja')];
 
 // Where THIS person's bubble hangs. The constant above was written when every
 // citizen was 1.75 m; js/people.js now spans 1.63 to 1.78, and a fixed height
@@ -310,7 +320,8 @@ export class Chatter {
       u.t += dt;
 
       const m = u.ped ? u.ped.mesh : u.car?.mesh;
-      const gone = !m?.parent || u.ped?.dead || u.ped?.state === 'dead'
+      const gone = !m?.parent || (u.scene && u.scene !== m.parent) || u.car?.driver?.dead || u.ped?.dead || u.ped?.state === 'dead'
+        || (u.struck && u.car && !u.car.ai && !u.car.driverExit)
         || (u.ped?.state === 'rag' && !u.protest);
       if (gone) { u.ped?.talk?.(0); this._live.splice(i, 1); this.bubbles?.remove(u.key); continue; }
 
@@ -330,6 +341,15 @@ export class Chatter {
         u.y = m.position.y + CAR_Y;
       }
 
+      // Punch wind-up reserves the voice channel before the actual hit.
+      // Keep the bubble immediate. Give the grunt time to finish, but a
+      // continuous combo must not postpone the reply indefinitely.
+      if (u.driverVoice && (this._fightCd <= 0 || u.t >= 1.1)) {
+        const v = u.driverVoice;
+        u.driverVoice = null;
+        if (this.enabled && this.voiceOn && u.t < u.hold)
+          speakAt('v/' + clipId(u.id, v.cast), u.x, u.z, { vol: this.volume, rate: v.pitch });
+      }
       u.a = u.t < FADE_IN ? u.t / FADE_IN
         : u.t < FADE_IN + u.hold ? 1
         : 1 - (u.t - FADE_IN - u.hold) / FADE_OUT;
@@ -650,6 +670,18 @@ export class Chatter {
 
   // --------------------------------------------------------------- saying ----
 
+  // Local situational dialogue without a recorded clip. Keep the speaker,
+  // cooldowns, mouth movement and lifetime of an ordinary street reaction.
+  remark(ped, { id, text, mood }) {
+    if (!this.enabled || this.bubbles?.enabled === false || this._reactCd > 0 ||
+        this._busy(ped) || this._tooSoon(id) || !ped.mesh?.parent) return false;
+    this._cool(ped);
+    this._reactCd = REACT_CD;
+    const line = this._utter(ped, null, id, text, mood, null, this._hold(text), true);
+    line.scene = ped.mesh.parent; // stop tracking world coordinates once seated in a vehicle
+    return true;
+  }
+
   // Choose a line of `cat` this person is allowed to say, and say it. `h` makes
   // the choice deterministic (ambient); leaving it out picks at random, which
   // is right for reactions since the event itself was local anyway.
@@ -684,6 +716,38 @@ export class Chatter {
     return true;
   }
 
+  driverStrike(car, angry) {
+    if (!this.enabled || car.driver?.dead || (car._protestAt ?? -Infinity) > this._t) return;
+    const pid = car.ai.seed;
+    const v = voiceOf(pid, driverArch(car, pid));
+    const pool = angry ? driverProtests[v.cast] : driverAlarm;
+    const start = (hash32(pid, this._seq, S_LINE) >>> 0) % pool.length;
+    const line = this._oldest(pool, start) ?? pool[start];
+    this._clearCar(car);
+    const hold = this._hold(line.text);
+    car._protestAt = this._t + 5;
+    car._shoutAt = Math.max(car._shoutAt ?? 0, car._protestAt);
+    this._driverAt = Math.max(this._driverAt, this._t + DRIVER_CD);
+    this._reactCd = Math.max(this._reactCd, REACT_CD);
+    this._ambCd = Math.max(this._ambCd, hold);
+    // This local reaction may use clips outside the room's driver category.
+    const u = this._utter(null, car, line.id, line.text, line.mood, null, hold, true);
+    u.struck = true;
+    if (this.voiceOn) {
+      u.driverVoice = v;
+      preloadVoices(['v/' + clipId(u.id, v.cast)]);
+    }
+    return u;
+  }
+
+  _clearCar(car) {
+    for (let i = this._live.length - 1; car && i >= 0; i--) {
+      if (this._live[i].car !== car) continue;
+      this.bubbles?.remove(this._live[i].key);
+      this._live.splice(i, 1);
+    }
+  }
+
   // This protest belongs to the person leaving the seat, even during the
   // fall. It is local and is the only utterance allowed on a falling body.
   carjack(driver, car) {
@@ -697,11 +761,7 @@ export class Chatter {
     const line = this._oldest(pool, start);
     this._recentProtests.unshift(line.id);
     if (this._recentProtests.length > 3) this._recentProtests.pop();
-    for (let i = this._live.length - 1; car && i >= 0; i--) {
-      if (this._live[i].car !== car) continue;
-      this.bubbles?.remove(this._live[i].key);
-      this._live.splice(i, 1);
-    }
+    this._clearCar(car);
     this._reactCd = REACT_CD;
     const hold = this._hold(line.text);
     this._ambCd = Math.max(this._ambCd, hold);
@@ -828,7 +888,8 @@ export class Chatter {
     // whoever says it moves their mouth for as long as the line stands
     if (ped?.talk) ped.talk(FADE_IN + hold);
     else ped?.cit?.talk?.(FADE_IN + hold);
-    if (this.voiceOn && this._fightCd <= 0) {
+    if (ped) this.peds?.reactions?.line(ped,audioId,mood);
+    if (v && this.voiceOn && this._fightCd <= 0) {
       speakAt('v/' + clipId(audioId, v.cast), x, z,
         { vol: this.volume, rate: v.pitch });
     }

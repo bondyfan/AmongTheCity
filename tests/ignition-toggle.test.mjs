@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { bindIgnition, crankTime, ignitionHint, ignitionStep, releaseWheel, takeWheel, toggleIgnition } from '../js/ignition.js';
+import { toggleHeadlights } from '../js/car-lights.js';
 import { fill } from '../js/fuel.js';
 import { carMix, passengerAudio } from '../js/netcaraudio.js';
 import { CarVoices } from '../js/carvoices.js';
@@ -29,81 +30,107 @@ function running() {
   return car;
 }
 
-function controls(car, pump = false) {
-  const events = {}, edges = [];
+function controls(car, pump = null) {
+  const events = {}, edges = [], taps = [];
   let time;
   const target = { addEventListener(name, fn) { events[name] = fn; } };
-  const key = bindIgnition(target, () => car, () => pump, c => edges.push(toggleIgnition(c, time)));
+  const key = bindIgnition(target, () => car, () => pump, c => edges.push(toggleIgnition(c, time)),
+    c => { toggleHeadlights(c, 0); taps.push(c.headlights); });
   const send = (type, ms, extra) => {
     time = ms;
     events[type]({ code:'KeyF', timeStamp:ms, ...extra });
   };
-  return { key, edges, send, down:(...args)=>send('keydown',...args), up:(...args)=>send('keyup',...args) };
+  return { key, edges, taps, send, step:ms=>key.step(time=ms),
+    down:(...args)=>send('keydown',...args), up:(...args)=>send('keyup',...args) };
 }
 
-test('one press survives repeats past first firing, stop and a fresh restart', () => {
-  const car = seated(), { down, up, edges } = controls(car);
-  down(0);
-  down(100, { repeat:true });
+test('F acts once at 600 ms, never flashes, ignores repeats through firing and handles a late frame', () => {
+  const car = seated(), { down, up, step, taps, edges } = controls(car);
+  down(0); step(599);
+  assert.equal(car.ignition, 'off');
+  step(600);
+  assert.equal(car.ignition, 'cranking');
+  assert.equal(car.fireAt, 600 + crankTime(car.kind));
+  down(800,{ repeat:true });
   assert.equal(ignitionStep(car, car.fireAt), 'start');
-  down(1500, { repeat:true });
-  down(1600);
-  up(1700);
-  assert.equal(car.ignition, 'running');
-  assert.match(ignitionHint(car, true), /vypnout motor/);
-  down(1800);
-  down(2200, { repeat:true });
-  up(2300);
+  down(1600); step(2500); up(2510);
+  assert.match(ignitionHint(car, true), /Podrž.*vypnutí motoru/);
+  down(3000); up(3600);
   assert.equal(car.ignition, 'off');
   assert.equal(car.flare, 0);
   assert.equal(ignitionStep(car, 4000), undefined);
-  down(4100); up(4140);
-  down(4200); up(4300);
+  down(4100); step(4700); step(4800); up(5100);
   assert.deepEqual(edges, ['crank', 'stop', 'crank']);
-  assert.equal(car.fireAt, 4100 + crankTime(car.kind));
-  assert.equal(ignitionStep(car, car.fireAt), 'start');
+  assert.deepEqual(taps, []);
 });
 
-test('F at a pump toggles on a tap only, with the same boundary for both states', () => {
-  const car = running(), { down, up, key, edges } = controls(car, true);
-  for (const before of ['running', 'off']) {
+test('moving F taps affect lights only, a hold stays invalid after braking or sliding', () => {
+  for (const motion of [{speed:-3}, {speed:.15}, {vGround:1}, {_lat:4}, {yaw:.3}, {air:1}]) {
+    const car=running(), { down, up, step, taps, edges }=controls(car);
+    Object.assign(car,motion);
+    down(100);step(698);
+    assert.equal(car.headlights,undefined);
+    up(699);
+    assert.equal(car.headlights,true);
     down(1000);
-    assert.equal(key.filling(1349), false);
-    assert.equal(key.filling(1350), true);
-    down(1500, {repeat:true});
-    assert.equal(key.filling(2000), true);
-    up(2100);
-    assert.equal(key.filling(2100), false);
-    down(2200); up(2550);
-    down(3000);
-    assert.equal(car.ignition, before);
-    up(3349);
-    assert.equal(car.ignition, before === 'running' ? 'off' : 'cranking');
+    Object.assign(car,{speed:0,vGround:0,_lat:0,yaw:0,air:0});
+    step(1700);up(2000);
+    down(2100);Object.assign(car,motion);step(2200);
+    assert.equal(toggleIgnition(car, 2200),undefined);
+    Object.assign(car,{speed:0,vGround:0,_lat:0,yaw:0,air:0});
+    up(2750);
+    assert.equal(car.headlights,true);
+    down(2800);up(2850);
+    assert.deepEqual(taps,[true,false]);
+    assert.deepEqual(edges,[]);
+    assert.equal(car.ignition,'running');
   }
-  assert.deepEqual(edges, ['stop', 'crank']);
 });
 
-test('typing, interrupted pump presses and other controls never toggle a running engine', () => {
-  const car = running(), { down, up, key, send, edges } = controls(car, true);
+test('only U fills at the original pump and F takes precedence in either order', () => {
+  const car=running(), pump={}, u={code:'KeyU'};
+  const {down, up, step, taps, edges}=controls(car,pump);
+  down(100);up(145);
+  down(200);down(250,u);assert.ok(!step(800));up(900);up(950,u);
+  assert.equal(car.ignition,'off');
+  down(1000,u);assert.ok(!step(1349));assert.equal(step(1350),pump);
+  down(1400);assert.ok(!step(1750));up(1780,u);up(2000);
+  assert.deepEqual(edges,['stop','crank']);
+  assert.deepEqual(taps,[true]);
+  down(2100,u);assert.ok(!step(2500));up(2600,u);
+  assert.equal(ignitionStep(car,car.fireAt),'start');
+  down(4000,u);car._lat=.5;step(4020);car._lat=0;
+  assert.ok(!step(4600));up(4700,u);
+});
+
+test('typing, focus changes, cancellation and another input source cannot complete a gesture', () => {
+  const car = running(), { down, up, key, send, edges, taps } = controls(car, {});
   const edit = { target:{ tagName:'INPUT' } };
   for (const flag of [edit, {target:{isContentEditable:true}}, {isComposing:true}, {ctrlKey:true},
     {altKey:true}, {metaKey:true}, {defaultPrevented:true}, {code:'KeyE'}]) {
     down(0, flag); up(50);
   }
-  down(100); send('focusin', 120, edit);
-  assert.equal(key.filling(500), false);
-  up(550);
+  down(100); send('focusin', 120, edit); up(550);
   down(600); up(700, edit);
   down(800); send('blur', 850); up(900);
-  key.press(950); key.cancel(); key.release(980);
-  down(1000); car.speed = 2; up(1010);
-  assert.deepEqual(edges, []);
+  down(1000); send('pagehide',1050);up(1900);
+  down(2000);down(2010,{code:'Escape'});up(2900);
+  key.press('KeyF',3000,'touch');up(3040);key.release('KeyF',3200,'touch',true);
+  down(3400);key.release('KeyF',3440,'touch');key.cancel();up(4500);
+  assert.deepEqual([edges,taps],[[],[]]);
   assert.equal(car.ignition, 'running');
 });
 
-test('all manually started cars retain their chosen state across seats, automatic motors stay ready', () => {
+test('all manually started cars retain their chosen state across seats, electric cars switch without a starter', () => {
   for (const kind of [...CAR_KINDS, 'semi', 'trolleybus', 'roadster']) {
     const car = seated(kind);
+    if (kind === 'tesla' || kind === 'roadster') {
+      assert.equal(car.ignition,'running');
+      assert.equal(toggleIgnition(car,0),'stop');
+      assert.equal(toggleIgnition(car,700),'start');
+      assert.equal(car.fireAt,0);
+      continue;
+    }
     if (!crankTime(kind)) {
       assert.equal(toggleIgnition(car, 0), undefined);
       assert.equal(car.ignition, 'running');
@@ -134,6 +161,10 @@ test('a dry tank, damage and scripted or remote cars keep their ignition rules',
   }
   for (const flag of ['hotwire', 'scriptedIgnition', 'proxy', 'sinking']) {
     const car = Object.assign(running(), { [flag]:true });
+    const {down,up,step,taps,edges}=controls(car,{});
+    down(0);up(50);down(100);step(900);up(940);
+    down(1200,{code:'KeyU'});assert.ok(!step(1900));
+    assert.deepEqual([taps,edges],[[],[]]);
     assert.equal(toggleIgnition(car, 2000), undefined);
     assert.equal(car.ignition, 'running');
   }
@@ -148,7 +179,10 @@ test('cutting power preserves momentum, steering and both brakes, with a dead ta
   drive({gas:1}, 126);
   const speed = car.speed, dial = gauge(null, 1/60);
   assert.ok(speed > 10 && dial.rpm > 800 && car.driveLoad > 0);
-  toggleIgnition(car, 3000);
+  assert.equal(toggleIgnition(car, 3000), undefined);
+  car._fuel=0;
+  assert.equal(ignitionStep(car,3001),'stop');
+  fill(car,Infinity);
   assert.equal(car.speed, speed);
   assert.equal(car.driveLoad, 0);
   drive({gas:1, steer:.45, throttle:()=>assert.fail('powered while off')}, 24);
@@ -160,7 +194,9 @@ test('cutting power preserves momentum, steering and both brakes, with a dead ta
   const slowing = car.speed;
   drive({brake:true}, 10);
   assert.ok(car._hbPrev && car.speed < slowing);
-  assert.equal(toggleIgnition(car, 4100), 'crank');
+  assert.equal(toggleIgnition(car,4100),undefined);
+  drive({gas:-1},240);
+  assert.equal(toggleIgnition(car, 8100), 'crank');
   assert.equal(gauge(null, 1/60).rpm, 225);
   ignitionStep(car, car.fireAt);
   drive({gas:1}, 30);

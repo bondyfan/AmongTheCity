@@ -63,17 +63,24 @@
   max-width:var(--column, 480px); margin-top:12px; font-size:14px; color:#ffdac0;
 }
 #atc-menu button:focus-visible { outline:2px solid #fff; outline-offset:3px; box-shadow:0 0 0 3px #090e14; }
-#atc-menu .atc-app-actions :is(.atc-account,.atc-premium-entry) {
+#atc-menu .atc-app-actions .atc-account {
   width:auto; margin:0; min-height:38px; padding:0 12px; border-radius:11px;
   font:600 13px/1.2 system-ui,sans-serif; background:#101525d9; border:1px solid #ffffff35;
 }
-#atc-menu .atc-app-actions :is(.atc-account,.atc-premium-entry):hover { background:#27314c; }
+#atc-menu .atc-app-actions .atc-account:hover { background:#27314c; }
 #atc-menu .atc-account svg { width:19px; padding:0; background:none; color:#ffd098; }
 #atc-menu .atc-account.signed svg { color:#97f1dc; }
 #atc-menu .atc-account span { max-width:10em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#atc-menu .atc-premium-entry { color:#ffd098; }
-#atc-menu .atc-premium-entry svg:first-child { width:25px; }
-#atc-menu .atc-premium-entry :is(small,svg:last-child) { display:none; }
+#atc-menu .atc-premium-entry {
+  display:flex; align-items:center; gap:9px; margin-top:clamp(6px,1.4dvh,18px);
+  min-height:44px; padding:6px 12px 6px 7px; border:0; border-radius:7px;
+  background:transparent; color:#ffcb98; cursor:pointer; font:700 15px/1.3 system-ui,sans-serif;
+  text-shadow:0 1px 5px #000; touch-action:manipulation;
+}
+#atc-menu .atc-premium-entry svg:first-child { width:30px; }
+#atc-menu .atc-premium-entry svg:last-child { width:16px; }
+#atc-menu .atc-premium-entry small { color:#ecedf2; font-size:13px; font-weight:500; }
+#atc-menu .atc-premium-entry:hover { background:#263546b8; color:#ffe0c1; }
 .atc-film-place {
   display:flex; position:absolute; right:4.7vw; bottom:4%; text-align:right;
   gap:20px; align-items:center; text-shadow:0 1px 6px #000; color:white;
@@ -104,7 +111,6 @@
 }
 @media (max-width:380px) {
   #atc-menu .atc-app-actions { gap:4px; }
-  #atc-menu .atc-app-actions .atc-premium-entry { padding:0 7px; gap:4px; }
 }
 @media (max-width:660px) and (orientation:portrait) {
   #atc-menu.pardubice {
@@ -132,6 +138,7 @@
   #atc-menu.pardubice .atc-menu-inner { padding-top:18px; min-height:calc(100dvh - 70px); }
   #atc-menu.pardubice .atc-menu-title { font-size:44px; margin-bottom:17px; }
   #atc-menu.pardubice .atc-menu-btn { min-height:60px; padding-block:8px; font-size:21px; }
+  #atc-menu .atc-premium-entry { margin-top:2px; }
   .atc-film-place { bottom:7%; }
 }
 /* While the call owns E, don't also advertise a door or the driver's seat. */

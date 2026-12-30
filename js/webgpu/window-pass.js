@@ -168,10 +168,10 @@ struct InGlass {
   if (kind!=2. && kind!=4. && kind!=14. && kind!=15.) { rgb+=item.glow.rgb; }
   if (kind==14.) { rgb+=vec3f(1.,.74,.42)*v.uv.y*frame.daylight.y*smoothstep(.1,.7,frame.daylight.x); }
   if (kind==2.) {
-    let on=item.glow.x*mix(1.,frame.lamps.w,v.emit.z);
+    let on=select(item.glow.x*mix(1.,frame.lamps.w,v.emit.z),1.,item.glow.x>1.);
     let signal=round(v.emit.x*(127./28.));
     let tail=select(0.,on*frame.lamps.y,signal==1.);
-    let brake=select(0.,item.glow.x*item.glow.y*frame.lamps.z,signal==2.);
+    let brake=select(0.,item.glow.y*frame.lamps.z,signal==2.);
     rgb+=vec3f(.887,.922,1.)*on*v.emit.y*frame.lamps.x
       +vec3f(1.,.0116,.0052)*tail+vec3f(1.,.023,.01)*brake;
   }

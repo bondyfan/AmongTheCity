@@ -130,7 +130,19 @@ export function writeWalkRows(av, state, attribute, index, detail = 1) {
   const { gait, phase } = state;
   const a = av.farRows.get(gait.a.clip);
   const b = av.farRows.get(gait.b.clip);
-  attribute.setXYZ(index, framePosition(a, phase), framePosition(b, phase), gait.w);
+  const idle = state.steering?.idle > 0 && av.idles[0];
+  // Two baked rows per walker. At a stop, fade the final stride into
+  // the same idle frame that will be displayed once the blend finishes.
+  let rest = 0, time = 0;
+  if (idle) {
+    const u = state.steering.idle;
+    rest = u * u * (3 - 2 * u);
+    time = state.compact ? phase * idle.dur : performance.now() * .001 + state.seed;
+    const row = farRow(av, idle, time);
+    const entry = av.farRows.get(idle);
+    time = (row - entry.row) * entry.dur / entry.frames;
+    attribute.setXYZ(index, framePosition(gait.w < .5 ? a : b, phase), row, rest);
+  } else attribute.setXYZ(index, framePosition(a, phase), framePosition(b, phase), gait.w);
   // Keep the CPU pose inputs alongside the rows, even when a batch reorders
   // its members. Never retain the pedestrian or its scene graph here.
   if (state.posture && detail > 0) {
@@ -138,12 +150,16 @@ export function writeWalkRows(av, state, attribute, index, detail = 1) {
     const walk = walkers[index] ??= { gait: {} };
     walk.av = av;
     walk.detail = detail;
+    walk.rest = rest;
+    walk.idleTime = time;
     // advanceCycle mutates its gait in place. Keep the two clips and their
     // weight in sync with this frame's rows until WebGPU consumes them.
     walk.gait.a = gait.a;
     walk.gait.b = gait.b;
     walk.gait.w = gait.w;
+    walk.gait.footWeight = gait.footWeight;
     walk.posture = state.posture;
+    walk.steering = state.steering;
     walk.phase = phase;
     walk.poseV = state.poseV;
   } else if (attribute.walkers) attribute.walkers[index] = null;

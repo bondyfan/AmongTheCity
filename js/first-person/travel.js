@@ -67,16 +67,19 @@ function helm(arms, boat, eye) {
 }
 
 function stroke(arms, swim) {
+  const blend = swim.blend ?? 1;
+  const climb = swim.climb?.k ?? 0;
+  const brace = Math.sin(Math.PI * Math.min(1, climb * 1.12));
   for (const arm of arms) {
     const { side, hand } = arm;
     const phase = swim.phase + (side < 0 ? Math.PI : 0);
     const reach = Math.cos(phase);
-    const lift = Math.sin(phase);
+    const lift = -Math.sin(phase);
     const effort = swim.effort;
     hand.position.set(
-      side * (0.32 - 0.105 * lift - effort * 0.08 * reach),
-      -0.212 + (0.051 + 0.125 * effort) * lift,
-      -0.34 - reach * (0.065 + 0.27 * effort),
+      side * (0.25 + 0.07 * blend + 0.105 * lift * blend - effort * 0.08 * reach),
+      -0.51 + 0.298 * blend + (0.051 + 0.125 * effort) * lift * blend - 0.25 * brace,
+      -0.20 - 0.14 * blend - reach * (0.13 * effort + blend * (0.065 + 0.14 * effort)) - 0.18 * brace,
     );
     hand.rotation.set(lift * 0.39, side * (0.29 - reach * 0.4), side * 1.48, 'YXZ');
     pose(arm, 0, 0, 0.82);
@@ -141,7 +144,9 @@ export class Travel {
     } else {
       origin.set(player.pos.x, this.seated ? player.mesh.position.y : player.y, player.pos.z);
       rotation.setFromAxisAngle(axis.set(0, 1, 0), player.heading);
-      eye.set(0, this.swim ? 1.47 : 1.55, 0);
+      eye.set(0, this.swim ? 1.55 - 0.08 * (this.swim.blend ?? 1) : 1.55, 0);
+      const surface = this.swim?.surface ?? this.swim?.level;
+      if (Number.isFinite(surface)) eye.y = Math.max(eye.y, surface + .07 - origin.y);
     }
     camera.position.copy(eye).applyQuaternion(rotation).add(origin);
     const moto = bike?.type === MX;

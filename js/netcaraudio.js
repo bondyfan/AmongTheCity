@@ -2,6 +2,7 @@
 // engine from the vehicle packet without acquiring the wheel or simulating
 // another car. Only a preset number travels over the wire, never a URL.
 import { STATIONS } from './carradio.js';
+import { setHeadlights } from './car-lights.js';
 
 const percent = n => Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n * 100))) : 0;
 const fraction = n => Number.isInteger(n) && n >= 0 && n <= 100 ? n / 100 : 0;
@@ -11,9 +12,11 @@ export function carMix(car, radio) {
   // Keep the old silent-engine bit for peers without the starter extension.
   const ignition = car.ignition === 'cranking' ? Math.max(1, Math.round(car.fireAt - performance.now()))
     : car.ignition === 'off' ? -1 : 0;
-  return [percent(car.driveLoad), percent(car.slip01), percent(car.offroad),
+  const mix = [percent(car.driveLoad), percent(car.slip01), percent(car.offroad),
     car._serviceBrake > 0 ? 2 : car._hbPrev ? 1 : 0, station, car.hotwire || ignition ? 1 : 0,
     ignition, percent(car.flare)];
+  if (car.headlights != null) mix.push(+car.headlights);
+  return mix;
 }
 
 export function readCarMix(proxy, mix) {
@@ -28,6 +31,8 @@ export function readCarMix(proxy, mix) {
   proxy.hotwire = m[5] === 1 && !proxy.crankLeft && m[6] !== -1;
   proxy.ignition = proxy.crankLeft ? 'cranking' : m[5] === 1 ? 'off' : 'running';
   proxy.flare = fraction(m[7]);
+  // Absent on older peers and on cars still using automatic lighting.
+  setHeadlights(proxy, m[8] === 1 ? true : m[8] === 0 ? false : undefined);
 }
 
 // A rider can leave with E, lose a seat race, get ejected or lose the

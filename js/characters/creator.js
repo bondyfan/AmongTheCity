@@ -14,8 +14,11 @@ import { MENU_CSS } from '../menustyle.js';
 import { creatorFields } from './creator-fields.js';
 import { el, makePanel } from '../panel.js';
 import { peopleReady } from './avatars.js';
-import { creatorLook, creatorOptions, validLook, newPlayerLook, loadMyLook, saveMyLook, setLookFor, missingModel } from './appearance.js';
+import { creatorLook, validLook, newPlayerLook, loadMyLook, saveMyLook, setLookFor, missingModel } from './appearance.js';
 import { baseId } from '../identity.js';
+import { account, onAccountChange } from '../account.js';
+import { hasPremium } from '../premium/access.js';
+import { allowedChoice, starterLook } from '../premium/creator/model.js';
 
 function css(id, text) {
   if (document.getElementById(id)) return;
@@ -28,13 +31,13 @@ export function myLook() {
   // The registry keeps the original code for the next autosave. lookOf()
   // supplies the temporary model if this download was incomplete.
   const stored = loadMyLook();
-  return missingModel(stored) ? stored : validLook(stored) ?? newPlayerLook(baseId());
+  return missingModel(stored) ? stored : validLook(stored) ?? (starterLook(baseId(),hasPremium()) || newPlayerLook(baseId()));
 }
 
 /** Keep a choice: storage, and the registry every body is built from. */
 export function commitLook(code) {
   const c = creatorLook(code);
-  if (!c) return '';
+  if (!c || !allowedChoice(c,loadMyLook(),hasPremium())) return '';
   saveMyLook(c);
   setLookFor(baseId(), c);
   return c;
@@ -59,7 +62,7 @@ function retryModels() {
         if (panel.isOpen) await loadPeople(PEOPLE_BASE,true);
       } catch { /* Leave the retry available. */ }
       if (!panel.isOpen) return;
-      ready = creatorOptions().identities.length > 0;
+      ready = !!starterLook(baseId(),hasPremium());
       if (ready) return panel.close();
       retry.disabled = false;
       retry.textContent = 'Zkusit znovu';
@@ -75,20 +78,26 @@ function retryModels() {
  *   code   the look to open on (default: the player's current one)
  *   modal  true over a running game: can be cancelled (resolves null)
  *   start  the label of the confirming button
- * Resolves with the chosen code, already committed.
+ * With commit:false the account caller gets an isolated draft.
  */
-export async function showCreator({ code = myLook(), modal = false, commit = true, start = modal ? 'Uložit vzhled' : '▶ Hrát' } = {}) {
+export async function showCreator({ code = loadMyLook(), modal = false, commit = true,
+  source = modal ? 'creator/settings' : 'creator/campaign', start = modal ? 'Uložit vzhled' : '▶ Hrát' } = {}) {
   if (!peopleReady() || typeof document === 'undefined' || (!modal && missingModel(code))) return null;
-  if (!creatorOptions().identities.length && !await retryModels()) return null;
-  const saved = creatorLook(code);
-  const initial = saved || newPlayerLook(baseId());
-  if (!initial) return null;
+  const owner = account()?.uid;
+  const currentLook = () => commit ? loadMyLook() : account()?.character?.look;
+  const original = currentLook();
+  const isCurrent = () => account()?.uid === owner && currentLook() === original;
+  const saved = creatorLook(original);
+  const initial = allowedChoice(code,saved,hasPremium()) ? code : saved || starterLook(baseId(),hasPremium());
+  if (!initial && !await retryModels()) return null;
   const { makeStage } = await import('./creatorstage.js');
+  if (!isCurrent()) return null;
   css('atc-menu-css', MENU_CSS);
 
   return new Promise((resolve) => {
     const root = el('div'); root.id = 'atc-creator';
     root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'Tvůrce postavy');
+    root.setAttribute('aria-modal','true');
     if (modal) root.classList.add('atc-cr-modal');
     const stageBox = el('div', 'atc-cr-stage');
     const canvas = el('canvas');
@@ -99,7 +108,7 @@ export async function showCreator({ code = myLook(), modal = false, commit = tru
     const side = el('div', 'atc-cr-side'), card = el('div', 'atc-cr-card');
     card.append(el('div', 'atc-cr-kicker', modal ? 'Vzhled postavy' : 'Poslední vlak · než vyrazíš'),
       el('h2', 'atc-cr-title', 'Tvoje postava'),
-      el('p', 'atc-cr-sub', code && !saved ? 'Dosavadní vzhled se změní až po uložení.' : 'Vyber si, jak budeš ve městě vypadat.'));
+      el('p', 'atc-cr-sub', original && !saved ? 'Dosavadní vzhled se změní až po uložení.' : 'Vyber si, jak budeš ve městě vypadat.'));
     // the choices scroll if they must; the buttons under them never leave the screen
     const list = el('div', 'atc-cr-list');
     card.appendChild(list);
@@ -121,15 +130,19 @@ export async function showCreator({ code = myLook(), modal = false, commit = tru
       view.textContent = zoom ? 'Celá postava' : detail==='torso' ? 'Detail těla' : 'Detail tváře';
       stage.focus(zoom ? detail : 'body');
     }
-    const fields = creatorFields(list,initial,stage,(next,closeup) => {
+    const fields = creatorFields(list,initial || starterLook(baseId(),hasPremium()),stage,(next,closeup) => {
       stage.setLook(next);
       focus(closeup);
-    }, {go,back,dice,cancel:modal ? () => close(null) : null,
+    }, {go,back,dice,saved,source,cancel:modal ? () => close(null) : null,
       onStep:step => { detail=step===2 ? 'torso' : 'face'; },
-      finish:choice => close((commit ? commitLook : creatorLook)(choice) || null)});
+      finish:choice => {
+        if (!isCurrent()) return close(null);
+        if (allowedChoice(choice,saved,hasPremium())) close((commit ? commitLook : creatorLook)(choice) || null);
+      }});
     view.onclick = () => focus(!zoom);
 
     let done = false;
+    const unsubscribe = onAccountChange(() => { if (!isCurrent()) close(null); });
     // a click outside counts only when its press began outside too
     let outside = null, released = false;
     const reset = () => { outside = null; released = false; };
@@ -144,12 +157,26 @@ export async function showCreator({ code = myLook(), modal = false, commit = tru
       reset();
     };
     const onKey = (e) => {
+      if (document.querySelector('dialog.atc-offer[open],dialog.atc-premium[open]')) return;
       if (e.key === 'Escape' && modal) { e.stopPropagation(); close(null); }
-      else if (e.key === 'Enter' && !e.target.closest?.('button,input,select')) { e.preventDefault(); go.click(); }
+      else if (e.key === 'Tab') {
+        const all = [...root.querySelectorAll('button:enabled,input:enabled')].filter(el=>!el.closest('[hidden]'));
+        const first=all[0], last=all.at(-1);
+        if (!root.contains(e.target) || e.target===(e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first)?.focus();
+        }
+      }
+      else if (e.key === 'Enter' && !go.hasAttribute('aria-haspopup') && !e.target.closest?.('button,input,select')) {
+        e.preventDefault();
+        go.click();
+      }
     };
     function close(result) {
       if (done) return;
       done = true;
+      unsubscribe();
+      fields.dispose();
       window.removeEventListener('keydown', onKey, true);
       root.removeEventListener('pointerup', onUp); root.removeEventListener('pointercancel', reset);
       root.removeEventListener('pointerdown', onDown); root.removeEventListener('click', onClick);

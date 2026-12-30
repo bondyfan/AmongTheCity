@@ -135,6 +135,31 @@ export function blinkOf(p, T) {
   return T >= p.eT && T < p.eT + BLINK_T ? p.eD : 0;
 }
 
+// On a divided road, leave a corridor between the two through lanes.
+// Match directed edges so neither the opposite carriageway nor a ramp
+// reacts. Keep the vehicle inside its own lane, even beside a merging car.
+export function motorwayRefuge(p, responses, T, dt) {
+  let target = 0;
+  if (responses?.size && p.eL < 2 && !blinkOf(p,T)) {
+    for (const r of responses.values()) {
+      if (!r.motorway || r.car === p.car) continue;
+      const step = r.route.find(leg => leg.e === p.edge);
+      if (!step) continue;
+      const distance = step.base + p.s - r.arc;
+      if (distance < -((p.body.len + r.car.len)/2 + 3) || distance > r.reach) continue;
+      const layout = laneLayout(p.edge.road);
+      if (layout.n < 2 || leftClosed(p.edge,p.s,T)) break;
+      const room = (layout.widths[p.eL] - p.body.wid) / 2 - .18;
+      target = (p.eL === 0 ? -1 : 1) * Math.max(0, Math.min(.78, room));
+      break;
+    }
+  }
+  const old = p.emergencyOffset || 0;
+  const rate = .8 * dt;
+  p.emergencyOffset = Math.max(old - rate, Math.min(old + rate, target));
+  return target !== 0;
+}
+
 // ---- the body's lane (local) ------------------------------------------------
 const BODY_LANE = 1.7;            // m off a lane centre that still counts as in it
 const STUCK_T = 1.5;              // s held behind a slower body before pulling out round it

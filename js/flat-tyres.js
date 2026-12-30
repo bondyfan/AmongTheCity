@@ -19,6 +19,14 @@ export function puncture(car, i) {
   return true;
 }
 
+// The remaining tyre still carries its side of the axle. A pair of
+// exposed rear rims has less lateral authority than a pair up front.
+export function axleGrip(flats,front,speed) {
+  const count = front ? flats.front : flats.rear;
+  const loss = front ? .34 : .405;
+  return 1-count*loss*(.42+.58*Math.min(1,Math.abs(speed)/22));
+}
+
 // Act on the resulting body velocity, after the normal tyre and brake
 // solver. The extra rolling resistance cannot reverse a stopped car.
 export function flatDrag(body, f, dt) {
@@ -26,13 +34,17 @@ export function flatDrag(body, f, dt) {
   const v = body.speed, speed = Math.abs(v);
   if (!speed) return;
   const rolling = Math.min(1,speed/4);
-  const drag = flatResistance(f.count,speed);
+  const severity = Math.min(1,speed/24);
+  const rims = f.front+f.rear;
+  const drag = flatResistance(f.count,speed) + severity*(.055*rims+.25*rims*(rims-1));
   body.speed = Math.sign(v) * Math.max(0, speed - drag*dt);
   const load = rolling * Math.sign(v);
-  const pull = -f.pull * load * (.24 + .005*Math.min(35,speed));
-  // A collapsed front resists turn-in, a collapsed rear drifts wide.
-  const corner = (body.steer || 0)*load*Math.min(speed,22);
-  const yaw = pull + corner*(.24*f.front - .11*Math.min(2,f.rear));
+  // The wheel on the loaded side pulls harder. Brake pressure damps the
+  // yaw impulse as the vehicle comes to rest. No random spin going straight.
+  const braking = Math.min(1,body._serviceBrake || 0);
+  const pull = -f.pull * load * (.21 + .54*severity)*(1-.84*braking);
+  const corner = (body.steer || 0)*load*Math.min(speed,22)*severity;
+  const yaw = pull + corner*(.09*f.front - .16*f.rear);
   body.yaw = (body.yaw || 0) + yaw*dt;
   body.heading += yaw*dt*dt;
   body._lat = (body._lat || 0) + corner*Math.min(f.rear,2)*.34*dt;

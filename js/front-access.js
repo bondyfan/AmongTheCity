@@ -10,15 +10,16 @@ export function frontageAccess(plan,cell,terrain) {
   // On uphill entrances the ground can be much higher than the floor.
   // Fit the lintel above a walker's head but below the next floor slab.
   const d=plan.entrance;
-  if(plan.rows?.joinery && d && terrain?.heightAt) {
+  if((plan.rows?.joinery || plan.ordinaryDoor) && d && terrain?.heightAt) {
     const x=d.x+d.nx*WALK.radius, z=d.z+d.nz*WALK.radius;
     const walk=terrain.ready?.(x,z)===false ? NaN : terrain.heightAt(x,z);
     const head=INTERIOR.groundLift+INTERIOR.entryH;
     const limit=plan.sH-INTERIOR.slabT-.035-head;
     plan.entryRise=Number.isFinite(walk) ? Math.max(0,Math.min(limit,walk-plan.y0+INTERIOR.headroom+.27-head)) : 0;
   }
-  if(!cell?.roads?.length || !terrain?.heightAt || !plan.rows?.seed ||
-    !(plan.block || plan.typ==='house') || plan.rows.region!=='cz') return;
+  const portal=plan.ordinaryDoor && plan.typ==='church';
+  if(!cell?.roads?.length || !terrain?.heightAt || plan.rows?.region!=='cz' ||
+    !(portal || plan.rows.seed && (plan.block || plan.typ==='house'))) return;
   const neighbours=(cell.buildings??[]).filter(f=>f.o && f.o!==plan.ring);
   plan.approach=doors(plan).map(d=>{
     const point=(u,t)=>[d.x+d.nx*t+d.nz*u,d.z+d.nz*t-d.nx*u];
@@ -33,7 +34,7 @@ export function frontageAccess(plan,cell,terrain) {
         end=Math.min(end,len-half-(r.d?1.38:.04));
       }
     }
-    const start=plan.block?1.19:.64;
+    const start=plan.block ? 1.19 : portal ? .57 : .64;
     if(end<start+.38 || end>5.6) return;
     let top=.1;
     for(const t of [start,(start+end)*.5,end]) {
@@ -43,8 +44,8 @@ export function frontageAccess(plan,cell,terrain) {
         const [px,pz]=point(u,t);
         if(terrain.ready && !terrain.ready(px,pz)) return;
         const dy=terrain.heightAt(px,pz)-plan.y0;
-        if(!Number.isFinite(dy)||dy<-.10||dy>.085) return;
-        top=Math.max(top,dy+.09);
+        if(!Number.isFinite(dy)||dy<-.10||dy>(portal?.29:.085)) return;
+        top=Math.max(top,dy+(portal?.035:.09));
       }
     }
     return {start,end,top};

@@ -14,6 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { register } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { trailerType } from '../js/traffic-models.js';
 
 register(new URL('./three-alias.mjs', import.meta.url));
 const { Traffic } = await import('../js/traffic.js');
@@ -44,10 +45,10 @@ const DIMS = { bus: [11, 2.5], semi: [16.5, 2.55], truck: [7.6, 2.3], van: [4.8,
 function stubVehicles() {
   return {
     scene: { add() {}, remove() {} }, cars: new Set(),
-    add(kind, x, z, heading, color) {
+    add(kind, x, z, heading, color, look) {
       const [len, wid] = DIMS[kind] ?? [4.6, 1.8];
       const car = { mesh: { position: { set() {} }, rotation: { y: 0 }, userData: {} },
-        wheels: [], x, z, heading, speed: 0, steer: 0, kind, color, len, wid, ai: null, y: 0, _rammedT: 0 };
+        wheels: [], x, z, heading, speed: 0, steer: 0, kind, color, look, len, wid, ai: null, y: 0, _rammedT: 0 };
       this.cars.add(car);
       return car;
     },
@@ -98,7 +99,8 @@ function eastbound(t, x0 = -54000, z0 = -9980, x1 = -45300) {
 function drive(c, v, secs, warm = 40) {
   const { t } = c;
   const road = eastbound(t);
-  const S = { ahead: 0, behind: 0, n: 0, spd: [], heavy: [], heavyOff: [], carOff: [], slow: 0, mw: 0, over: 0 };
+  const S = { ahead: 0, behind: 0, n: 0, spd: [], heavy: [], heavyOff: [], carOff: [], slow: 0, mw: 0, over: 0,
+    trailers: new Map() };
   for (let i = 0; i < (secs + warm) * 20; i++) {
     c.step(0.05);
     const s = 200 + v * Math.max(0, i / 20 - warm);
@@ -125,6 +127,7 @@ function drive(c, v, secs, warm = 40) {
       const p = car.ai;
       if (!p || p.edge.mw !== 1) continue;
       const kmh = car.speed * 3.6;
+      if (car.kind === 'semi' && kmh > 60) S.trailers.set(p.trip, trailerType(car.look));
       S.mw++;
       if (kmh < 70) S.slow++;
       if (p.mwc === MW.CL_HEAVY) { S.heavy.push(kmh); if (p.eL === 1 && p.eT < c.now - 6) S.heavyOff.push(p.laneOff); }
@@ -137,6 +140,11 @@ const q = (a, f) => { const b = a.slice().sort((x, y) => x - y); return b[Math.f
 
 let _noon = null;
 const noon = () => (_noon ??= drive(client(192), 130 / 3.6, 150));
+
+test('all three trailer types drive on the real D11 corridor', () => {
+  const rigs = noon().trailers;
+  assert.deepEqual(new Set(rigs.values()), new Set(['curtain', 'tanker', 'carrier']));
+});
 
 test('motorway pieces belong to every cell they cross, and the town cells hold no carriageway', () => {
   const { t } = client();

@@ -1,7 +1,7 @@
 import { dimmer,indoorMaterial,lightTexture } from '../indoor-light/core.js';
 import * as THREE from 'three';
 import { C,S,H,rotunda } from './plan.js';
-import { bake,relight,width,height } from './irradiance.js';
+import { bake,lightWalls,relight,width,height } from './irradiance.js';
 import { Fixtures } from './lighting-fixtures.js';
 import { floorMirror } from './reflection.js';
 import { stone,finishes,panes } from './surfaces.js';
@@ -162,12 +162,14 @@ export function lighting(batch) {
       }
       // A single short-lived job per streamed mall. Keep rendering with
       // neutral light until the whole atlas is available.
-      const fallback=()=>install(bake(boxes,lamps));
+      const fallback=()=>{
+        if(!fixtures.closed)install(bake(boxes,lamps));
+      };
       try {
         worker=new Worker(new URL('./lighting-worker.js',import.meta.url),{type:'module'});
         worker.onmessage=e=>install(e.data);
-        worker.onerror=fallback;
-        worker.postMessage({boxes,lamps});
+        worker.onerror=worker.onmessageerror=fallback;
+        worker.postMessage({boxes:lightWalls(boxes),lamps});
       }catch{fallback();}
     },
     update(night,detail) {

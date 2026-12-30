@@ -4,14 +4,16 @@ import { combatEvent, streetShot } from './room-combat.js';
 import { relaxed } from './playrules.js';
 import { Armory } from './armory.js';
 import { Hands } from './handguns.js';
+import { coverOrigin, openCover } from './cover-pose.js';
 import { ShotFx } from './shot-fx.js';
 import { WeaponSounds, actionSound } from './shot-sound.js';
 import { WeaponHud } from './weapon-hud.js';
 import { trace, shotPath, segment, pointAt, applySurface } from './foot-trace.js';
-import { dogCover } from './dog-shot.js';
+import { fenceHit } from './fence-ray.js';
 
 const chest = p => ({ x: p.pos.x, y: p.y+(p._cit?.headTop ?? 1.76)*.8, z: p.pos.z });
 const aim = new THREE.Vector3(), muzzle = new THREE.Vector3();
+const exposed = c => c.blend >= .94 && openCover(c) >= .98;
 
 export class FootCombat {
   constructor({scene, world, combat, traffic, cars, report}) {
@@ -42,6 +44,7 @@ export class FootCombat {
 
   restoreWeapons(rows, player) {
     this.pendingWeapon = null;
+    this.clearCoverShot(player);
     this.hands.hide();
     this.arms.restore(rows);
     player.aimLock = false;
@@ -50,6 +53,7 @@ export class FootCombat {
   select(slot, player, input) {
     if (slot && !this.arms.owns(slot)) return this.hud.feedback('P · Kontakty · Zavolej Romanovi');
     if (slot === this.arms.slot) return;
+    this.clearCoverShot(player);
     if (slot && !this.armed) this.pitch = -.048;
     this.hands.hide();
     if (slot) player._cit?.actStop?.();
@@ -66,21 +70,40 @@ export class FootCombat {
     this.arms.startReload();
   }
 
-  // This boom rotates around the right shoulder and looks parallel to the
+  clearCoverShot(player) {
+    if (this.shotCover) this.arms.pending = 0;
+    this.shotCover = null;
+    this.followThrough = 0;
+    player.coverTrigger = false;
+  }
+
+  // This boom rotates around the open shoulder and looks parallel to the
   // intended shot. Shorten it along the entire segment, even for thin walls.
   frame(camera, player, yaw, dy, dt, firstPerson=false) {
     const a = this.arms;
     this.pitch = Math.max(-1.22,Math.min(1.33,this.pitch-dy));
     const pitch = this.pitch+a.kick;
+    const cover = player.cover;
+    const anchor = chest(player);
+    anchor.y += .17;
+    if (cover) {
+      const eye = coverOrigin(player);
+      const k = cover.blend;
+      anchor.x += (eye.x-anchor.x)*k;
+      anchor.y += (eye.y+.16-.1*openCover(cover)-anchor.y)*k;
+      anchor.z += (eye.z-anchor.z)*k;
+    }
     if (firstPerson) {
       this.world.interiors.visit.frame(camera,player,dt,yaw,.16-pitch);
+      if (cover) camera.position.copy(anchor);
       this.boom=undefined;
       return true;
     }
     const c = Math.cos(yaw), s = Math.sin(yaw);
-    const anchor = chest(player);
-    anchor.y += .17;
-    const reach = 2.26-1.13*a.zoom, side = .54-.18*a.zoom;
+    const reach = 2.26-1.13*a.zoom;
+    const shoulder = cover?.side === -1 ? -1 : 1;
+    this.shoulder = THREE.MathUtils.lerp(this.shoulder ?? 1,shoulder,1-Math.exp(-dt*20));
+    const side = (.54-.18*a.zoom)*this.shoulder*(1-.38*openCover(cover));
     const back = reach*Math.cos(pitch);
     const offset = new THREE.Vector3(s*back+c*side,.06-.10*a.zoom-reach*Math.sin(pitch),c*back-s*side);
     const length = offset.length();
@@ -107,10 +130,33 @@ export class FootCombat {
   separated(player,p) {
     const origin = chest(player);
     const {dir,length} = segment(origin,{x:p.x,y:(p.mesh?.position.y ?? player.y)+1.35,z:p.z});
-    return !!trace(this.world,origin,dir,length,this.cars());
+    return !!trace(this.world,origin,dir,length,this.cars()) || fenceHit(this.world,origin,dir,length)!=null;
+  }
+
+  // Cast from the right heel's lane at panel height. Use the actual leg
+  // length plus hip travel and sole, even when the car centre is metres away.
+  carKickContact(player,dx,dz,move,targets) {
+    const body = player._cit, joints = body?.parts;
+    const scale = body?.group?.scale?.y ?? 1;
+    const leg = joints?.kneeR && joints.footR ? -joints.kneeR.position.y-joints.footR.position.y : .835;
+    const height = ((joints?.legR?.position?.y ?? .92) - .22) * scale, side = .055 * scale;
+    const o = { x:player.pos.x-dz*side, y:(player.y ?? 0)+height, z:player.pos.z+dx*side };
+    const dir = { x:dx, y:0, z:dz };
+    const reach = Math.min(move.reach, (leg+.20)*scale);
+    const hit = trace(this.world,o,dir,reach,this.cars(),targets);
+    if (hit?.kind !== 'car' || hit.object.tram || hit.distance < .24*scale ||
+        fenceHit(this.world,o,dir,hit.distance) != null) return null;
+    return { ...hit.point, forward:hit.distance, height, side, hit };
   }
 
   melee(player,dx,dz,move,person,foot = null) {
+    if (move.key === 'carKick') {
+      // Reuse the fresh heel contact. A chest ray could hit a different part.
+      if (foot?.hit?.kind !== 'car') return false;
+      this.stats.blows++;
+      this.surface(foot.hit,'melee',move.dmg);
+      return foot.hit;
+    }
     const o = chest(player), cars = this.cars();
     if (foot) {
       o.y = player.y + .68;
@@ -118,12 +164,12 @@ export class FootCombat {
       const obstruction = trace(this.world,o,dir,length,cars);
       // Garden panels and live gates have their own collision grids. A
       // bystander crossing the line also blocks the kick without taking it.
-      if (dogCover(this.world,o,dir,obstruction?.distance ?? length) != null ||
+      if (fenceHit(this.world,o,dir,obstruction?.distance ?? length) != null ||
           obstruction?.source?.local || obstruction?.kind === 'body' || obstruction?.kind === 'head') return true;
       // The dog's neck can poke through a closed gate. Check the centre too.
       if (!obstruction && person?.breed?.key) {
         const mid = segment(o,{x:person.x,y:foot.y,z:person.z});
-        if (dogCover(this.world,o,mid.dir,mid.length) != null ||
+        if (fenceHit(this.world,o,mid.dir,mid.length) != null ||
             trace(this.world,o,mid.dir,mid.length,cars)) return true;
       }
       if (!obstruction) return false;
@@ -132,14 +178,22 @@ export class FootCombat {
       return obstruction;
     }
     let hit = trace(this.world,o,{x:dx,y:0,z:dz},move.reach,cars);
+    // At the front bumper a horizontal jab can clear the entire bonnet.
+    // Try a downward punch within the same reach, only on a clear miss.
+    if (!hit && !person && cars.length) {
+      const panel = trace(this.world,o,{x:dx*.8,y:-.6,z:dz*.8},move.reach,cars);
+      if (panel?.kind === 'car') hit = panel;
+    }
     if (person) {
       const target = { x:person.x, y:(person.mesh?.position.y ?? player.y)+1.35, z:person.z };
       const {dir,length} = segment(o,target);
       const cover = trace(this.world,o,dir,length,cars);
+      if (fenceHit(this.world,o,dir,Math.min(length,cover?.distance ?? Infinity,hit?.distance ?? Infinity))!=null) return true;
       if (!cover && (!hit || hit.distance >= length)) return false;
       if (cover && (!hit || cover.distance < hit.distance)) hit = cover;
     }
     if (!hit) return false;
+    if (fenceHit(this.world,o,hit.direction,hit.distance)!=null) return true;
     this.stats.blows++;
     this.surface(hit,'melee',move.key === 'hook' ? 42 : 25);
     // ShotFx owns the material impact (including its replicated cue).
@@ -164,16 +218,20 @@ export class FootCombat {
     if (kind==='melee' && this.emit) this.emit(combatEvent(0,
       pointAt(hit.point,hit.direction,-hit.distance),hit.point,hit,false));
     if (hit.kind==='car') this.sharedDamage?.(hit.object,hit.pane);
+    const protest = hit.kind==='car' && kind==='melee' && this.traffic?.driverReactions?.hit(hit.object);
     this.fx.impact(hit,kind === 'melee');
     if (hit.puncture) this.feedback('Prostřelená pneumatika');
     else if (hit.part === 'lamp' && response?.destroyed) this.feedback('Rozbité světlo');
     else if (hit.kind === 'door') this.feedback(response?.destroyed ? 'Dveře vyraženy' : 'Dveře');
     else if (hit.kind === 'light' && response?.destroyed) this.feedback('Světlo zhaslo');
-    else if (kind === 'melee') this.feedback('Náraz');
+    else if (kind === 'melee') this.feedback(protest || 'Náraz');
   }
 
-  fire(player,camera,spread,driver = null) {
-    const a = this.arms, gun = a.gun, o = driver?.origin ?? chest(player), combat = this.combat;
+  aimShot(player,camera,spread,driver) {
+    const a = this.arms, gun = a.gun, combat = this.combat;
+    const cover = !driver && player.cover;
+    if (cover && !exposed(cover)) return null;
+    const o = driver?.origin ?? (cover ? coverOrigin(player) : chest(player));
     camera.getWorldDirection(aim);
     const yaw = driver ? Math.atan2(-aim.x,-aim.z) : player.heading;
     const publicShot = !driver || driver.passenger;
@@ -186,8 +244,28 @@ export class FootCombat {
     }
     const targets = this.pvp && publicShot ? [...combat.targets,this.pvp] : combat.targets;
     const cars=this.cars(!!gun.rocket);
+    if (cover?.side) {
+      // The shifted shoulder must be reachable from our side of the wall.
+      const base = {x:player.pos.x,y:o.y,z:player.pos.z};
+      const {dir,length} = segment(base,o);
+      if (trace(this.world,base,dir,length,cars) || fenceHit(this.world,base,dir,length)!=null) return null;
+    }
     const cast = dir => shotPath(this.world,camera.position,dir,o,gun.range,cars,targets,driver ? player : null);
     const path = cast(aim);
+    if (cover) {
+      const h = path.hit;
+      if (!(aim.dot(path.dir)>0) || fenceHit(this.world,o,path.dir,Math.min(1.25,h?.distance ?? Infinity))!=null ||
+          (h && h.distance < 1.25 &&
+          !['body','head','bird','wildlife','dog'].includes(h.kind))) return null;
+    }
+    return {o,yaw,cast,path,cover};
+  }
+
+  fire(player,camera,spread,driver = null,prepared = null) {
+    const shot = prepared ?? this.aimShot(player,camera,spread,driver);
+    if (!shot) return;
+    const {o,yaw,cast,path,cover} = shot;
+    const a = this.arms, gun = a.gun, combat = this.combat;
     // Launch from behind the muzzle so a nearby wall cannot be bypassed.
     // The pod integration takes over from here, never a second bullet hit.
     if (gun.rocket && !this.launch?.(o,path.dir)) {
@@ -204,7 +282,9 @@ export class FootCombat {
         dir.x+=Math.cos(yaw)*r*Math.cos(t);
         dir.z-=Math.sin(yaw)*r*Math.cos(t);
         dir.y+=r*Math.sin(t);
-        paths.push(cast(dir.normalize()));
+        const pellet = cast(dir.normalize());
+        if (!cover || fenceHit(this.world,o,pellet.dir,Math.min(1.25,pellet.hit?.distance ?? Infinity))==null)
+          paths.push(pellet);
       }
     }
     const person=h=>h && (h.kind==='head' || h.kind==='body');
@@ -233,15 +313,20 @@ export class FootCombat {
     // Visuals may start at the actual barrel only while it is in front of
     // the shoulder and behind the impact. Never draw through close cover.
     const tip = driver ? driver.model.tip : this.hands.current?.tip;
-    if (tip) tip.getWorldPosition(muzzle);
-    if (!tip || muzzle.distanceTo(o) > Math.min(1.45,hit?.distance ?? Infinity))
+    if (cover) {
+      // The displayed wrist can still be tucked on this tick. Place the flash
+      // on the cleared ray instead of using the previous frame's socket.
+      const length = (gun.key===2 ? .48 : .32) - (tip?.position.z ?? -.16);
+      muzzle.copy(pointAt(o,dir,Math.min(length,(hit?.distance ?? Infinity)*.5)));
+    } else if (tip) tip.getWorldPosition(muzzle);
+    if (!cover && (!tip || muzzle.distanceTo(o) > Math.min(1.45,hit?.distance ?? Infinity)))
       muzzle.copy(pointAt(o,dir,Math.min(.6,(hit?.distance ?? 1)*.5)));
     const model=this.world.interiors?.modelAt?.(o.x,o.z);
     const inside=!!model && (!model.plan || o.y>=model.plan.y0 && o.y<model.plan.top);
     this.sounds.fire(gun, muzzle, inside);
     // Keep sound and replication at the avatar. Only the local flash and
     // tracer use the first-person barrel, and only on this side of cover.
-    const local = driver ? null : this.viewMuzzle?.();
+    const local = driver || cover ? null : this.viewMuzzle?.();
     const start = local && local.distanceTo(o)<(hit?.distance ?? Infinity) ? local : muzzle;
     if (!gun.rocket) this.fx.fire(start,end,gun.key!==2,yaw,!driver && a.scoped,
       (start===local || !!driver?.car.mesh?.userData.cabin) && gun.key===2);
@@ -288,6 +373,8 @@ export class FootCombat {
     for (const p of actors(this.world?.scene) ?? []) if (p.fall) stepActor(p,dt);
     const a = this.arms;
     const driver = player.driverAction;
+    if (this.shotCover && (this.shotCover !== player.cover || !available || driver || !a.gun))
+      this.clearCoverShot(player);
     if ((available || driving) && this.pendingWeapon) {
       input.cancelCombat();
       pressed = false;
@@ -318,14 +405,32 @@ export class FootCombat {
       this.select(0,player,input);
       this.boom = undefined;
     }
+    const cover = available && player.cover;
+    if (cover) this.hands.coverPose(player,dt,this.armed);
     if (this.armed) {
       player.aimLock = true;
       const spread = a.bloom + Math.min(.25,player.speed*.045);
-      const action = a.step(dt,{aim:input.mouse.right, held:input.attackHeld, pressed});
+      let prepared;
+      const coverShot = cover && (() => {
+        if (!exposed(cover)) return false;
+        prepared = this.aimShot(player,camera,spread,null);
+        // A blocked tap expires here. Moving off the obstacle after release
+        // must never discharge it, even if the player keeps aiming.
+        if (!prepared) a.pending = 0;
+        return !!prepared;
+      });
+      const aim = input.mouse.right && (!cover || cover.low || !!cover.side);
+      const action = a.step(dt,{aim,held:input.attackHeld,pressed,coverShot});
+      if (cover) {
+        this.shotCover = cover;
+        if (!cover.low && !cover.side) a.pending = 0;
+        this.followThrough = action === 'shot' ? .105 : Math.max(0,(this.followThrough ?? 0)-dt);
+        player.coverTrigger = a.pending > 0 || this.followThrough > 0;
+      }
       this.hands.pose(player,a,this.pitch);
-      if (action === 'shot') this.fire(player,camera,spread);
+      if (action === 'shot') this.fire(player,camera,spread,null,prepared);
       else if (action === 'empty') actionSound(action);
     }
-    this.hud.update(dt,a,available,this.combat.stance);
+    this.hud.update(dt,a,available,this.combat.stance,null,player.cover);
   }
 }

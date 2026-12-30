@@ -1,3 +1,5 @@
+import { MOBILE } from './mobile.js';
+import { preparePalac } from './palac/prepare-upload.js';
 import { mobileSheets } from './loading/mobile-sheet.js';
 
 // The original canvas keeps pointer lock and input listeners. Only the active
@@ -88,6 +90,7 @@ export class GraphicsApi {
     try {
       const { canvas } = this.backend;
       this.backend.render(frame);
+      if (!MOBILE && !frame.opening) preparePalac(this.backend, frame.world?.interiors?.palac?.approach);
       if (!canvas.isConnected) frame.renderer.domElement.after(canvas);
       this.present('webgpu');
       return true;

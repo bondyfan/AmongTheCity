@@ -1,5 +1,5 @@
 import {boatModel,helm,types} from './models.js';
-import {swimPose} from './swimmer.js';
+import {swimPose} from './swim-pose.js';
 import {clamp,wrap} from './motion.js';
 
 // Cosmetic state only. The relay already carries position, heading and
@@ -7,7 +7,11 @@ import {clamp,wrap} from './motion.js';
 export function waterPacket(game) {
   const b=game.ride, s=game.swim;
   if (b) return {water:{id:b.type.id,...(b.bid?{bid:b.bid}:{}),p:+b.pitch.toFixed(3),r:+b.roll.toFixed(3)},noReturn:1};
-  if (s && !s.climb && !s.fall) return {water:{id:'swim',k:+s.effort.toFixed(2)},noReturn:1};
+  if (s && !s.climb && !s.fall) {
+    const water={id:'swim',k:+s.effort.toFixed(2)};
+    if (s.blend<1) { water.b=+s.blend.toFixed(2); water.d=+s.depth.toFixed(2); }
+    return {water,noReturn:1};
+  }
   return game.active ? {noReturn:1} : null;
 }
 
@@ -39,9 +43,10 @@ export function waterPose(r,dt) {
   const a=r.waterPose;
   if(swimmer) {
     const k=safe(w.k,0,1);
-    a.phase+=(2.49+3.03*k+(k>.9?1.26:0))*dt;
+    const blend=safe(w.b??1,0,1);
+    a.phase+=((2.49+3.03*k+(k>.9?1.26:0))*blend+4.4*safe(state.s,0,4)*(1-blend))*dt;
     a.phase+=wrap(safe(state.wt,0,6.29)-a.phase)*Math.min(1,dt*4);
-    swimPose(cit,r.x,r.y+1.29,r.z,r.h,a.phase,k);
+    swimPose(cit,r.x,r.y+1.29,r.z,r.h,a.phase,k,blend,safe(w.d??1.29,0,1.29));
   } else {
     a.pitch+=(safe(w.p,-.4,.4)-a.pitch)*Math.min(1,dt*9);
     a.roll+=(safe(w.r,-.5,.5)-a.roll)*Math.min(1,dt*9);

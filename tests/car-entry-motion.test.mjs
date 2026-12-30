@@ -7,7 +7,7 @@ register(new URL('./three-alias.mjs',import.meta.url));
 const T = await import('three');
 const { installDummies } = await import('../js/characters/dummy.js');
 const { Player } = await import('../js/player.js');
-const { makeCarMesh, seatAnchor } = await import('../js/vehicles.js');
+const { makeCarMesh, seatAnchor, kindOf } = await import('../js/vehicles.js');
 const { doorSpec, DOOR_MAX } = await import('../js/cardoor.js');
 const { gripFrame } = await import('../js/driver-pose/wheel.js');
 const { seatX, SIT_DROP } = await import('../js/seating.js');
@@ -15,7 +15,7 @@ installDummies();
 
 function setup(kind, seat) {
   const scene=new T.Scene(), mesh=makeCarMesh(0x2061aa,kind).group;
-  const car={kind,mesh,x:12,y:3,z:-7,heading:.87,seats:[],color:0x2061aa};
+  const car={kind,mesh,wid:kindOf(kind).wid,x:12,y:3,z:-7,heading:.87,seats:[],color:0x2061aa};
   scene.add(mesh);
   mesh.position.set(car.x,car.y,car.z);
   mesh.rotation.y=car.heading;
@@ -29,9 +29,9 @@ function setup(kind, seat) {
   const onShut=()=>events.push('shut');
   const board=options=>p.boardVehicle(car,seat,{onDoor:()=>events.push('door'),
     onSeated:()=>events.push('seated'),onCancel:()=>events.push('cancel'),onShut,...options});
-  const exit=()=>p.beginExit({onOut:()=>events.push('out'),onShut});
-  function step() {
-    p.update(1/60,{world,input,camYaw:0});
+  const exit=options=>p.beginExit({onOut:()=>events.push('out'),onShut,...options});
+  function step(dt=1/60) {
+    p.update(dt,{world,input,camYaw:0});
     assert.ok(p._cit.pose().every(Number.isFinite));
     assert.ok(p.mesh.position.toArray().every(Number.isFinite));
     assert.ok(!car._door || (car._door.k>0 && car._door.k<=1));
@@ -40,10 +40,151 @@ function setup(kind, seat) {
     for(let i=0;i<240;i++) { if(fn())return; step(); }
     assert.fail('transition did not finish');
   }
-  return {p,car,scene,events,d,board,exit,step,until};
+  return {p,car,scene,events,d,board,exit,step,until,input};
 }
 
-for(const kind of ['octavia','roadster','picasso']) for(const seat of [0,1]) {
+function stepOutside(seat=0,kind='octavia',moving=false) {
+  const ride=setup(kind,seat);
+  const {p,car,board,exit,until,input,events}=ride;
+  assert.ok(board());
+  until(()=>p.inCar && !p.doorAnim);
+  events.length=0;
+  assert.ok(exit({voluntary:true}));
+  if(moving) input.moveZ=-1;
+  until(()=>!p.exiting);
+  assert.equal(car._door.k,1);
+  assert.deepEqual(events,['out']);
+  return ride;
+}
+
+for (const seat of [0,1]) for (const hz of [20,60,120]) {
+  test('stationary exit, seat '+seat+' at '+hz+' Hz waits 300 ms from landing and slams once',t=>{
+    // The animation resolver cross-fades on the presentation clock.
+    let ms=0;
+    t.mock.method(performance,'now',()=>ms);
+    const {p,car,d,step,events}=stepOutside(seat);
+    const {x,z}=p.pos, leaf=car._door;
+    for(let i=0;i<.3*hz;i++) {
+      ms+=1000/hz;
+      step(1/hz);
+      assert.equal(leaf.k,1);
+      assert.equal(p.doorCar,car);
+      assert.deepEqual(events,['out']);
+    }
+    const wrist=p._cit.joints()[d.side<0?'handL':'handR'];
+    const edge=leaf.pivot.children[0].localToWorld(new T.Vector3(d.handle.x,d.yBelt+.026,d.zB+.015));
+    assert.ok(wrist.distanceTo(edge)<.19,'hand to door edge '+wrist.distanceTo(edge));
+    for(let i=0;i<hz;i++) {
+      const before=leaf.k;
+      step(1/hz);
+      if(car._door) {
+        assert.ok(leaf.k<before && leaf.k>0);
+        assert.deepEqual(events,['out']);
+      }
+    }
+    assert.deepEqual(p.pos,{x,z});
+    assert.equal(p.doorCar,null);
+    assert.equal(car._door,null);
+    assert.deepEqual(events,['out','shut']);
+  });
+}
+
+test('walking out and later stopping leaves the same door and cabin open until re-entry',()=>{
+  const {p,car,step,until,input,board,events}=stepOutside(0,'octavia',true);
+  const leaf=car._door, cabin=car.mesh.userData.cabin;
+  const z=p.pos.z;
+  step();
+  assert.equal(p.doorAnim,null);
+  assert.equal(p.doorCar,null);
+  for(let i=0;i<135;i++) step();
+  input.moveZ=0;
+  for(let i=0;i<120;i++) step();
+  assert.ok(p.pos.z<z-3 && p.speed===0);
+  assert.equal(car._door,leaf);
+  assert.equal(leaf.k,1);
+  assert.equal(car.mesh.userData.cabin,cabin);
+  assert.deepEqual(events,['out']);
+  assert.ok(board());
+  until(()=>p.inCar && !p.doorAnim);
+  assert.equal(car._door,null);
+  assert.deepEqual(events,['out','seated','shut']);
+});
+
+test('one small stick movement just before the deadline cancels permanently, despawn frees the door',()=>{
+  const {p,car,step,input,events}=stepOutside(1,'roadster');
+  for(let i=0;i<17;i++) step();
+  input.moveX=.12;
+  step();
+  input.moveX=0;
+  for(let i=0;i<60;i++) step();
+  assert.equal(p.doorAnim,null);
+  assert.equal(car._door.k,1);
+  assert.deepEqual(events,['out']);
+  car.mesh.removeFromParent();
+  assert.equal(car._door,null);
+  assert.equal(car.mesh.userData.cabin,null);
+});
+
+test('boarding again during the pause takes over the open door without a second sound',()=>{
+  const {p,car,step,board,until,events}=stepOutside();
+  for(let i=0;i<12;i++) step();
+  assert.ok(board());
+  until(()=>p.inCar && !p.doorAnim);
+  assert.equal(car._door,null);
+  assert.deepEqual(events,['out','seated','shut']);
+});
+
+test('a passenger cannot slam a door from a distance when the driver pulls away',()=>{
+  const {p,car,step,events}=stepOutside(1);
+  car.x+=1;
+  for(let i=0;i<60;i++) step();
+  assert.equal(p.doorAnim,null);
+  assert.equal(car._door.k,1);
+  assert.deepEqual(events,['out']);
+});
+
+test('a car that stops during the exit still gives the player a choice on landing',()=>{
+  const {p,car,step,board,exit,until,input,events}=setup('octavia',0);
+  assert.ok(board());
+  until(()=>p.inCar && !p.doorAnim);
+  car.speed=1.2;
+  assert.ok(exit({voluntary:true}));
+  until(()=>p.exiting.phase==='out');
+  car.speed=0;
+  until(()=>!p.exiting);
+  input.moveX=-1;
+  for(let i=0;i<60;i++) step();
+  assert.equal(car._door?.k,1);
+  assert.deepEqual(events,['door','seated','shut','out']);
+});
+
+test('the procedural exit also lets the player leave the door open',()=>{
+  const {p,car,step,board,exit,until,input,events}=setup('fabia',0);
+  assert.ok(board());
+  until(()=>p.inCar && !p.doorAnim);
+  assert.ok(exit({voluntary:true}));
+  p.exiting.motion=false;
+  until(()=>!p.exiting);
+  input.moveX=-1;
+  step();
+  input.moveX=0;
+  for(let i=0;i<60;i++) step();
+  assert.equal(car._door.k,1);
+  assert.deepEqual(events,['door','seated','shut','out']);
+});
+
+test('after the push, walking away does not interrupt the slam',()=>{
+  const {p,car,step,input,events}=stepOutside();
+  for(let i=0;i<19;i++) step();
+  assert.ok(car._door.k<1);
+  input.moveX=1;
+  for(let i=0;i<60;i++) step();
+  assert.ok(p.speed>0);
+  assert.equal(car._door,null);
+  assert.deepEqual(events,['out','shut']);
+});
+
+for(const kind of ['octavia','roadster','picasso','silvia']) for(const seat of [0,1]) {
   test(kind+' front seat '+seat+' transfers once through the moving door',()=>{
     const {p,car,scene,events,d,board,exit,until}=setup(kind,seat);
     assert.ok(board());

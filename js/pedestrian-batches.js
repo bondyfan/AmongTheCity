@@ -68,6 +68,9 @@ function swap(p, next) {
   p.dispose = next.dispose;
   p.talk = next.talk ?? null;
   p.cit = next;
+  const dst = next.state ?? next, src = c.state ?? c;
+  dst.steering = p.steering;
+  if (src.gait?.a && dst.gait && p.steering?.idle > 0) Object.assign(dst.gait, src.gait);
   p.hand = next.parts?.handR;
   p.look = next.look;
   c.dispose();
@@ -136,7 +139,8 @@ export class WalkerBatches {
       av = c.avatar;
     const skin = av.hiUrl ? c.spec.skin : null;
     const mesh = this.append(av, skin, PLAYER_SCALE * c.size, p.heading, p.mesh.position, c.streetClothes);
-    if (c.v > 0 && c.gait.a) writeWalkRows(av, c, mesh.instanceColor, mesh.count - 1, walkDetail(d2, BATCH_OUT));
+    if (c.gait.a && (c.v > 0 || c.steering?.idle < 1 || c.steering?.head))
+      writeWalkRows(av, c, mesh.instanceColor, mesh.count - 1, walkDetail(d2, BATCH_OUT));
     else {
       const clip = av.idles[0] ?? av.gaits[0].clip;
       mesh.instanceColor.setXYZ(mesh.count - 1, farRow(av, clip, clip.dur * c.phase), 0, 0);
@@ -149,7 +153,8 @@ export class WalkerBatches {
     c.poseRow(mesh.instanceColor, mesh.count - 1);
   }
   append(av, skin, scale, heading, position, clothes = null) {
-    const key = skin ? av.id + ':' + skin : av.id;
+    // Both sports cuts share a mesh, distinct from the original trousers.
+    const key = (skin ? av.id + ':' + skin : av.id) + (clothes?.activewear ? ':active' : '');
     let mesh = this.batches.get(key);
     if (!mesh || mesh.count >= mesh.instanceMatrix.count) {
       const old = mesh;

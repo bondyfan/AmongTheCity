@@ -37,11 +37,13 @@ export class VehicleLenses {
     const d2=x*x+y*y+z*z;
     if (d2>=240*240) return;
     const dx=out[k+8], dz=out[k+10];
+    const lit=out[k+20]>0;
     for (const {point:p,rear} of clusters(g.attributes)) {
+      if (!lit && !rear) continue;
       const lx=x+p.x*out[k]+p.y*out[k+4]+p.z*dx;
       const ly=y+p.x*out[k+1]+p.y*out[k+5]+p.z*out[k+9];
       const lz=z+p.x*out[k+2]+p.y*out[k+6]+p.z*dz;
-      if (rear && d2<24*24) tails.push({x:lx,y:ly,z:lz,dx,dz,brake,carDistance2:d2});
+      if (rear && d2<24*24) tails.push({x:lx,y:ly,z:lz,dx,dz,brake,lit,carDistance2:d2});
       const facing=(rear ? -1 : 1)*(lx*dx+ly*out[k+9]+lz*dz)/Math.max(.1,Math.hypot(lx,ly,lz));
       if (facing<=.08) continue;
       const t=Math.min(1,(facing-.08)/.72);
@@ -55,7 +57,7 @@ export class VehicleLenses {
       const a=this.data;
       this.dirty=true;
       a[i]=lx; a[i+1]=ly; a[i+2]=lz;
-      a[i+3]=rear ? 4 : 3; a[i+4]=gain; a[i+5]=gain*brake;
+      a[i+3]=rear ? 4 : 3; a[i+4]=lit ? gain : 0; a[i+5]=gain*brake;
     }
   }
 

@@ -72,7 +72,7 @@ async function start() {
     checkGPU();
     const { parked, player, career } = __atc;
     return career.welcome().phase === 'explore' && !document.body.classList.contains('story-cinema') &&
-      parked.some(c => c.kind === 'octavia' && Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<3.4);
+      parked.some(c => c.parkOrigin === 'loan' && Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<3.4);
   }, 60000);
 }
 async function ready() {
@@ -179,9 +179,9 @@ async function welcomeTest() {
   // Place the guest at a second parked car. Unlock only this test vehicle.
   await page.evaluate(() => {
     const { parked, player, world, bikes } = __atc;
-    const cars = parked.filter(c => !c._show && c.kind !== 'octavia' &&
+    const cars = parked.filter(c => !c._show && c.kind !== 'golf4' &&
       Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<180);
-    const c = cars.find(c => c.kind === 'fabia') ?? cars.find(c => ['golf4','bmw','tesla'].includes(c.kind));
+    const c = cars.find(c => c.kind === 'fabia') ?? cars.find(c => ['octavia','bmw','tesla'].includes(c.kind));
     if (!c) throw Error('No second car nearby');
     c.unlocked = true;
     for (const side of [-1,1]) {
@@ -193,7 +193,7 @@ async function welcomeTest() {
     throw Error('Bikes at both doors');
   });
   await enter();
-  assert.notEqual((await snapshot('other-car', false)).car, 'octavia');
+  assert.notEqual((await snapshot('other-car', false)).car, 'golf4');
 }
 
 async function stationTest() {

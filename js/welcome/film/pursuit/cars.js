@@ -6,7 +6,7 @@ import { setCrewRole } from '../../../cardoor.js';
 import { LOOK_FLEET } from '../../../carlook.js';
 import { czechPatrol } from '../../../patrol-beacons.js';
 import { syncPatrolHalo } from '../../../patrol-halo.js';
-import { drives, heading, suspension } from './motion.js';
+import { contact, drives, heading, suspension } from './motion.js';
 
 function lightbar(body, kit, index, reduced) {
   const rail = new Mesh(kit.bar,kit.barMat);
@@ -40,7 +40,7 @@ function damage(hulls, kit, side, own) {
   const before = parts.map(m=>m.geometry);
   const copies = before.map(geometry=>new Mesh(geometry,kit.rail.material));
   const panel = { x:0, y:0, z:0, heading:0, len:4.69, mesh:{userData:{hulls:copies}} };
-  if (side) dentCar(panel,.91,.66,.74,-1,0,.29,.26);
+  if (side) dentCar(panel,.91,.66,contact.rear,-1,0,.29,.26);
   else dentCar(panel,.46,.54,-2.26,0,1,.43,.33);
   const after = copies.map((m,i)=>m.geometry === before[i] ? before[i] : own(m.geometry));
   return crushed => {

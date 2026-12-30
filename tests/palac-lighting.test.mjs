@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bake,pixel,width,height,density } from '../js/palac/irradiance.js';
+import { bake,lightWalls,pixel,width,height,density } from '../js/palac/irradiance.js';
 import { diagonal,H,onFlight,rotunda } from '../js/palac/plan.js';
 
 const address=(u,v,n)=>pixel(Math.floor((u+11)*density),Math.floor((v+2)*density),n);
@@ -38,4 +38,18 @@ test('The atrium admits daylight while the sloping truss casts a variable penumb
   assert.ok(shadow(1,0)>shadow(9,0));
   assert.ok(shadow(8,0)>shadow(8,3));
   assert.equal(shadow(1,0,1),0);
+});
+
+test('Palác wall footprints cross the worker boundary without copying combat state',()=>{
+  const fixture={hit:()=>true};
+  const wall={...boxes[0],du:.6,dv:.8,fixture};
+  fixture.boxes=[wall];
+  const solids=new Set([wall,boxes[1],wall]);
+  const lamps=[{u:150,v:115,n:1,w:.1,d:1.2}];
+  assert.throws(()=>structuredClone(solids),{name:'DataCloneError'});
+  const copy=structuredClone({boxes:lightWalls(solids),lamps});
+  assert.equal(copy.boxes.length,2);
+  assert.ok(!('fixture' in copy.boxes[0]));
+  assert.deepEqual(bake(copy.boxes,copy.lamps),bake(solids,lamps));
+  assert.equal(wall.fixture.hit(),true);
 });

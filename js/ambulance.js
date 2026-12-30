@@ -10,7 +10,8 @@ import { laneSide } from './regions.js';
 import * as THREE from 'three';
 import { TRAFFIC, LAYER_Y } from './config.js';
 import { distPointToSegment, roadGradeY, bridgeDeckHeight } from './geo.js';
-import { warning } from './response-siren.js';
+import { ambulanceWarning } from './ambulance-siren.js';
+import { hospitalVia, passingRoute } from './ambulance-run.js';
 import { worldT } from './worldclock.js';
 // Namespace imports on purpose, both of them. A NAMED import of something a
 // stale sibling does not export is a hard link error that takes the whole page
@@ -219,7 +220,7 @@ const PLAYER_GAP = 6;           // m the van holds off the player, in a car or o
                                 // at all of being rescued.
 
 // ---- siren ----------------------------------------------------------------
-const SIREN_R = 230;
+const SIREN_R = 620;
 
 const DT_MAX = 0.1;             // a step longer than this is a debugger, not a
                                 // frame — main.js already clamps to 0.05
@@ -355,18 +356,11 @@ function poseOn(e, s, seg) {
   return _pose;
 }
 
-// The band, wound by hand instead of taken from BoxGeometry. Not for the
-// vertex count — it is the same six quads — but for the UVs: three's box lays
-// its two ±X faces out with u running the SAME way round the solid, which on
-// a strip that carries a word means one flank of every ambulance reads
-// backwards. Written out, each flank gets u = 0 at the end that is on the
-// reader's left when they stand beside it, so both sides read forwards.
-//
-// The other four faces collapse onto a single texel of plain red (see
-// BAND_PLAIN_U): they are 1.5 cm-wide edges and nobody reads them, but a
-// stretched letter smeared along the top of the stripe is very visible indeed.
-function bandGeo() {
+// Each flank starts at the reader's left. The narrow edges sample plain
+// colour so the lettering never wraps onto the top or ends of the stripe.
+function bandGeo(funeral = false, panels) {
   const hx = BAND_W / 2, hy = BAND_H / 2, hz = BAND_L / 2;
+  panels ??= [[1, -hz, hz], [-1, -hz, hz]];
   const P = [], N = [], U = [], I = [];
   // One quad, wound CCW seen from outside; `n` is its outward normal and the
   // four corners arrive in reader order (bottom-left, bottom-right, top-right,
@@ -377,17 +371,31 @@ function bandGeo() {
     U.push(...uvs);
     I.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
-  const FLANK = [0, 0, 1, 0, 1, 1, 0, 1];
   const PLAIN = [BAND_PLAIN_U, 0.5, BAND_PLAIN_U, 0.5, BAND_PLAIN_U, 0.5, BAND_PLAIN_U, 0.5];
-  // Right flank. Standing at +x you face −x, so your right hand points at −z —
-  // the van's nose — and the word runs tail-to-nose.
-  quad([1, 0, 0], [hx, -hy, hz], [hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz], FLANK);
-  // Left flank: the mirror, so the word runs nose-to-tail and still forwards.
-  quad([-1, 0, 0], [-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, hz], [-hx, hy, -hz], FLANK);
-  quad([0, 1, 0], [-hx, hy, hz], [hx, hy, hz], [hx, hy, -hz], [-hx, hy, -hz], PLAIN);
-  quad([0, -1, 0], [-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz], PLAIN);
-  quad([0, 0, 1], [-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz], PLAIN);
-  quad([0, 0, -1], [hx, -hy, -hz], [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz], PLAIN);
+  for (const [side, front, rear] of panels) {
+    // Keep the full stripe's UVs even for the part on a swinging door.
+    const x = side * hx, left = side > 0 ? rear : front, right = side > 0 ? front : rear;
+    const u0 = .5 - side * left / BAND_L, u1 = .5 - side * right / BAND_L;
+    quad([side, 0, 0], [x, -hy, left], [x, -hy, right], [x, hy, right], [x, hy, left],
+      [u0, 0, u1, 0, u1, 1, u0, 1]);
+  }
+  const edges = (left, right, front, rear) => {
+    quad([0, 1, 0], [left, hy, rear], [right, hy, rear], [right, hy, front], [left, hy, front], PLAIN);
+    quad([0, -1, 0], [left, -hy, front], [right, -hy, front], [right, -hy, rear], [left, -hy, rear], PLAIN);
+    quad([0, 0, 1], [left, -hy, rear], [right, -hy, rear], [right, hy, rear], [left, hy, rear], PLAIN);
+    quad([0, 0, -1], [right, -hy, front], [left, -hy, front], [left, hy, front], [right, hy, front], PLAIN);
+  };
+  if (funeral) {
+    edges(-hx, hx, -hz, hz);
+  } else {
+    // Return 25 mm into each flank, just under the door skin. Joining
+    // the two sides would put a red shelf 23 cm above both cushions.
+    const inner = hx - 0.025;
+    for (const [side, front, rear] of panels) {
+      if (side < 0) edges(-hx, -inner, front, rear);
+      else edges(inner, hx, front, rear);
+    }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
@@ -395,6 +403,21 @@ function bandGeo() {
   g.setIndex(I);
   g.translate(0, BAND_Y, BAND_Z);
   return g;
+}
+
+// The stripe starts behind the hinge. Only its section up to the rear
+// door seam swings out. Keep the shared closed geometry intact for other vans.
+function moveBand(band, { side, zB }, hold) {
+  const A = rzpAssets(), end = BAND_L / 2, seam = zB - BAND_Z;
+  const parts = A.openBands[side] ??= {
+    body: bandGeo(false, [[-side, -end, end], [side, seam, end]]),
+    door: bandGeo(false, [[side, -end, seam]]),
+  };
+  band.geometry = parts.body;
+  const leaf = new THREE.Mesh(parts.door, band.material);
+  leaf.castShadow = band.castShadow;
+  hold.add(leaf);
+  return () => { band.geometry = A.band; };
 }
 
 // ONE texture for the whole service, for the reason traffic.js's liveryMat
@@ -459,7 +482,7 @@ function rzpAssets() {
   bar.translate(0, BAR_Y + 0.03, BAR_Z);          // sitting ON the roof
   const lamp = new THREE.BoxGeometry(0.36, 0.11, 0.19);
   _A = {
-    band, bar, lamp,
+    band, bar, lamp, openBands: {},
     // The band is a plain Lambert with a painted map. Retroreflective tape
     // genuinely does light up in headlights, but nothing in this renderer
     // models a beam hitting a surface, so an emissive here would glow at 3 a.m.
@@ -555,7 +578,8 @@ export class Ambulance {
     this.clock = null;
     this._t = this._now();      // cached clock, one read per update()
     this._callAt = 0;           // absolute deadlines, never countdowns
-    this.warning = warning(465,620,.4,SIREN_R);
+    this.warning = ambulanceWarning(SIREN_R);
+    this._run = null;
     this._ambientAt = 0;
     this._beaconWarned = 0;     // one warning per session, not one per flash
     this._n = 0;                // draw counter — see the note on Math.random
@@ -586,7 +610,11 @@ export class Ambulance {
     if (this.focus && dist(p.x-this.focus.x,p.z-this.focus.z)<42) this.say?.(message);
   }
 
-  request(p) { return this.calls.request(p); }
+  request(p) {
+    const accepted = this.calls.request(p);
+    if (accepted) this.cancelAmbientRun();
+    return accepted;
+  }
 
   roadPoint(edge, s) {
     const p = poseOn(edge,s,0);
@@ -596,6 +624,7 @@ export class Ambulance {
   }
 
   respond(p, pose) {
+    this.cancelAmbientRun();
     const car = this._van(pose.x,pose.z,pose.heading);
     if (!car) return null;
     car.playerAid = true;
@@ -661,6 +690,7 @@ export class Ambulance {
   }
 
   dispatch(job,route) {
+    this.cancelAmbientRun();
     const u = this._pool.find(r => r.mode === FREE);
     if (!u) return false;
     u.funeral = job.confirmed;
@@ -714,6 +744,8 @@ export class Ambulance {
     this._pickHospital(px, pz);
     const pcar = ctx.car ?? null;
     this.focus = ctx;
+    if (this._run && (this.calls.jobs.size || this._t >= this._run.dropAt || this._run.stuckT > 8))
+      this.cancelAmbientRun();
     this.calls.update(step,ctx);
     for (const u of this.abandoned) {
       if (u.car===pcar) this._yield(u);
@@ -748,7 +780,11 @@ export class Ambulance {
         u.remaining = u.edge.len-u.s + res.value.length;
         u.frontier = res.value.dist;
         if (!u.path.length && u.frontier>=110 && u.s>=u.edge.len) {
-          if (dist(u.x-px,u.z-pz)>KEEP_R) {
+          if (u===this._run) {
+            // A transfer can end here. Never leave its siren parked at
+            // the streaming frontier while waiting for the next tile.
+            this.cancelAmbientRun();
+          } else if (dist(u.x-px,u.z-pz)>KEEP_R) {
             if (u.job) this.calls.finish(u.job,true);
             this._drop(u);
           } else {
@@ -797,7 +833,7 @@ export class Ambulance {
     }
 
     this._ambient(px, pz);
-    this._siren(px, pz);
+    this._siren(px, pz, step);
     this._sync();
   }
 
@@ -851,6 +887,7 @@ export class Ambulance {
   call(x, z) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
     if (!this.traffic || !this.vehicles) return false;
+    this.cancelAmbientRun();
     this._pickHospital(x, z);
     const t = this._now();
 
@@ -986,8 +1023,8 @@ export class Ambulance {
   // Loaded (or not), and away. Blues back on: a van transporting a patient runs
   // them, and it is also what turns "a van stopped in the road" back into
   // something the player can read as leaving.
-  _homeward(u) {
-    if (u.mode === FREE) return;
+  _homeward(u, via = null) {
+    if (!u.car) return;
     u.mode = HOMEWARD;
     u.onCall = !u.funeral;
     u.tx = u.hospital?.x ?? this.hx; u.tz = u.hospital?.z ?? this.hz;
@@ -995,7 +1032,7 @@ export class Ambulance {
     u.dropAt = this._t + (u.hospital ? 600 : HOME_T);
     if (u.hospital) {
       u.homeTravel = 0;
-      u.search = hospitalRoute(u.edge.b,u.tx,u.tz,u.edge);
+      u.search = via ? hospitalVia(via,u.hospital) : hospitalRoute(u.edge.b,u.tx,u.tz,u.edge);
     } else u.path=null;
     u.giveUpAt = Infinity;
     u.stuckT = 0;
@@ -1003,6 +1040,53 @@ export class Ambulance {
   }
 
   // ------------------------------------------------------------ ambient ----
+
+  get ambientRunActive() { return this._run !== null; }
+
+  // The street event scheduler owns the odds and cooldown. A transfer has
+  // neither a patient ticket nor a scene and never spends the dispatch timer.
+  startAmbientRun(x,z) {
+    if (!this.traffic || !this.vehicles || !Number.isFinite(x) || !Number.isFinite(z) ||
+        this._run || this.calls.jobs.size || this.responses.size ||
+        this._pool.some(r=>r.mode!==FREE && r.mode!==AMBIENT)) return false;
+    const u = this._pool.find(r=>r.mode===FREE);
+    if (!u) return false;
+    this._pickHospital(x,z);
+    const hospital = {x:this.hx,z:this.hz};
+    const canStart = (e,s) => {
+      const start = poseOn(e,s,0);
+      return dist(start.x-x,start.z-z)>=AMB_R_MIN &&
+        !this._pool.some(r=>r.mode===AMBIENT && dist(r.x-start.x,r.z-start.z)<65);
+    };
+    const route = passingRoute(this.traffic,{x,z},hospital,hash32(this._now(),this._n),canStart);
+    if (!route) return false;
+    if (!this._build(u,route.e,route.s)) return false;
+    u.hospital = hospital;
+    this._homeward(u,route);
+    u.dropAt = this._now() + HOME_T;
+    this._run = u;
+    this._sync();
+    return true;
+  }
+
+  cancelAmbientRun() {
+    const u = this._run;
+    if (!u) return false;
+    this._run = null;
+    this.warning.stop();
+    // Let a visible van drive away quietly. Never pull the vehicle out
+    // from under a boarding interaction when a real call takes priority.
+    if (!u.boarding && this.focus && dist(u.x-this.focus.x,u.z-this.focus.z)>NOTICE_R) {
+      this._drop(u);
+      this._sync();
+    } else {
+      endResponse(this.traffic,u.car);
+      u.hospital = u.search = u.path = null;
+      u.waitForGraph = 0;
+      this._idle(u);
+    }
+    return true;
+  }
 
   // One van in the ordinary flow, now and then. It is heading for the hospital
   // — a crew coming back from a transfer — because that needs no waypoint
@@ -1026,6 +1110,7 @@ export class Ambulance {
     // must not be re-scanned every frame for the road it has not got.
     const h = hash32(this._n++, 0x5a17);
     this._ambientAt = this._t + AMBIENT_GAP + rnd01(h) * AMBIENT_JIT;
+    if (this._run) return;
     for (let i = 0; i < POOL_N; i++) if (this._pool[i].mode === AMBIENT) return;
     let u = null;
     for (let i = 0; i < POOL_N && !u; i++) if (this._pool[i].mode === FREE) u = this._pool[i];
@@ -1034,6 +1119,10 @@ export class Ambulance {
     // biasing it would put every one of them on the same three streets.
     if (!this._railNear(px, pz, AMB_R_MIN, AMB_R_MAX, AMB_R_IDEAL, NaN, NaN)) return;
     if (!this._build(u, _rail.e, _rail.s)) return;
+    this._idle(u);
+  }
+
+  _idle(u) {
     u.mode = AMBIENT;
     u.onCall = false;
     u.tx = this.hx; u.tz = this.hz;
@@ -1173,12 +1262,13 @@ export class Ambulance {
     if (!m || typeof m.add !== 'function') return;
     const A = rzpAssets();
     if (car.service === 'funeral') {
-      const strip = new THREE.Mesh(A.band,A.gold ??= bandMat(true));
+      const strip = new THREE.Mesh(A.funeralBand ??= bandGeo(true), A.gold ??= bandMat(true));
       (m.userData?.body ?? m).add(strip);
       return;
     }
     const g = new THREE.Group();
     const band = new THREE.Mesh(A.band, A.bandMat);
+    if (m.userData) m.userData.moveDoorMarkings = (spec, hold) => moveBand(band, spec, hold);
     const bar = new THREE.Mesh(A.bar, A.barMat);
     const l = new THREE.Mesh(A.lamp, A.lampOff), r = new THREE.Mesh(A.lamp, A.lampOff);
     l.position.set(-LAMP_X, BAR_Y + 0.11, BAR_Z);
@@ -1271,6 +1361,10 @@ export class Ambulance {
   }
 
   _clear(u, stolen = false) {
+    if (this._run === u) {
+      this._run = null;
+      this.warning.stop();
+    }
     endResponse(this.traffic,u.car);
     u.prevEdge=null;
     this.abandoned.delete(u);
@@ -1287,7 +1381,7 @@ export class Ambulance {
   // -------------------------------------------------------------- siren ----
 
   // Track the closest responding unit, including while it waits for a gap.
-  _siren(px, pz) {
+  _siren(px, pz, dt) {
     let near = null, nd = SIREN_R;
     for (let i = 0; i < POOL_N; i++) {
       const u = this._pool[i];
@@ -1300,7 +1394,7 @@ export class Ambulance {
       const d = dist(u.x-px,u.z-pz);
       if (d < nd) { nd=d; near=u; }
     }
-    this.warning.update(near,this._t);
+    this.warning.update(near,nd,dt);
   }
 
   // ------------------------------------------------------------ driving ----

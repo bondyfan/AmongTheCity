@@ -151,11 +151,11 @@ export function child(art,stage,who,reduced,table) {
   const shade=art.shadow(stage,0,.019,0,.54,.39);
   const take=boy && reach(c,'R');
   const target=new T.Vector3(), arm=new T.Quaternion(), elbow=new T.Quaternion(), hand=new T.Quaternion();
-  function sample(t) {
+  function sample(t,walkTime=t) {
     const voice=speechAt(who,t);
     speak(c,voice);
     const lean=boy ? ease(t,5.08,6.14) : ease(t,6.13,6.76)*.39;
-    const {speed,swing,arrive}=stride(t,lean);
+    const {speed,swing,arrive}=stride(walkTime,lean);
     shade.position.set(body.position.x,body.position.y+.003,body.position.z);
     const hear=boy ? ease(t,1.81,2.38) : ease(t,2.31,2.99);
     const reply=boy ? ease(t,3.33,3.8)-ease(t,4.27,4.82) :

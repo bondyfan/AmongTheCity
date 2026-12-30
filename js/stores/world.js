@@ -1,3 +1,4 @@
+import { withTrunkFinds } from '../hunting/trunk-finds.js';
 // ---- stores/world.js: the chain stores round the player, alive ----
 // Main thread. The chunk mesh draws a store's shell at every distance
 // (js/stores/build.js). This is everything that only exists near the player:
@@ -62,7 +63,7 @@ export class StoreWorld {
     this.list = [];                        // the same, as an array (hot paths)
     this.enabled = true;
     this.cart = new Cart();
-    this.bag = new Bag(deps.storage ?? null, deps.bagKey);
+    this.bag = new Bag(withTrunkFinds(deps.storage), deps.bagKey);
     this.order = new Order();
     this.panel = new StorePanel();
     this.carry = null;                     // the trolley or basket the player has, as a mesh
@@ -105,7 +106,7 @@ export class StoreWorld {
     this.carry?.dispose();
     this.carry = null;
     if (!kind) return;
-    this.carry = carrierMesh(kind, rec.chain.trolley ?? rec.chain.sign.bg);
+    this.carry = carrierMesh(kind, rec.chain.trolley ?? rec.chain.sign.bg, rec.chain.id);
     this.carry.kind = kind;
     this.carry.setCount(this.cart.count());
     this.scene.add(this.carry);
@@ -185,7 +186,7 @@ export class StoreWorld {
     const def = INTERIORS[rec.chain.kind];
     if (!def) return;
     const layout = def.layout(rec.site, rec);
-    const fit = buildFixtures(rec.site, layout, rec.fx.group, rec.fx.lighting);
+    const fit = (def.fixtures ?? buildFixtures)(rec.site, layout, rec.fx.group, rec.fx.lighting);
     rec.fx.lighting.furnish(fit.colliders);
     const d = this._shopDeps();
     const shop = new def.Shop(rec, layout, d);

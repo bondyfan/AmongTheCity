@@ -1,4 +1,4 @@
-import { sameLevel } from './levelsep.js';
+import { pedestrianAtLevel, sameLevel } from './levelsep.js';
 
 const BUFFER = 0.2;
 export const BACK_OUT = 2;
@@ -74,7 +74,7 @@ function conflicts(p, ox, oz, oh, x, z, h, len, wid) {
   if (start > BUFFER+travel) return false;
   // At walking pace leave room to inch past a corner that is swinging
   // away. Fast approaches always have the full braking reserve.
-  const buffer = !p.refuge?.out && travel<0.08 && Math.abs(b.speed)<1.6 ? 0.09 : BUFFER;
+  const buffer = !p.meet && !p.refuge?.out && travel<0.08 && Math.abs(b.speed)<1.6 ? 0.09 : BUFFER;
   const steps = Math.max(1,Math.ceil(travel/0.14));
   // An external impact can leave less room. Allow a separating move.
   const floor = Math.min(buffer,start);
@@ -88,11 +88,11 @@ function conflicts(p, ox, oz, oh, x, z, h, len, wid) {
 
 export function holdIfBlocked(sys, p, near) {
   const parked = sys.parkedHulls;
-  const manoeuvring = p.pass?.rejoin || p.body.speed<0 || p.reverse>0;
+  const manoeuvring = (p.meet && p.body.speed!==0) || p.pass?.rejoin || p.body.speed<0 || p.reverse>0;
   let stop = false;
   for (const o of near) {
     if (conflicts(p,o.px,o.pz,o.ph,o.sx,o.sz,o.sh,o.body.len,o.body.wid)) {
-      if (p.preview) p.blocker=o;
+      p.blocker=o;
       stop = true;
       break;
     }
@@ -117,17 +117,23 @@ export function holdIfBlocked(sys, p, near) {
     const a=sys._obst;
     for (let i=0;i<a.length;i+=4) {
       const t=sys._targets[i];
-      if (!t || !sameLevel(p.sy,a[i+3])) continue;
-      if (conflicts(p,a[i],a[i+1],t.h,a[i],a[i+1],t.h,t.len,t.wid)) { stop=true; break; }
+      if (Math.abs(a[i]-p.sx)>22 || Math.abs(a[i+1]-p.sz)>22) continue;
+      if ((!t && !manoeuvring) || !sameLevel(p.sy,a[i+3])) continue;
+      const h=t?.h ?? 0, size=t ? 0 : a[i+2]*2;
+      if (conflicts(p,a[i],a[i+1],h,a[i],a[i+1],h,t?.len ?? size,t?.wid ?? size)) { stop=true; break; }
     }
   }
   if (!stop && (manoeuvring || p.refuge?.out)) {
     const b=p.body;
-    for (const group of [sys.people,sys.walkers,sys.actors,sys.blockers]) if (group)
+    const passengers=sys.busPassengers?.people;
+    for (const group of [sys.people,passengers,sys.walkers,sys.actors,sys.blockers]) if (group)
       for (const item of group) {
         const c=item.hull ?? item;
-        if (Math.abs(c.x-b.x)>12 || Math.abs(c.z-b.z)>12 || !sameLevel(c.y,p.sy)) continue;
-        const size=c.body===true ? 1.8 : 1;
+        if (Math.abs(c.x-b.x)>12 || Math.abs(c.z-b.z)>12) continue;
+        const person=group===sys.people || group===passengers;
+        if (!(person ? pedestrianAtLevel(c,p.sy) : sameLevel(c.y,p.sy))) continue;
+        // A person can step behind a reversing car between two previews.
+        const size=c.body===true ? 1.8 : p.meet ? 1.5 : 1;
         if (conflicts(p,c.x,c.z,c.heading ?? 0,c.x,c.z,c.heading ?? 0,c.len ?? size,c.wid ?? size)) {
           stop=true;
           break;
@@ -164,7 +170,7 @@ function stand(b) {
   return true;
 }
 
-function canBackOut(sys,p,near,fx,fz,distance) {
+export function canBackOut(sys,p,near,fx,fz,distance) {
   const b={...p.body,speed:-1};
   const probe={body:b,sy:p.sy,edge:p.edge,sh:p.sh};
   for (let i=1;i<=distance*5;i++) {
@@ -189,15 +195,17 @@ export function makeRoom(sys,p,near,dt) {
     } else if (!p.reverse && !p.pass && b.speed<=.3 && forwardGap(p,o,wait.distance+.5)<BUFFER)
       return stand(b);
   }
-  if (p.pass || p.footWait || p.edge.mw || p.atStop>=0 || b.speed>0.3) {
+  if (p.pass || p.footWait || p.edge.mw || p.atStop>=0 || b.speed>0.3 ||
+      (!p.reverse && (p.nwait>0 || p.ctlHold))) {
     p.boxed=p.reverse=0;
+    if (p.jamDriver) p.jamDriver=null;
     return;
   }
   const fx=-Math.sin(p.sh), fz=-Math.cos(p.sh);
   if (!p.reverse) {
     let jam=null, tight=false;
     for (const o of near) {
-      if (!o.route || o===p.gaveWay?.driver || o.gaveWay?.driver===p ||
+      if (!o.route || o.meet || o===p.gaveWay?.driver || o.gaveWay?.driver===p ||
           Math.abs(o.body.speed)>0.3 || (o.sx-p.sx)*fx+(o.sz-p.sz)*fz<0 ||
           Math.cos(p.sh-o.sh)>0.95) continue;
       // The passing driver can tell whether backing up will actually
@@ -206,6 +214,8 @@ export function makeRoom(sys,p,near,dt) {
         if (o.pass.needsRoom===p) { jam=o; break; }
         continue;
       }
+      if (p.sigQ || o.sigQ || o.nwait>0 || o.ctlHold || o.atStop>=0 || o.motion || o.wreck || o.car?.driver?.dead ||
+          (p.nose===o && o.nose===p)) continue;
       const gap=bodyGap(p.sx,p.sz,p.sh,b.len,b.wid,o.sx,o.sz,o.sh,o.body.len,o.body.wid);
       // Closely spaced junctions can trap turning drivers between two
       // stop lines. Only give these turns extra room to back out.
@@ -219,6 +229,7 @@ export function makeRoom(sys,p,near,dt) {
       if (forwardGap(o,after,o.body.len)<BUFFER) continue;
       jam=o; tight=short; break;
     }
+    if (p.jamDriver!==jam) { p.jamDriver=jam; p.boxed=0; }
     p.boxed=jam ? (p.boxed || 0)+dt : 0;
     if (p.boxed<1.2+(p.seed&7)*0.18) return;
     const distance=tight ? 3 : BACK_OUT;
@@ -229,30 +240,39 @@ export function makeRoom(sys,p,near,dt) {
     // counts as having made it past the obstruction.
     p.gaveWay={driver:jam,arc:p.bArc,distance};
   }
+  return backStep(sys,p,dt,fx,fz,p);
+}
+
+export function backStep(sys,p,dt,fx,fz,plan,limit=1.1) {
+  const b=p.body;
   // A pedestrian can enter the safety margin during the manoeuvre.
   // Pause the remaining distance instead of consuming the only yield.
   const rear=b.len/2+1;
-  function behind(x,z,y) {
+  function behind(x,z) {
     const d=(p.sx-x)*fx+(p.sz-z)*fz;
-    return d>0 && d<rear+2 && Math.abs((x-p.sx)*fz-(z-p.sz)*fx)<b.wid/2+1 && sameLevel(p.sy,y);
+    return d>0 && d<rear+2 && Math.abs((x-p.sx)*fz-(z-p.sz)*fx)<b.wid/2+1;
   }
-  for (const group of [sys.people,sys.walkers]) if (group)
-    for (const w of group) if (behind(w.x,w.z,w.y)) return stand(b);
+  for (const group of [sys.people,sys.busPassengers?.people,sys.walkers]) if (group)
+    for (const w of group) if (behind(w.x,w.z) && pedestrianAtLevel(w,p.sy)) return stand(b);
   for (let i=0;i<sys._obst.length;i+=4)
-    if (behind(sys._obst[i],sys._obst[i+1],sys._obst[i+3])) return stand(b);
+    if (behind(sys._obst[i],sys._obst[i+1]) && sameLevel(p.sy,sys._obst[i+3])) return stand(b);
   // Brake the last forward creep before engaging reverse. Reserve enough
   // distance to stop again in discrete steps at the same acceleration.
   if (b.speed>0) {
     b.speed=Math.max(0,b.speed-2*dt);
     return true;
   }
-  // n braking steps at 2 m/s² cover n*dt*v - n*(n-1)*dt².
-  const n=Math.max(1,Math.ceil(Math.sqrt(.25+p.reverse/(dt*dt))-.5));
-  const safe=p.reverse/(n*dt)+(n-1)*dt;
-  const d=Math.min(p.reverse,dt*Math.min(1.1,safe,-b.speed+dt*2));
+  const d=reverseStep(plan.reverse,b.speed,dt,limit);
   b.x=p.sx-fx*d; b.z=p.sz-fz*d; b.heading=p.sh;
   b.speed=-d/dt; b.steer=b.kappa=b._lat=b.yaw=0;
-  p.reverse-=d;
-  if (p.reverse<1e-6) p.reverse=0;
+  plan.reverse-=d;
+  if (plan.reverse<1e-6) plan.reverse=0;
   return true;
+}
+
+// n braking steps at 2 m/s² cover n*dt*v - n*(n-1)*dt².
+export function reverseStep(left,speed,dt,limit=1.1) {
+  const n=Math.max(1,Math.ceil(Math.sqrt(.25+left/(dt*dt))-.5));
+  const safe=left/(n*dt)+(n-1)*dt;
+  return Math.min(left,dt*Math.min(limit,safe,Math.max(0,-speed+dt*2)));
 }

@@ -11,6 +11,7 @@ import { signBrand, signAspect, signQuad } from './signs.js';
 import { dressFast } from './dressfast.js';
 import { dressShow } from './dressshow.js';
 import { apronOf } from './site.js';
+import { lidlFacade } from './lidl/facade.js';
 
 const STEEL = 0x9da1a5, DARK = 0x33373c;
 
@@ -141,6 +142,12 @@ export function dressStore(kit, f, site, ctx) {
   const chain = site.chain, A = chain.arch, sp = site.spots;
   const F = new Frame(kit, site.door.x, site.door.z, site.nx, site.nz, 0);
   kit.ao = false;
+  if (chain.id === 'lidl') {
+    apron(kit, F, site);
+    lidlFacade(kit, F, site, ctx);
+    kit.ao = true;
+    return;
+  }
   if (chain.kind === 'fast') { dressFast(kit, F, site, ctx, f); kit.ao = true; return; }
   if (chain.kind === 'showroom') { dressShow(kit, F, site, ctx); kit.ao = true; return; }
 

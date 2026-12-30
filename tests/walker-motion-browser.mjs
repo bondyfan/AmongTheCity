@@ -159,7 +159,7 @@ try {
   // Return control to the game. Check the first steps after getting out
   // of the nearby vehicle, without changing its driver or the player's pose.
   await page.waitForFunction(()=>__atc.career.welcome()?.phase==='explore' && !document.body.classList.contains('story-cinema') &&
-    __atc.parked.some(c=>c.kind==='octavia'&&Math.hypot(c.x-__atc.player.pos.x,c.z-__atc.player.pos.z)<3.4));
+    __atc.parked.some(c=>c.parkOrigin==='loan'&&Math.hypot(c.x-__atc.player.pos.x,c.z-__atc.player.pos.z)<3.4));
   await page.keyboard.press('e');
   await page.waitForFunction(()=>__atc.game.car && !__atc.player.boarding && !__atc.player.doorAnim,null,{timeout:25000});
   await page.keyboard.press('e');

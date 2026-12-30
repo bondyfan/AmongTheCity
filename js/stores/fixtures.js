@@ -1,3 +1,5 @@
+import { lidlRoom } from './lidl/room.js';
+import { lidlModule } from './lidl/stock.js';
 // ---- stores/fixtures.js: a store's fittings as a handful of draw calls ----
 // Main thread only. Takes the layout (js/stores/layout.js or eatlayout.js) and
 // stands it in the store's own group: one InstancedMesh per kind of fitting,
@@ -74,6 +76,7 @@ export function buildFixtures(site, layout, group, lighting) {
   }
   const { r } = layout.room, fl = site.floor + 0.03;
   const byType = new Map();
+  const lidl = site.chain.id === 'lidl' && layout.kind === 'market' && !!lighting;
   const colliders = [], shotBoxes=[];
   const put = (t, u, v, yaw, look, scaleX = 1) => {
     let a = byType.get(t);
@@ -81,6 +84,8 @@ export function buildFixtures(site, layout, group, lighting) {
     a.push({ u, v, yaw, look, scaleX });
   };
   for (const f of layout.fixtures) {
+
+    if (lidl && f.t === 'gate') continue;
     const geoT = f.t === 'bakery' ? 'wallshelf' : f.t;
     if (!FITTINGS[geoT]) continue;
     const foot = FOOT[geoT];
@@ -90,7 +95,8 @@ export function buildFixtures(site, layout, group, lighting) {
     if (f.along === 'a') yaw = f.face !== undefined ? (f.face > 0 ? Math.PI / 2 : -Math.PI / 2) : (f.b > W / 2 ? -Math.PI / 2 : Math.PI / 2);
     else yaw = f.face !== undefined ? (f.face > 0 ? Math.PI : 0) : (f.a > D / 2 ? 0 : Math.PI);
     if (f.t === 'gondola' || f.t === 'rack' || f.t === 'freezer' || f.t === 'bins' || f.t === 'till') yaw = f.along === 'a' ? Math.PI / 2 : 0;
-    if (f.t === 'produce') yaw = f.b > layout.lane.c ? Math.PI / 2 : -Math.PI / 2;
+
+    if (f.t === 'produce') yaw = (f.b > layout.lane.c ? 1 : -1) * (lidl ? -1 : 1) * Math.PI / 2;
     if (f.t === 'self') yaw = f.face > 0 ? Math.PI / 2 : -Math.PI / 2;
     if (f.yaw !== undefined) yaw = f.yaw;
     const single = f.t === 'till' || f.t === 'self' || f.t === 'baskets' || f.single;
@@ -122,7 +128,7 @@ export function buildFixtures(site, layout, group, lighting) {
   const mat = lighting ? lighting.fixture(fixtureMaterial()) : fixtureMaterial(), made = [];
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
   for (const [t, list] of byType) {
-    const geo = geoOf(t).clone();              // its own instance attributes
+    const geo = (lidl ? lidlModule(t) : null) ?? geoOf(t).clone();
     const mesh = new THREE.InstancedMesh(geo, mat, list.length);
     const cells = new Float32Array(list.length * 2);
     list.forEach((it, i) => {
@@ -151,7 +157,8 @@ export function buildFixtures(site, layout, group, lighting) {
   }
 
   // The recessed strip pattern is part of the shared ceiling material.
-  const boards = layout.kind === 'market' ? deptBoards(site, layout, group)
+  const boards = lidl ? lidlRoom(site,layout,group,lighting,colliders,ceilAt(site,0)-site.floor-.04)
+    : layout.kind === 'market' ? deptBoards(site, layout, group)
     : layout.kind === 'showroom' ? showBoards(site,layout,group) : null;
   return {
     colliders, shotBoxes,

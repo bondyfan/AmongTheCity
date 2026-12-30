@@ -101,7 +101,7 @@ try {
   await page.evaluate(async()=>{window.gripFrame=(await import('/js/driver-pose/wheel.js')).gripFrame});
   await wait(()=>{
     check();
-    window.loan=__atc.parked.find(c=>c.kind==='octavia' && c.color===0x2061aa &&
+    window.loan=__atc.parked.find(c=>c.parkOrigin==='loan' && c.color===0x2061aa &&
       Math.hypot(c.x-__atc.player.pos.x,c.z-__atc.player.pos.z)<50);
     return !!window.loan;
   });
@@ -171,7 +171,7 @@ try {
   await wait(()=>__atc.cam().cabin);
   await key('q');
   await wait(()=>__atc.footCombat.arms.ammo.rounds===12 && !__atc.player.driverAction.raise);
-  await key('f');
+  await page.keyboard.press('f',{delay:700});
   await wait(()=>loan.ignition==='running');
   await page.keyboard.down('w');
   await wait(()=>loan.speed>.7);

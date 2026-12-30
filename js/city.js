@@ -61,6 +61,7 @@ import { Brezuvky } from './brezuvky/world.js';
 import { curtainContact } from './kuneticka/curtain.js';
 import { gateFloor } from './kuneticka/bailey.js';
 import { landmarkOf, landmarkSolids, solidHas } from './landmarks.js';
+import { pushWalkBox } from './walk-box.js';
 import { ModelDamage } from './model-damage/world.js';
 import { returnBuilding } from './model-damage/return-sites.js';
 import { isOldBridgeWay } from './landmarks-praha.js';
@@ -815,7 +816,8 @@ export class CityWorld {
       // wait behind four tiles nobody could see. With the bake paced over
       // frames (below) that wait would be the ground under the next street
       // settling long after play began.
-      this._pickBake(focus);
+      // Prioritise a held arrival without changing the player's streaming window.
+      this._pickBake(this._streamHold?.focus ?? focus);
       // These two are only read INSIDE the built window — the canopy for the
       // tree scatter, the ground class for what unmapped ground is sealed with
       // — so they follow the geometry rings rather than the clock, but they
@@ -2786,6 +2788,7 @@ export class CityWorld {
     if (opts && !(opts.y !== undefined && !opts.interior)) {
       pushed = this.trunks?.collide(pos, radius, lv) || pushed;
       pushed = this.forest?.collide(pos,radius,lv) || pushed;
+      if (opts.interior) pushed = this.cemeteries?.collide(pos,radius,opts.yLo ?? lv) || pushed;
     }
     // the D11's median barrier and guard rails (js/mwsolid.js, the mesher's own plan)
     pushed = barrierCollide(this, pos, radius, opts) || pushed;
@@ -2850,6 +2853,14 @@ export class CityWorld {
         if (lv!=null && this.modelDamage?.open(b._id,pos.x,opts.yLo??lv,pos.z,radius,opts.yHi??lv+1.55)) continue;
         for (const s of lm) {
           if (s.bot > 0.5 || (above !== undefined && g + s.top <= above)) continue;
+          const run = walker && s.storeGlass && this.stores?.recs?.get(b._id)?.fx?.glassRuns?.get(s.storeGlass);
+          if (run && opts.yLo != null && opts.yHi != null) {
+            for (const p of run) {
+              if (p.dead || p.y+p.hy <= opts.yLo || p.y-p.hy >= opts.yHi) continue;
+              if (pushWalkBox(pos, radius, p, opts.yLo, opts.yHi)) pushed = true;
+            }
+            continue;
+          }
           pushed = this._pushOutOfPoly(pos, radius, s.ring, s.holes, true) || pushed;
         }
         continue;

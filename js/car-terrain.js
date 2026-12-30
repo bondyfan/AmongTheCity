@@ -46,13 +46,17 @@ export function carTerrain(car, dt, world) {
     w.dz = z == null ? 0 : w.z - z;
     if (refresh) {
       readTread(s, w, world, car, w.x, w.z, car.y, rain);
-      w.rough = w.loose ? roughness(w.id, true) : 0;
+      const rough = w.loose ? roughness(w.id, true) : 0;
+      if (rough !== w.rough) w.hub = null;
+      w.rough = rough;
+      w.rut = Math.sqrt(rough);
       w.level = null;
     } else {
       w.y += w.sx * w.dx + w.sz * w.dz;
     }
     seatWheel(w, true, dt, false);
     loose += w.loose;
+    if (!w.grounded || speed <= .15) w.hub = null;
     if (w.rough) active = true;
   }
   if (refresh) {
@@ -93,6 +97,7 @@ export function endCarTerrain(car, world, kind, rearShare, gas, hb, foot, dt) {
     if (car.air || (s.support != null && !(s.support & (1 << i)))) {
       wheelPoint(w, car, i, Math.cos(car.heading), -Math.sin(car.heading));
       w.y = car.y; w.id = null;
+      w.hub = null;
       s.refresh = 0;
       seatWheel(w, false, dt, true);
     } else if (w.id == null) {
@@ -115,14 +120,30 @@ export function endCarTerrain(car, world, kind, rearShare, gas, hb, foot, dt) {
   publishWheels(car, s);
 }
 
-function contact(w, back, load) {
-  return tyreRelief(w.x - w.dx * back, w.z - w.dz * back, w.rough * load);
+function contact(s, i, back, k) {
+  const w = s.wheels[i];
+  if (!w.rough || !w.grounded || (s.support != null && !(s.support & (1 << i)))) {
+    w.rise = 0;
+    return 0;
+  }
+  const y = tyreRelief(w.x - w.dx * back, w.z - w.dz * back, w.rough * s.load, w.rut * s.load);
+  // Tyre compliance rounds sharp edges. Seed on contact so changing
+  // material or touching down cannot deliver a fictitious damper impulse.
+  const hub = w.hub ?? y;
+  w.rise = (y - hub) * k;
+  w.hub = hub + w.rise;
+  return w.hub;
 }
 
-export function ridePlane(s, back) {
-  const fl = contact(s.wheels[0], back, s.load), fr = contact(s.wheels[1], back, s.load);
-  const rl = contact(s.wheels[2], back, s.load), rr = contact(s.wheels[3], back, s.load);
+export function ridePlane(s, back, dt) {
+  const k = 1 - Math.exp(-20 * dt);
+  const fl = contact(s, 0, back, k), fr = contact(s, 1, back, k);
+  const rl = contact(s, 2, back, k), rr = contact(s, 3, back, k);
   s.y = (fl + fr + rl + rr) * .25;
   s.pitch = Math.max(-.024, Math.min(.024, (fl + fr - rl - rr) * .5 / s.base));
   s.roll = Math.max(-.03, Math.min(.03, (fr + rr - fl - rl) * .5 / s.width));
+  const [a, b, c, d] = s.wheels;
+  s.heaveStep = (a.rise + b.rise + c.rise + d.rise) * .25;
+  s.pitchStep = (a.rise + b.rise - c.rise - d.rise) * .5 / s.base;
+  s.rollStep = (b.rise + d.rise - a.rise - c.rise) * .5 / s.width;
 }

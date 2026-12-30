@@ -294,7 +294,7 @@ try {
 async function cityWalk(warp,take,runs) {
  const press=key=>page.keyboard.press(key,{delay:100});
  const until=fn=>page.waitForFunction(fn,null,{timeout:25000});
- await until(()=>window.loan=a.parked.find(c=>c.kind==='octavia' && c.color===0x2061aa &&
+ await until(()=>window.loan=a.parked.find(c=>c.parkOrigin==='loan' && c.color===0x2061aa &&
    Math.hypot(c.x-a.player.pos.x,c.z-a.player.pos.z)<50));
  await page.evaluate(()=>{
    const {player,world,bikes}=a;
@@ -307,7 +307,7 @@ async function cityWalk(warp,take,runs) {
  });
  await press('e');
  await until(()=>a.game.car===loan && !a.player.boarding && !a.player.doorAnim);
- if(await page.evaluate(()=>loan.ignition==='off')) await press('f');
+ if(await page.evaluate(()=>loan.ignition==='off')) await page.keyboard.press('f',{delay:700});
  await until(()=>loan.ignition==='running');
  await page.evaluate(()=>{events.length=0;real.length=0});
  await page.keyboard.down('w');

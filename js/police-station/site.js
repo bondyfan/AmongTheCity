@@ -18,8 +18,20 @@ export function stationBay(x,z) {
   const spot= x===1300.4 && z===317 ? 1276 :
               x===1313.7 && z===317.2 ? 1311 :
               x===1291.8 && z===311.5 ? 1270 : null;
-  if (!spot) return null;
-  return {x:spot,z:279.9+(spot-1226.9)*4.6/141.5+2.86,heading:Math.atan2(-141.5,-4.6)};
+  return spot ? kerb(spot) : null;
+}
+
+function kerb(spot) {
+  // Place the centre just outside the rendered 8 m strip, clear of the lane.
+  return {x:spot,z:279.9+(spot-1226.9)*4.6/141.5+4.1,heading:Math.atan2(-141.5,-4.6)};
+}
+
+// Keep alternatives on the same side of the crossing and out of the junction.
+export function stationBays(x,z) {
+  const first=stationBay(x,z);
+  if (!first) return null;
+  const alternatives=first.x>1292 ? [1315,1308,1319,1325,1331] : [1278,1274,1268,1264,1254,1248];
+  return [first,...alternatives.map(kerb)];
 }
 
 export function underStationCanopy(eye,player) {

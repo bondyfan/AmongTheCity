@@ -19,7 +19,7 @@ function printFashion(ctx){
     ctx.restore();
   }
 }
-export function lettering(k,p,part){
+export function fashionSheet(k){
   if(k.materials&&!k.materials.fashionPrint){
     const canvas=document.createElement('canvas');
     canvas.width=canvas.height=2048;
@@ -33,6 +33,9 @@ export function lettering(k,p,part){
     k.lighting?.shop(mat,'fashionPrint');
     mat.addEventListener('dispose',()=>map.dispose());
   }
+}
+export function lettering(k,p,part){
+  fashionSheet(k);
   const i=ids.indexOf(p.id),x=i%4*512,y=Math.floor(i/4)*88;
   const uv=(u,v,w,h)=>[(u+2)/2048,1-(v+h-2)/2048,(u+w-2)/2048,1-(v+2)/2048];
   if(part==='stock')return uv(i%8*256,1152+Math.floor(i/8)*128,256,128);

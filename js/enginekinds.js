@@ -14,6 +14,17 @@
 // stop; `loud` is how far the voice carries when the budget ranks traffic.
 
 export const ENGINE_KINDS = {
+  // Ported twin rotor. One exhaust pulse per rotor per shaft revolution.
+  rx7: {
+    eng: { rotors: 2, idle: 990, redline: 8800, exL: 1.86, exG: .47, tailL: .56, tailG: .38,
+      rise: [.52, .085], decay: 1.35, hdr: .095, mufLo: 560, mufHi: 5350, radF: 255,
+      boomF: 166, boom: .52, intake: .47, inF: 545, airF: 1160, knock: 0, mech: .055,
+      rasp: .27, roar: .34, turbo: .92, turboF: [1750, 6950], bov: .5, pops: .68,
+      cov: [.29, .021], vol: 1.08 },
+    box: { idle: 990, redline: 8800, kph: [7.6, 12.1, 17.7, 23.8, 31.7, 38.2],
+      up: [2650, 8420], down: [1570, 4420], shift: .17, fall: 7850, rise: 13800, launch: 3420 },
+    vmax: 78, accel: 11.6, loud: 1.25, directLift: true,
+  },
   // 1.6 HDi, five long ratios and a quiet turbo over the diesel clatter.
   picasso: {
     eng: { cyl: 4, diesel: 1, idle: 790, redline: 4600, exL: 2.85, mufLo: 260, mufHi: 1550,
@@ -22,6 +33,18 @@ export const ENGINE_KINDS = {
     box: { idle: 790, redline: 4600, kph: [8.6, 16.4, 25.8, 35.6, 45.4], up: [1750, 4150],
       down: [1050, 2450], shift: .36, fall: 3300, rise: 5100, launch: 1650 },
     vmax: 50, accel: 3.64, loud: .98,
+  },
+  // SR20DET drift tune. Short, lightly damped exhaust with a strong low
+  // resonance, an open intake and a conspicuous dump valve on lift.
+  silvia: {
+    eng: { cyl: 4, idle: 940, redline: 8000, exL: 2.26, exG: .63, tailL: .93, tailG: .48,
+      rise: [.73, .13], decay: 2.25, hdr: .31, mufLo: 395, mufHi: 4150, radF: 145,
+      boomF: 124, boom: 1.15, intake: .85, inF: 267, airF: 810, knock: .08, mech: .17,
+      rasp: .57, roar: .67, turbo: 1.32, turboF: [1900, 6050], bov: 1.28, pops: .82,
+      cov: [.19, .053], vol: 1.09 },
+    box: { idle: 940, redline: 8000, kph: [8.35, 13.9, 19.8, 25.6, 31.5, 38.6],
+      up: [2350, 7660], down: [1380, 4010], shift: .19, fall: 6800, rise: 12100, launch: 3170 },
+    vmax: 76, accel: 11.25, loud: 1.24, directLift: true,
   },
   // Naturally aspirated four and a long fifth gear.
   golf4: {

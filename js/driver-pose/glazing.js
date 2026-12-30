@@ -6,6 +6,7 @@ export { glazing } from '../glass-fragments.js';
 // so the fragment pass can open all three layers without editing collision
 // geometry. Opposite windows share a projection, but can break separately.
 const windows = new WeakMap();
+const openWindows = new WeakMap();
 const steps = 32;
 const axes = { top:[0,2,1], side:[2,1,0], front:[0,1,2], rear:[0,1,2] };
 
@@ -52,13 +53,22 @@ function aperture(data, pane, p, start) {
   while (data.length%16) data.push(0);
 }
 
-export function glassFor(g,spec) {
+export function glassFor(g,spec,openings=null) {
   const { position:p, normal:n, cpbr } = g.attributes;
-  const cached = windows.get(g);
+  const cache = openings ? openWindows : windows;
+  const cached = cache.get(g);
   if (cached && cached.version === p.version && cached.finish === cpbr.version) return cached;
   const spans=[], vertices=[], normals=[], indices=[];
   const paneIndex=new Int32Array(p.count).fill(-1);
   let count=0;
+  // The door leaves carry their own glass while open. Cut the full
+  // rectangular opening through the merged hull using the same span format.
+  if (openings) for (const {a,b,top} of openings) {
+    spans.push(1,.46,steps/(top-.46),top,.99,1.42,0,0);
+    for (let i=0;i<=steps;i++) spans.push(a,b);
+    while (spans.length%16) spans.push(0);
+    count++;
+  }
   for (const pane of g.userData.panes) {
     const { start, end, rows, stride, view } = pane;
     if (!rows || !stride || end<=start) continue;
@@ -67,6 +77,8 @@ export function glassFor(g,spec) {
       || (view==='top' && p.getY(start)>spec.roofY-.12 && p.getZ(start)<spec.seatZ+.5);
     const size=stride*rows.length;
     for (let first=start; first+size<=end; first+=size) {
+      if (openings && view==='side' && p.getX(first)>0 &&
+          openings.some(({a,b})=>p.getZ(first)>a && p.getZ(first)<b)) continue;
       const broken=cpbr.getZ(first)<.01;
       if (opaque && !broken && !pane.saloon) continue;
       const prev=spans.length;
@@ -95,6 +107,6 @@ export function glassFor(g,spec) {
   geo.setIndex(indices);
   const record={ version:p.version, finish:cpbr.version, geo, count, spans:new Float32Array(spans) };
   cached?.geo.dispose();
-  windows.set(g,record);
+  cache.set(g,record);
   return record;
 }

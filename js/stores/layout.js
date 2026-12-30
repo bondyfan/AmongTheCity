@@ -12,6 +12,7 @@
 // aisle, and back along the front through the tills to the same door.
 
 import { shopRect, hashK } from './site.js';
+import { lidlEndcap } from './lidl/plan.js';
 
 /** The departments, in the order the aisles are given them. */
 export const AISLE_CATS = ['dry', 'drinks', 'sweets', 'dairy', 'snacks', 'frozen', 'meat', 'beer', 'drug', 'home'];
@@ -114,6 +115,7 @@ export function marketLayout(site) {
   const lc = (l0 + l1) / 2;
   for (let i = 0; i < nIsl; i++) {
     const a = aAisle0 + 1.3 + i * 3.1;
+    if (chain.id === 'lidl') pt('shelf', a, lc, { cat: 'produce' });
     for (const off of [-1.35, 1.35]) {
       fx('produce', a, lc + off, 'a', 2.4, { cat: 'produce', v: (i * 2 + (off > 0 ? 1 : 0)) % 6 });
       // served from its outer side, or from the lane where the wall is right behind it
@@ -127,7 +129,10 @@ export function marketLayout(site) {
   const freshLo = lc - 3.6, freshHi = lc + 3.6;
   let k = 0;
   for (let b = bLo + ROW_PITCH / 2; b <= bHi - ROW_PITCH / 2 + 0.01; b += ROW_PITCH) {
-    const inFresh = b > freshLo && b < freshHi;
+    // Keep a sight line across produce to Lidl's ovens when the hall has
+    // enough depth to retain both the dry goods and the rear cross aisle.
+    const inFresh = b > freshLo && b < freshHi || (chain.id === 'lidl' && D >= 28 &&
+      ((lc < 12 && b < lc) || (W - lc < 12 && b > lc)));
     const a0 = inFresh ? freshA1 + 2.2 : aAisle0, a1 = backA - 1.2;
     if (a1 - a0 < 2.6) { k++; continue; }
     const cat = S.middle && k === 3 ? 'home' : AISLE_CATS[k % AISLE_CATS.length];
@@ -146,6 +151,7 @@ export function marketLayout(site) {
     rows.push({ b, a0, a1, cat });
     k++;
   }
+  if (chain.id === 'lidl') lidlEndcap(fixtures, points, lc, MODULE);
   // ---- the walls: chilled goods along the back, shelves down the sides ----
   const wallRun = (type, a, b, along, len, cat) => {
     const n = Math.floor(len / MODULE);

@@ -12,7 +12,7 @@
 // and be driven straight out, and the real footprint (a glazed strip 6.6 m deep
 // round the corner of a workshop hall) has only one wall where that fits.
 
-import { ROADSTER_WHITE } from '../carlook.js';
+import { SILVIA_PEARL, ROADSTER_WHITE, RX7_WINE } from '../carlook.js';
 import { relaxed } from '../playrules.js';
 import { makeSite, shopRect, inRing, hashK } from './site.js';
 import { roomOf } from './layout.js';
@@ -36,6 +36,8 @@ export const SHOW_CARS = {
   compactSUV: model('compactSUV', profiles.compactSUV.len, profiles.compactSUV.wid, 0x427365),
   octavia: model('octavia', 4.69, 1.83, 0xb64331),
   golf4: model('golf4', 4.15, 1.74, 0x384f79),
+  silvia: model('silvia', 4.45, 1.86, SILVIA_PEARL),
+  rx7: model('rx7', 4.32, 1.86, RX7_WINE),
 };
 const kinds = Object.keys(SHOW_CARS);
 /** Metres past the walls a display car may be rolled before it counts as taken. */

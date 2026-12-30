@@ -93,7 +93,9 @@ function area(pts) {
 // Members' ways may be SPLIT fragments — stitch outer fragments into closed
 // rings by matching endpoints, then pair each inner ring with the outer that
 // contains it. Returns [{o, i:[...]}]
-function assembleRelation(rel) {
+function assembleRelation(rel, strict = false) {
+  if (strict && rel.members?.some(m => m.type === 'way' && !m.geometry?.length)) return [];
+  let incomplete = false;
   const frags = { outer: [], inner: [] };
   for (const m of rel.members ?? []) {
     if (m.type !== 'way' || !m.geometry) continue;
@@ -117,12 +119,14 @@ function assembleRelation(rel) {
         }
       }
       if (key(cur[0]) === key(cur[cur.length - 1])) cur = cur.slice(0, -1);
+      else incomplete = true;
       if (cur.length >= 3) rings.push(cur);
     }
     return rings;
   };
   const outers = stitch(frags.outer);
   const inners = stitch(frags.inner);
+  if (strict && incomplete) return [];
   const inside = (pt, poly) => { // ray cast
     let inA = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -522,18 +526,21 @@ function processAreas(els, select, keep, owns) {
     if (seen.has(k)) continue;
     seen.add(k);
     const eps = AREA_EPS[kind] ?? 1;
+    const burial = kind === 'cemetery';
+    const minimum = burial ? 0 : 25;
+    const outline = ring => burial ? ring : simplifyRing(ring, eps);
     const sport = kind === 'pitch' ? sportTags(t) : null;
     if (el.type === 'way' && el.geometry) {
       const o = ring(el.geometry);
-      if (closed(o) && Math.abs(area(o.slice(0, -1))) > 25 && owns(o[0]))
-        out.push({ o: simplifyRing(o.slice(0, -1), eps), t: kind, s: surfaceOf(t) ?? undefined,
+      if (closed(o) && Math.abs(area(o.slice(0, -1))) > minimum && owns(o[0]))
+        out.push({ o: outline(o.slice(0, -1)), t: kind, s: surfaceOf(t) ?? undefined,
           ...sport, sp: SPORTS.test(t.sport ?? '') ? t.sport : undefined });
     } else if (el.type === 'relation') {
-      for (const poly of assembleRelation(el))
-        if (Math.abs(area(poly.o)) > 25 && owns(poly.o[0]))
+      for (const poly of assembleRelation(el, burial))
+        if (Math.abs(area(poly.o)) > minimum && owns(poly.o[0]))
           out.push({
-            ...sport, o: simplifyRing(poly.o, eps), t: kind, s: surfaceOf(t) ?? undefined,
-            i: poly.i.length ? poly.i.map(r => simplifyRing(r, eps)) : undefined,
+            ...sport, o: outline(poly.o), t: kind, s: surfaceOf(t) ?? undefined,
+            i: poly.i.length ? poly.i.map(outline) : undefined,
           });
     }
   }
@@ -560,7 +567,9 @@ const GREEN_NATURAL = /^(wood|scrub|grassland|shrubbery)$/;
 // another region's own ground (split-extracts.mjs ISLAND_NATURAL): Mahé's
 // beaches, its bare granite slabs and its mangrove swamps
 const ISLAND_NATURAL = /^(beach|sand|bare_rock|scree|rock|wetland|cliff)$/;
-const isGreen = (t) => GREEN_LANDUSE.test(t.landuse ?? '')
+export const isBurial = t => t?.landuse === 'cemetery' || t?.amenity === 'grave_yard';
+export const burialAreas = els => processAreas(els, isBurial, () => 'cemetery', () => true);
+const isGreen = (t) => isBurial(t) || GREEN_LANDUSE.test(t.landuse ?? '')
   || GREEN_LEISURE.test(t.leisure ?? '') || GREEN_NATURAL.test(t.natural ?? '')
   || (REGION !== 'cz' && ISLAND_NATURAL.test(t.natural ?? ''))
   || t.barrier === 'hedge';
@@ -576,12 +585,11 @@ const islandKind = (t) => REGION === 'cz' ? null
 // Keep sp for old consumers. New maps retain the leisure category even on relations.
 export const sportAreas = els => processAreas(els, isGreen, greenKind, () => true).filter(f=>f.t==='pitch');
 const SPORTS = /^(tennis|soccer|football|basketball|volleyball|beachvolleyball|athletics|handball|hockey|multi)$/;
-const greenKind = (t) => islandKind(t) ??
+const greenKind = (t) => isBurial(t) ? 'cemetery' : islandKind(t) ??
   (t.barrier === 'hedge' || t.natural === 'shrubbery' || t.landuse === 'flowerbed' ? 'bush'
   : t.leisure === 'park' || t.leisure === 'garden' ? 'park'
   : t.landuse === 'forest' || t.natural === 'wood' ? 'wood'
   : t.leisure === 'pitch' || t.leisure === 'playground' || t.leisure === 'stadium' ? 'pitch'
-  : t.landuse === 'cemetery' ? 'cemetery'
   : (t.landuse || t.natural || t.leisure) ? 'grass' : null);
 
 // A PLATFORM is the ground in front of a station, and there are 77 of them in

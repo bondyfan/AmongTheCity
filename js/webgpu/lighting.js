@@ -61,7 +61,7 @@ function attenuation(rank,limit) {
 export function nearby(data, pools, eye, tails=[], fires, darkness=pools?._on ?? 0) {
   data.fill(0,GRID,CAB);
   const night=pools?._on>.002;
-  if (!night && !fires?.length && !tails.length) return 0;
+  if (!night && !pools?.manualEnd && !fires?.length && !tails.length) return 0;
   const lights = [];
   // Flames also light daytime traffic. Use the existing grid and its 24
   // slots, with at most two nearby fires regardless of the number of vents.
@@ -84,7 +84,7 @@ export function nearby(data, pools, eye, tails=[], fires, darkness=pools?._on ??
       if (d<115*115) lights.push({d,i,x,y,z});
     }
   }
-  if (night && pools.beams.visible) {
+  if ((night || pools?.manualEnd) && pools.beams.visible) {
     const m = pools.beams.instanceMatrix.array;
     for (let i=0; i<pools.beams.count; i++) {
       const j = i*16;
@@ -132,9 +132,10 @@ export function nearby(data, pools, eye, tails=[], fires, darkness=pools?._on ??
       mark(data,k,x,z,15);
       continue;
     }
-    const gain=pools._on*(beam || rear ? attenuation(lights[k].rank,limit) : attenuation(lights[k].d,115*115));
+    const level=beam && i>=pools.manualFrom && i<pools.manualEnd ? 1 : pools._on;
+    const gain=level*(beam || rear ? attenuation(lights[k].rank,limit) : attenuation(lights[k].d,115*115));
     if (rear) {
-      const power=gain*(.16+.42*rear.brake);
+      const power=gain*((rear.lit===false ? 0 : .16)+.42*rear.brake);
       data.set([x,y,z,13,power,power*.009,power*.003,2,rear.dx,0,rear.dz,-1],start);
       mark(data,k,x,z,3.7);
     } else if (beam) {
@@ -224,7 +225,8 @@ export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, c
   packCropCar(data,contactOffset,eye,player?.inCar);
   packRoots(data,rootOffset,eye);
   const visit=scene.userData?.interiorVisit ?? world?.interiors?.visit;
-  packRoom(data,roomOffset,eye,renderer?.toneMappingExposure ?? sky.exposure ?? 1,sky.exposure ?? 1,visit?.house,visit);
+  packRoom(data,roomOffset,eye,renderer?.toneMappingExposure ?? sky.exposure ?? 1,sky.exposure ?? 1,
+    visit?.house,visit,world?.stores?.here);
   // iris.w and the post pass share one weight, including the film's borrowed flat.
   draws.outdoorDaylight=outdoorDaylight(sky,climate,data[roomOffset+9],data[roomOffset+15],forest.strength);
   data[roomOffset+11]=draws.outdoorDaylight;

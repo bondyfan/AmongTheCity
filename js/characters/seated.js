@@ -12,6 +12,7 @@
 
 import * as THREE from 'three';
 import { makeHuman } from './human.js';
+import { validOutfit } from './clothes.js';
 import { FALL_CENTRE, FALL_WIDTH, slumpPose, updateFallenDrivers } from './fallen-driver.js';
 import { wound } from './wounds.js';
 import { avatar, peopleReady, retainHi, releaseHi } from './avatars.js';
@@ -39,8 +40,8 @@ export function whoIs(key) {
     const id = name.startsWith('civ') ? avatarForDriver(Number(name.slice(3))) : avatarForRole(name, 7, 'm');
     return id ? { body: id, head: null, driver: true } : null;
   }
-  const m = /^([^+]+)\+([^:]+):([dp])(?::(\d{1,4}))?(?::([a-z]{1,8}))?$/.exec(key);
-  if (!m || !avatar(m[1])) return null;
+  const m = /^([^+]+)\+([^:]+):([dp])(?::(\d{1,6}))?(?::([a-z]{1,8}))?$/.exec(key);
+  if (!m || !avatar(m[1]) || (m[4] && validOutfit(Number(m[4])) !== Number(m[4]))) return null;
   return { body: m[1], head: m[2] !== m[1] && avatar(m[2]) ? m[2] : null, driver: m[3] === 'd', ...(m[4] ? {worn:Number(m[4])} : {}), ...(m[5] && {cut:m[5]}) };
 }
 

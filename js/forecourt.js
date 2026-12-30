@@ -1,6 +1,6 @@
 // ---- forecourt.js: where a petrol station's pumps stand, for everyone ----
 // Pure maths, no imports: the chunk mesher (main thread AND the mesh worker,
-// js/meshes.js fuelInto), the pump in js/main.js (hold F), the fuel shop's
+// js/meshes.js fuelInto), the pump in js/main.js (hold U), the fuel shop's
 // food counter (js/pumps.js) and the tile hook (js/d11services.js) all ask
 // this ONE module, so the pump you fill at is the pump that is drawn.
 //

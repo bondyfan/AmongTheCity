@@ -77,7 +77,7 @@ try {
     window.readPose = () => {
       checkGPU();
       const cam=a.camera.position;
-      const loan=a.parked.find(c=>c.kind==='octavia' && c.color===0x2061aa && dist(c,p.pos)<46);
+      const loan=a.parked.find(c=>c.kind==='golf4' && c.color===0x2061aa && dist(c,p.pos)<46);
       const head = p.ragdoll && p._cit.joints?.().head;
       return {ms:performance.now(),...p.pos,y:p.y,ground:a.world.walkY(p.pos.x,p.pos.z),
         phase:p.ragdoll?.phase,head:head && head.y-a.world.walkY(head.x,head.z),

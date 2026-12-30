@@ -42,8 +42,7 @@ export function startMotion(p,b) {
   // A legacy shell has no moving leaf or live wheel. Its old pose still
   // works, as do the separate locked-door and driver-removal actions.
   if (!p._cit.human || !b.veh.mesh?.userData?.carState?.body?.parent || b.locked || b.jack) return false;
-  // An exit from a moving vehicle uses the original world-space trajectory.
-  if (b.tx!=null && Math.abs(b.veh.speed) > 1) return false;
+  if (b.tx!=null && !b.ride && Math.abs(b.veh.speed) > 1) return false;
   const d = b.door, j=p._cit.parts, scale=p.mesh.scale.x;
   const links=contacts(p._cit), arm=d.side<0 ? links.L : links.R;
   return { j, scale, d, car:b.veh, seat:b.seat, leaving:b.tx!=null, links,
@@ -190,7 +189,7 @@ function pushDoor(p,x,place) {
   if (k===1) { x.phase='out'; x.t=0; }
 }
 
-export function leaveCar(p,x,place) {
+export function leaveCar(p,x,place,waitForPlayer) {
   const f=x.motion, car=f.car, d=f.d, s=d.side;
   const a=f.anchor ??= { ...seatAnchor(car,x.seat), x:x.ax };
   if (x.phase==='open') { pushDoor(p,x,place); return false; }
@@ -218,13 +217,26 @@ export function leaveCar(p,x,place) {
   cross(f,a,floor,1-(k-.03)/.43,false,1-ease(k,.62,.86));
   cross(f,a,floor,1-(k-.28)/.54,true,1-ease(k,.80,1));
   wheel(f,-s,1-ease(k,.04,.32));
-  // Push the trailing edge with the inside hand while turning back.
-  const open=1-.30*ease(k,.78,1);
-  setDoor(car,x.seat,open);
-  handle(f,open,false,ease(k,.55,.77)*(1-ease(k,.86,1)),true);
+  // Scripted and moving exits still push the door during the last step.
+  if (!waitForPlayer) {
+    const open=1-.30*ease(k,.78,1);
+    setDoor(car,x.seat,open);
+    handle(f,open,false,ease(k,.55,.77)*(1-ease(k,.86,1)),-s);
+  }
   if (k<1) return false;
   p.pos.x=x.tx; p.pos.z=x.tz; p.heading=x.toH;
   p.mesh.position.set(x.tx,x.ty,x.tz); p.mesh.rotation.y=x.toH;
-  p.doorAnim={ veh:car, seat:x.seat, t:0, T:.26, from:open, pull:false, left:false, onShut:x.onShut ?? null };
   return true;
+}
+
+// Feet stay planted at the collision-checked exit point. Reach the trailing
+// edge, give it a shove and let the leaf travel the last part on its own.
+export function closeFromOutside(p,f,open,weight) {
+  const s=f.d.side;
+  p._sit(0);
+  const low=MathUtils.clamp(1+f.y-f.d.yBelt,0,.32);
+  f.j.torso.rotation.x -= (.32+low)*weight;
+  f.j.torso.rotation.y += s*.32*weight;
+  f.j.head.rotation.y += s*.23*weight;
+  handle(f,open,false,weight,s);
 }

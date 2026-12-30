@@ -16,6 +16,7 @@
 // before anything is chosen from them).
 
 import { propFacing } from './furniture.js';
+import { fitBench, seatOffset } from './street-benches.js';
 import { bayAt } from './streets.js';
 
 const G = 32;                       // grid pitch, metres
@@ -164,10 +165,13 @@ export class SiteIndex {
   addCell(cell) {
     if (!cell) return;
     for (const f of cell.furniture ?? []) {
-      if (f.k !== 'bench') continue;
+      if (f.k !== 'bench' || f._bench==='covered') continue;
       const [x, z] = f.p[0];
       // the bench's own facing, asked of the module that draws it
-      this.add(SITE.BENCH, x, z, f._id, { h: propFacing(cell, f) });
+      const h=propFacing(cell,f), fit=fitBench(f,cell,h);
+      if (!fit) continue;
+      this.add(SITE.BENCH, x, z, f._id, { h, style:f._bench, shift:fit._benchShift ?? 0,
+        benchId:f._id, offset:seatOffset(fit) });
     }
     for (const c of cell.crossings ?? []) {
       const q = c.p[0];

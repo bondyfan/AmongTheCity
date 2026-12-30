@@ -241,10 +241,12 @@ export const PRICE = deepFreeze({
     ['compactSUV', 'Kompaktní SUV', 618_000],
     ['octaviaCombi', 'Škoda Octavia Combi', 639_900],
     ['short4x4', 'Terénní 4×4', 850_000],
+    ['silvia', 'Nissan Silvia S15 Spec-R', 1_095_000, 'úprava na drift, 2.0 Turbo'],
     ['bmw', 'BMW řady 3', 1_270_100],
     ['tesla', 'Tesla Model 3 Performance', 1_500_000],
     ['mercedes', 'Mercedes-Benz třídy E', 1_500_400],
     ['roadster', 'Tesla Roadster', 8_000_000],
+    ['rx7', 'Mazda RX-7 FD', 1_395_000, 'úprava na drift, 13B Turbo'],
   ].map(([kind, name, price, note = 'nový vůz z autosalonu']) => [kind, { name, price, note }])),
 
   // A bent car is 1 700 of mechanical work; a scraped one is 700 of paint;
@@ -418,7 +420,7 @@ const NBSP = ' ';
 // would happily emit "1 e+2 1". Clamping is the defensive answer the house
 // rule asks for: a corrupt balance prints as an absurd number, not as garbage,
 // and never throws.
-const MAX = 9e15;
+const MAX = Number.MAX_SAFE_INTEGER;
 
 // Anything that is not a usable number becomes 0. undefined, null, NaN, '',
 // 'dvanáct', a Proxy — the HUD prints "0 Kč" and the game carries on.

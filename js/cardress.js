@@ -18,10 +18,14 @@
 
 import { rect, rrect } from './carbody.js';
 import { dressPicasso, picassoStyle } from './picasso.js';
+import { dressRX7, rx7Style } from './rx7.js';
+import { dressSilvia, silviaStyle } from './silvia.js';
 import { dressGolf, golfStyle } from './golf4.js';
 
 export const STYLE_NEW = {
+  rx7: rx7Style,
   picasso: picassoStyle,
+  silvia: silviaStyle,
   golf4: golfStyle,
   octavia: {
     wheel: 'five', sweepF: 0.177, sweepR: 0.08,
@@ -76,7 +80,9 @@ function octaviaFace(c, T) {
 }
 
 export const DRESS_NEW = {
+  rx7: dressRX7,
   picasso: dressPicasso,
+  silvia: dressSilvia,
   golf4: dressGolf,
   // Škoda Octavia IV liftback
   octavia(c, T) {

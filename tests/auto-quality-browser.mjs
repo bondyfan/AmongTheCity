@@ -149,7 +149,7 @@ try {
   await wait(()=>__atc.career.welcome()?.elapsed>2);
   await page.keyboard.press('e');
   await wait(()=>__atc.game.car && !__atc.player.boarding && !__atc.player.doorAnim);
-  if (await page.evaluate(()=>__atc.game.car.ignition!=='running')) await page.keyboard.press('f');
+  if (await page.evaluate(()=>__atc.game.car.ignition!=='running')) await page.keyboard.press('f',{delay:700});
   await wait(()=>__atc.game.car.ignition==='running');
   await page.keyboard.down('w');
   await wait(()=>__atc.game.car.speed>1);

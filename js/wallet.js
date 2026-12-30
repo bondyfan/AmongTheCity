@@ -91,7 +91,7 @@ export const START = 2500;
 // can generate — its real job is that a saturating add can never turn the
 // balance into Infinity, and Infinity − Infinity is how a wallet becomes NaN
 // forever. Debt is bounded by the same figure on the other side.
-const MONEY_MAX = 999999999;
+export const MONEY_MAX = 999999999;
 
 let _money = START;
 

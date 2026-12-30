@@ -31,5 +31,10 @@ export function createFlights({ctx,root,ground,mobile,reduced}) {
     street?.dispose();
     street=null;
   }
-  return {prepare,sample,dispose};
+  function endWindow() {
+    if (!mobile) return street?.hide();
+    street?.dispose();
+    street=null;
+  }
+  return {prepare,sample,dispose,endWindow};
 }

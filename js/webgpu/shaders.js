@@ -1,8 +1,10 @@
 import { WORLD_SAMPLES } from './world-samples.js';
+import { candleVertex, candleLight, skyReflection } from '../cemetery/light.js';
 import { viewDepth } from './view-depth.js';
 import { cloudShader } from './cloud-shader.js';
 import { cruiseCloudShader } from './cruise-clouds.js';
 import { mudWGSL } from '../mud-surface.js';
+import { tankPaint } from './tank-paint.js';
 import { roomFields, roomLight } from './room-light.js';
 import { venueShader, venueVertex } from './venue-shader.js';
 import { windowShader } from './window-pass.js';
@@ -29,7 +31,7 @@ import { lampGrid } from './lamp-grid.js';
 import { signalShader, signalVertex, signalColour } from './signals.js';
 import { panoramaShader } from './panorama.js';
 import { distantLights } from './distant-lights.js';
-import { islandVertex, islandSurface } from './island.js';
+import { islandVertex, islandSurface, islandLight } from './island.js';
 import { airframeShader, airframeFinish } from './airframe.js';
 import { standShader } from './airfield.js';
 import { oceanShader } from './ocean.js';
@@ -292,6 +294,11 @@ fn localPosition(v:Vertex) -> vec4f {
 fn plantPosition(v:Vertex,mat:mat4x4f) -> vec4f {
   let p=mat*localPosition(v);
   let kind=items[v.index].surface.w;
+  // Loose paper edge, in metres after decompression. Both passes share it.
+  if (kind==3. && v.position.w==7. && v.uv.x==1. && v.uv.y==6./65535.) {
+    let wave=.5+.5*sin(frame.wind.x*4.+dot(p.xz+frame.eye.xz,vec2f(.9,1.3)));
+    return p+vec4f(0.,.037*wave*wave*min(1.,frame.wind.y)*(1.-frame.weather.y),0.,0.);
+  }
   if (kind!=12. && kind!=13.) { return p; }
   let phase=dot(mat[3].xz+frame.eye.xz,vec2f(.071,.113));
   let t=frame.wind.x;
@@ -376,6 +383,7 @@ fn branch(uv:vec2f) -> f32 {
   out.params = vec4f(v.position.w,v.paint,v.normal.w);
   ${signalVertex}
   ${frontVertex}
+  ${candleVertex}
   if (item.surface.w==GARMENT || item.surface.w==83.) { out.params=v.position; }
   if (item.surface.w==DOG) {
     out.params=v.position;
@@ -466,6 +474,16 @@ fn branch(uv:vec2f) -> f32 {
   }
   if (item.surface.w == 3.) {
     out.params.w=step(.28125,v.uv.x);
+    // Keep site selection fixed as the weather changes. Only the pigment
+    // varies, leaving the ordinary street lighting and snow pass intact.
+    if (v.position.w==7. && v.uv.y>=4./65535. && v.uv.y<=7./65535.) {
+      var tone=out.tint.rgb;
+      if (v.uv.y==4./65535.) { tone=mix(tone,vec3f(.28),.82*frame.weather.y); }
+      if (v.uv.y==5./65535.) { tone=mix(vec3f(.095,.116,.032),tone,.22+.78*frame.season.z); }
+      if (v.uv.y==7./65535.) { tone*=1.-.33*frame.weather.y; }
+      out.tint=vec4f(tone,out.tint.a);
+      out.uv=vec2f(0.);
+    }
     // Interior stations on a fitted asphalt approach are not gutters.
     if (v.position.w==6. && v.uv.y>=0. && v.uv.x>=1.) {
       out.params.w=floor(v.uv.x)*.25;
@@ -511,6 +529,7 @@ ${distantLights}
 ${mirror}
 
 ${atmosphere}
+${islandLight}
 ${aerialPerspective}
 ${oceanShader}
 ${airframeShader}
@@ -683,6 +702,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
   var metal = item.surface.y;
   let night = frame.ambient.w;
   var emitted=vec3f(0.);
+  ${candleLight}
   var transmission=0.;
   var shell=v.params.xw;
   ${frontSurface}
@@ -924,7 +944,6 @@ fn shade(v:Varying, front:bool) -> vec4f {
     if (pernerLane) { n=normalize(mix(n,s.normal,.13)); }
     else { n=s.normal; }
     base = s.base; rough = s.rough;
-    ${islandSurface}
     ${wetSurface}
     ${bankLight}
     if(layer==3 || layer==0 || layer==1){base=cropBed(base,v.position,distance);}
@@ -978,6 +997,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
     if (v.finish.y>.5 && item.more.z>=0.) { base=mix(item.color.rgb,tex.rgb,tex.a); }
     rough = mix(clamp(v.params.z,.045,.95),rough,v.params.y);
     metal = mix(v.finish.x,metal,v.params.y);
+    ${tankPaint}
   }
   var mud=0.;
   if ((kind==2. || kind==0.) && item.glow.w<= -4.) {
@@ -1003,6 +1023,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
     rough=.12;
     metal=0.;
   }
+  ${islandSurface}
   var rgb = base;
   if (kind != 1.) {
     let hemi = mix(frame.bounce.rgb,frame.ambient.rgb,n.y*.5+.5);
@@ -1089,6 +1110,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
     let gloss = (1.-rough)*(1.-rough);
     rgb = base * lit * (1.-.33*metal)
       + gloss * (env*(.1+fresnel*.87+metal*.23) + sun*spec*.55);
+    ${skyReflection}
     if (kind==83. || kind==84.) { rgb+=airframeGlint(eye,n,sun,rough,metal); }
     if (hallCoat>0.) {
       rgb=pernerEnamel(base,lit,refl,skyColor,hallCoat,fresnel,rough,sun,spec);
@@ -1194,7 +1216,10 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let blend=mix(.17,1.,smoothstep(-.2,.11,refl.y));
       let skirt=1.-smoothstep(.10,.91,local.y);
       let dirt=coat*skirt*(.35+.41*(1.-item.glow.z));
-      let paint=mix(base,vec3f(.064,.052,.045),dirt)*(1.-.33*coat*skirt);
+      // Teal at normal incidence, cooler blue on the flanks and folds.
+      let pearlescence=item.more.y*coat*smoothstep(.04,.92,1.-view);
+      let pigment=mix(base,vec3f(.025,.121,.46),pearlescence);
+      let paint=mix(pigment,vec3f(.064,.052,.045),dirt)*(1.-.33*coat*skirt);
       let ambientCoat=paint*mix(vec3f(.049),city,.16)*(1.-rough)*(1.-drySun*(.38+.35*enclosure));
       let clearcoat=coat*night*city*(.18+.36*fresnel)*(.6+.4*n.y);
       rgb=paint*lit*(1.-metal*.4)+ambientCoat*(1.-.7*night)+clearcoat;
@@ -1221,10 +1246,10 @@ fn shade(v:Varying, front:bool) -> vec4f {
         alpha=vehicleMask(refl,glass>.5 || view<.44);
       }
       if (frame.dealerGate.w>0.) { rgb=dealerFinish(v.position,refl,paint,rgb,coat,glass); }
-      let on=item.glow.x*mix(1.,frame.lamps.w,v.finish.w);
+      let on=select(item.glow.x*mix(1.,frame.lamps.w,v.finish.w),1.,item.glow.x>1.);
       let signal=round(v.params.w*(127./28.));
       let tail=select(0.,on*frame.lamps.y,signal==1.);
-      let brake=select(0.,item.glow.x*item.glow.y*frame.lamps.z,signal==2.);
+      let brake=select(0.,item.glow.y*frame.lamps.z,signal==2.);
       emitted+=vec3f(.887,.922,1.)*on*v.finish.z*frame.lamps.x
         +vec3f(1.,.0116,.0052)*tail+vec3f(1.,.023,.01)*brake;
     ${paneFinish}
@@ -1354,6 +1379,9 @@ fn skyPhotograph(col:vec3f,ray:vec3f,day:f32,lod:f32) -> vec3f {
   let light=mix(mix(vec3f(.0007,.00095,.0016),vec3f(.00015,.00023,.000405),shade),mix(vec3f(1.08,1.06,1.02),vec3f(.72,.76,.84),shade),day);
   col=mix(col,light*(1.-.32*storm)+cloudSun()*(.35*pow(sun,4.)*(1.-shade)*day),clouds);
   col=skyPhotograph(col,ray,day,0.);
+  if (frame.islandBand.z>0. && ray.y<.34) {
+    col=islandSky(col,ray,drift);
+  }
   let bankLight=stormBank(ray,sun,storm,day);
   col=bankLight.rgb+bankLight.a*(col+lowSun(ray)*(1.-.86*clouds));
   let star=hash(floor(ray.xz/(h+.6)*850.));

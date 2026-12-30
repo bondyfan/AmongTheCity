@@ -4,6 +4,7 @@
 // actually ready. Only the driver simulates it from then on.
 import { unlock } from './carlocks.js';
 import { setDriver } from './cardoor.js';
+import { parkMotion } from './carcontrol.js';
 
 export function driving(v) {
   return v?.k === 'car' && (v.st ?? v.seat ?? 0) === 0;
@@ -28,7 +29,7 @@ export class CarHandoff {
         car.cid='t:'+ref.key+'#g'+gen;
         car.ignition = 'running';
         traffic.steal(car);
-        car.speed = 0;
+        parkMotion(car);
         unlock(car);
         this.waiting.set(ev.from, { car, age: 0 });
         break;
@@ -92,7 +93,7 @@ export class CarHandoff {
       car.mesh.position.set(car.x, car.y, car.z);
       car.mesh.rotation.y = car.heading;
     }
-    car.speed = 0;
+    parkMotion(car);
     car.mesh.visible = true;
     unlock(car);
     this.parked.push(car);

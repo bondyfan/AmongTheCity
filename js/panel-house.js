@@ -312,7 +312,7 @@ export class PanelHouse {
     }
     return choice;
   }
-  hint(player) {
+  hint(player,mobile=false) {
     if (this.ttl > 0) return this.message;
     const a = this.near(player),
       fl = level(this.fi);
@@ -332,9 +332,11 @@ export class PanelHouse {
     const open = this.read(d).open;
     const part =
       d.role === 'flat'
-        ? 'Byt ' + d.num + ' · ' + d.name + (open ? '' : ' · K zaklepat')
+        ? 'Byt ' + d.num + ' · ' + d.name + (open ? '' : mobile ? ' · Další › Zaklepat' : ' · K zaklepat')
         : (d.name ?? (d.entry ? 'Vchod' : 'Zádveří'));
-    return part + ' · E ' + (open ? 'zavřít' : 'otevřít');
+    if (mobile && d.entry) return part + (open ? ' · zavřít dveře' : ' · otevřít dveře');
+    const key=d.entry ? 'F' : (mobile?'Akce':'E');
+    return part + ' · '+key+' ' + (open ? 'zavřít' : 'otevřít');
   }
   use(player, action) {
     const a = this.near(player);
@@ -480,6 +482,8 @@ export class PanelHouse {
         const n = this.read(d).knocks;
         const cue = !o ? 'away' : n > 2 || (d.num + this.p.block.seed) % 4 === 3 ? 'busy' : 'welcome';
         this.reply(d,cue);
+        // A remote knock or an open door never grants the local player access.
+        if (cue === 'welcome') this.invitation = { door: d, remaining: 20 };
         this.ledger.signal?.(this,d,cue);
         if (cue === 'welcome' && !this.read(d).open) this.toggle(d);
         if (o) o.wait = 4;

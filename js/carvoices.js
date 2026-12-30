@@ -45,7 +45,7 @@ export class CarVoices {
     }
     this.post({ t: 'voice', slot, key, seed, heavy: K.heavy ?? (K.air ? 1 : 0), rail: K.rail ?? 0, loud: K.loud });
     return this.state[slot] = {
-      K, dt: K.box ? makeDrivetrain(K.box) : null, td: K.thr ? makeThrustDrive(K.drive) : null, kind,
+      K, dt: K.box ? makeDrivetrain(K.box, kind) : null, td: K.thr ? makeThrustDrive(K.drive) : null, kind,
       v: -1, acc: 0, d: -1, vr: 0, moved: 0, stopped: 0,
       x: 0, z: 0, cob: 0, cobT: 0,     // cobT is set by whoever can see the map
     };
@@ -88,7 +88,7 @@ export class CarVoices {
       f[b + F_BRAKE] = player.brake ?? 0;
       f[b + F_COBBLE] = player.cobble ?? 0;
       if (p.dt) {
-        drivetrainStep(p.dt, Math.abs(player.speed), player.throttle, dt, player.slip ?? 0);
+        drivetrainStep(p.dt, Math.abs(player.speed), player.throttle, dt, player.slip, player.driftPower);
         // Brief fast idle after the first firing. The pedal takes over as
         // soon as it asks for more, in the very same voice and gear.
         if (player.flare) {
@@ -97,10 +97,17 @@ export class CarVoices {
           p.dt.load = Math.max(p.dt.load, p.dt.B.idleLoad + .36 * player.flare);
         }
         f[b + F_RPM] = p.dt.rpm; f[b + F_LOAD] = p.dt.load; f[b + F_CUT] = p.dt.cut;
+        // The dump valve sees the throttle plate snap shut before the
+        // flywheel slows. A smoothed load would hide the edge at 60 Hz.
+        if (p.K.directLift && player.throttle === 0 && !player.flare &&
+            p.dt.rpm > p.dt.B.idle + 450 && p.dt.shiftT <= 0) f[b + F_LOAD] = 0;
       } else if (p.td) {
         thrustStep(p.td, Math.abs(player.speed), player.throttle, dt, player.slip ?? 0);
         f[b + F_RPM] = p.td.rpm; f[b + F_LOAD] = p.td.load; f[b + F_CUT] = p.td.thrust;
       }
+      // Only the sample generator hears this. The gearbox, HUD, traffic
+      // voices, thrust and even the player's reported RPM stay unchanged.
+      if (player.pitch) f[b + F_RPM] *= player.pitch;
       this._air(0, p, Math.abs(player.speed), player.brake ?? 0);
     }
     this._traffic(dt, traffic, ears, f);

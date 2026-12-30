@@ -6,7 +6,9 @@ import { Batch } from './batch.js';
 import { Fittings } from './fittings.js';
 import { Fragments } from './fragments.js';
 import { exterior } from './facade.js';
-import { deck,hall } from './gallery.js';
+import { deck } from './gallery.js';
+import { MOBILE } from '../mobile.js';
+import { Approach,openFloors } from './approach.js';
 import { shop } from './shops.js';
 import { dressNearby } from './fashion/stock.js';
 import { units } from './units.js';
@@ -67,11 +69,13 @@ class Palac {
   }
   stream({x,z},d,detail) {
     this.detail=detail;
+    if(!MOBILE&&!this.ready&&d>=245&&d<275){
+      (this.approach??=new Approach(this.k)).advance(this.k,d);
+    }
     if(!this.ready&&d<245){
-      for(const level of [0,1,2,-1]){
-        hall(this.k,level);
-        const group=this.k.flush(levelName(level),level);
-        this.sections.push({level,group});
+      this.sections=openFloors(this.k,this.solid,this.approach);
+      this.approach=null;
+      for(const {level} of this.sections){
         for(const t of units.filter(t=>t.level===level)){
           const id=level*10+zone(t);
           if(!this.todo.has(id))this.todo.set(id,[]);

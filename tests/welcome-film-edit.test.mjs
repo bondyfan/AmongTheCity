@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { register } from 'node:module';
 import assert from 'node:assert/strict';
-import { captions, features, inserts, openingLength, openingTimeout, shots } from '../js/welcome/film/cut.js';
+import { freeCaptions, features, freeShots, inserts, openingLength, openingTimeout, shots } from '../js/welcome/film/cut.js';
 import { downtown } from '../js/welcome/film/downtown.js';
 import { paving } from '../js/welcome/film/paving.js';
 import { createWelcome } from '../js/welcome/flow.js';
@@ -9,14 +9,14 @@ register(new URL('./three-alias.mjs', import.meta.url));
 const { Group, PerspectiveCamera, Scene } = await import('three');
 const { direct } = await import('../js/welcome/film/director.js');
 
-function run({ mobile = false, reduced = false, missing = [], videos = true, skip, pause, breakChase, stuck, terminal } = {}) {
+function run({ mobile = false, reduced = false, missing = [], videos = true, missingVideo, skip, pause, breakChase, stuck, terminal } = {}) {
   const scene = new Scene(), camera = new PerspectiveCamera(65, 16/9, .15, 750);
   const ctx = { scene, camera, world: {}, player: { y: 1, pos: { x: 0, z: 0 } },
     finishFilm() { ended++; } };
   let ended = 0, now = 0, left = 0, last, closed = 0, pauses = 0, flightClosed = 0, lit = false;
   const order = [], starts = [], times = [], requests = [], warmed = [], views = [], problems = [];
   const score = [], cues = [], live = [], walk = [], bus = [];
-  const centre = [];
+  const centre = [], squareLookups = [], decoderClosed = [];
   const factories = {};
   for (const [i, shot] of [...shots, ...features].entries()) {
     if (missing.includes(shot.name)) continue;
@@ -38,7 +38,8 @@ function run({ mobile = false, reduced = false, missing = [], videos = true, ski
   const opening = {
     montage: {
       prepare(i) { requests.push(i); },
-      play(i, visible) { this.visible = visible; left = [13, 37, 19][i]; return videos; },
+      play(i, visible) { this.visible = visible; left = [13, 37, 19][i]; return videos && i !== missingVideo; },
+      dispose() { decoderClosed.push(last); },
       update() { if (!stuck) this.visible(); return stuck || --left > 0; },
       pause() { pauses++; },
     },
@@ -59,7 +60,8 @@ function run({ mobile = false, reduced = false, missing = [], videos = true, ski
   };
   const film = direct(ctx, factories, {
     mobile, reduced, opening, now: () => now,
-    sites: { ready: () => true, interior(point) { return lit = point[1] === 3; }, leave() { lit = false; },
+    sites: { ready(name) { if (name === 'palac') squareLookups.push(last); return true; },
+      interior(point) { return lit = point[1] === 3; }, leave() { lit = false; },
       prepareCentre() { centre.push(last); } },
     overlay: { show(t, name) { show(name); }, insert: show, dispose() {} },
     sound: {
@@ -96,10 +98,10 @@ function run({ mobile = false, reduced = false, missing = [], videos = true, ski
   assert.deepEqual(problems, []);
   assert.equal(lit, false);
   assert.equal(flightClosed, +!!starts.length);
-  return { order, times, requests, starts, views, pauses, warmed, score, cues, live, walk, bus, centre };
+  return { order, times, requests, starts, views, pauses, warmed, score, cues, live, walk, bus, centre, squareLookups, decoderClosed };
 }
 
-const order = ['montage-0','arrival','island','pernerka','mason','kitchen','window','montage-1',
+const order = ['montage-0','arrival','island','pernerka','mason','hockey','kitchen','window','montage-1',
   'palac','cigarette','miru','pursuit','montage-2','street','station','terminal'];
 
 test('mobile retains every shot and cue without holding the flat and downtown behind the train', () => {
@@ -110,9 +112,24 @@ test('mobile retains every shot and cue without holding the flat and downtown be
   assert.deepEqual(r.cues.map(([name])=>name), run().cues.map(([name])=>name));
   // Pre-roll runs before overlay.show. These labels are the preceding cuts.
   assert.deepEqual(r.warmed,[['pernerka',0]]);
-  assert.deepEqual(r.centre,['mason']);
+  assert.deepEqual(r.centre,['montage-1']);
+  assert.equal(r.squareLookups[0],'montage-1');
+  assert.deepEqual(r.decoderClosed,['montage-2']);
   assert.deepEqual(run({mobile:true, skip:'montage-0'}).centre,[]);
   assert.deepEqual(run({mobile:true, videos:false}).order,order.filter(name=>!name.startsWith('montage')));
+});
+
+test('mobile can leave the window without streaming the square and tolerates missing video', () => {
+  const skip = run({mobile:true, skip:'window'});
+  assert.deepEqual(skip.centre,[]);
+  assert.deepEqual(skip.squareLookups,[]);
+  const middle = run({mobile:true, missingVideo:1});
+  assert.deepEqual(middle.centre,['window']);
+  assert.deepEqual(middle.order,order.filter(name=>name!=='montage-1'));
+  const title = run({mobile:true, missingVideo:2});
+  assert.deepEqual(title.decoderClosed,['pursuit']);
+  assert.deepEqual(title.order,order.filter(name=>name!=='montage-2'));
+  assert.deepEqual(run().decoderClosed,[]);
 });
 
 test('free cut follows media completion, rehearses the apartment, and resumes each live cue once', () => {
@@ -123,15 +140,28 @@ test('free cut follows media completion, rehearses the apartment, and resumes ea
   assert.deepEqual(r.score, ['start','pause','resume','dispose']);
   assert.deepEqual(r.starts, ['window','island','station']);
   assert.ok(r.warmed.filter(([name]) => name == null).length >= 3);
-  assert.ok(r.warmed.some(([name,t]) => name === 'montage-0' && t === 6.8));
+  assert.ok(r.warmed.some(([name,t]) => name === 'montage-0' && t === 3));
   for (const [name,t] of r.times) {
     const shot = shots.find(s => s.name === name);
     assert.ok(shot && t >= shot.start && t < shot.end);
   }
-  for (const [start,end] of captions) assert.ok(r.times.some(([,t]) => t >= start && t < end));
+  for (const [start,end] of freeCaptions) assert.ok(r.times.some(([,t]) => t >= start && t < end));
   for (const name of ['pernerka','palac']) {
     assert.equal(r.times.find(([n]) => name === n)[1], shots.find(s => s.name === name).start);
   }
+  for (const name of ['pernerka','mason']) {
+    const original = shots.find(s => s.name === name);
+    const cut = freeShots.find(s => s.name === name);
+    const times = r.times.filter(([n]) => name === n).map(([,t]) => t);
+    assert.ok(Math.abs((cut.end-cut.start)*2 - (original.end-original.start)) < 1e-8);
+    assert.ok(times[0] >= cut.start && times[0] < cut.start+.05);
+    assert.ok(times.at(-1) < cut.end && times.at(-1) >= cut.end-.051);
+  }
+  const dinner = r.times.filter(([name]) => name === 'kitchen').map(([,t]) => t);
+  assert.ok(dinner[0] >= 6.6 && dinner[0] < 6.651);
+  assert.ok(dinner.at(-1) >= 9.549 && dinner.at(-1) < 9.6);
+  assert.equal(inserts.find(s => s.name === 'hockey').duration, 3);
+  assert.equal(inserts.find(s => s.name === 'window').duration, 2.4);
   const first = name => r.views.find(s => s.name === name);
   assert.equal(first('window').from.eye[0], 1);
   assert.equal(first('island').to.eye[0], 2);
@@ -227,7 +257,7 @@ test('missing media, missing live scenes and reduced motion skip only the corres
   assert.deepEqual(run({reduced:true}).order, shots.map(s => s.name));
   const absent = ['kitchen','palac','terminal'];
   const r = run({missing: absent});
-  assert.deepEqual(r.order, order.filter(s => !['kitchen','window','palac','station'].includes(s)));
+  assert.deepEqual(r.order, order.filter(s => !['hockey','kitchen','window','palac','station'].includes(s)));
   assert.ok(r.times.every(([,t]) => t < 6.6 || t >= 13.4));
 });
 
@@ -257,8 +287,8 @@ test('skip before readiness abandons both downloads without an early save or a l
 });
 
 test('the safety timeout allows the full cut and ignores time spent hidden', () => {
-  assert.ok(Math.abs(openingLength - 81) < .001);
-  assert.equal(openingTimeout, 101);
+  assert.ok(Math.abs(openingLength - 75.725) < .001);
+  assert.equal(openingTimeout, 96);
   let ready = true, finishes = 0;
   const f = createWelcome({camReset(){},loanCar:{},trains:{}}, {
     modules:{opening:{reduced:false},film:()=>({update(){}})}, ready:()=>ready, active:()=>true, cinema(){},

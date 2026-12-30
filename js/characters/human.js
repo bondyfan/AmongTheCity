@@ -241,13 +241,16 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
       stepDown(feet ??= makePlant(av), av, mesh, fig, skeleton.boneMatrices, host.world, player.exiting);
       return;
     }
-    const canPlant = d2 < radius*radius && st.poseV < 3.9 && R.canFar() &&
+    const resting = !self && st.kind==='sit' && st.bench && d2 < radius*radius;
+    // An upper-body street gesture leaves the gait and its foot locks intact.
+    const canPlant = d2 < radius*radius && st.poseV < 3.9 &&
+      (R.canFar() || (!st.actOn && !st.airWeight && host.peds?.reactions?.upper.has(st))) &&
       (R.key === 'idle' || R.key === 'move' || R.key === 'talk') &&
       (!self || (player.grounded && !player.jumped && !(player.landT >= 0) && !player.bike &&
         !player.inCar && !player.exiting && !player.boarding && !player.ragdoll && !player.doorAnim?.pull &&
         !player.vault && !player.aimLock && player.held == null && !host.waterPlay?.active && !player.swimming));
-    if (canPlant) {
-      const w = Math.min(1,(radius-Math.sqrt(d2))/2, (3.9-st.poseV)/.9);
+    if (canPlant || resting) {
+      const w = Math.min(1,(radius-Math.sqrt(d2))/2, resting ? 1 : (3.9-st.poseV)/.9);
       const lift = plant(feet ??= makePlant(av),av,mesh,fig,skeleton.boneMatrices,headSk,st,host.world,w);
       // Visual attachments follow the torso. upload() starts fresh every pose.
       handL.matrix.elements[13] += lift*s;
@@ -343,7 +346,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
       mesh.updateMatrixWorld(true);
       return mesh;
     }
-    if (st.kind === 'move' && st.gait.a) {
+    if (st.gait.a && (st.kind === 'move' || (st.kind === 'idle' && st.steering?.idle < 1))) {
       writeWalkRows(av, st, farB.mesh.instanceColor, 0, walkDetail(dist2(this, camera), FAR_OUT));
       farB.mesh.instanceColor.needsUpdate = true;
       farB.mesh.userData.row = -1;
@@ -405,13 +408,28 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     let v = (mps != null ? mps : speedK * unit) / scale;
     if (!(v > 0)) v = 0;
     advanceCycle(st, av.gaits, walkT, v, s, scale, runK, backwards, sample);
-    const moving = v > 0.12 && speedK > 0.01;
+    // A tick can straddle a reversal with virtually zero net travel.
+    // Keep the loaded foot and clip until the owner actually stops.
+    const moving = (sample ? st.poseV : v) > 0.12 && speedK > 0.01;
     if (!st.far) { gait.walk(walkT, speedK, runK, sample?.speed ?? mps); P.stamp(); st.moveK = gait.state.move; } else st.moveK = moving ? 1 : 0;
     R.base(moving || st.moveK > 0.5 ? 'move' : 'idle');
   };
   const standPose = () => { P.standPose(); if (hold) { gait.hold(); P.stamp(); } st.lastT = NaN; st.poseV = 0; R.base('idle'); };
-  const sitPose = (kk = 1, car = 1, steady = false) => {
+  const sitPose = (kk = 1, car = 1, steady = false, bench = null) => {
     P.sitPose(kk, car);
+    st.bench = bench;
+    if (bench && !hold) {
+      // Bring the wrists down to the knees. Open the elbows a little
+      // on the way down and back up to leave the legs room to fold.
+      const brace=.29*Math.sin(Math.PI*kk);
+      const angle=(bench.hem ? .88 : .76)*kk+brace;
+      const side=.035*(st.seed&1 ? 1 : -1)*kk;
+      J.elbowL.rotation.x=angle+side;
+      J.elbowR.rotation.x=angle-side;
+      J.armL.rotation.z+=.065*kk;
+      J.armR.rotation.z-=.065*kk;
+      P.stamp();
+    }
     if (prop === 'phone' && hold && car < 0.5) { gait.hold(); P.stamp(); }
     st.sitK = kk; st.lastT = NaN;
     // a car seat is the game's own pose (the wheel, the pedals); a bench has a recording

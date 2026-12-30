@@ -1,11 +1,7 @@
 // ---- semitrailer.js: the articulated lorry's trailer, and every car's indicators ----
-// Round 8 (the D11). A third of the motorway is heavy goods vehicles, and on a
-// Czech motorway that means tractor units with 13.6 m curtain-side trailers,
-// not the 7.6 m box truck the town has. vehicles.js builds the TRACTOR (kind
-// 'semi', the box truck's cab on a bare chassis, js/cardetail.js DRESS.semi);
-// this module hangs the trailer on its fifth wheel and poses it every frame
-// along the path the tractor has driven, so it follows a curve instead of
-// sweeping across the next lane like a rigid 16 m plank.
+// Vehicles builds the shared tractor. Its 13.6 m trailer can carry a
+// curtain body, a tanker or two decks of cars. The kingpin sits on the
+// tractor's fifth wheel and the trailer follows its path around curves.
 //
 // The trailer is one kinematic link: the kingpin rides the tractor, the
 // trailer's axle group trails it, and its heading relaxes towards the
@@ -24,25 +20,21 @@ import { detailMat, tailMat, brakeMat } from './carpaint.js';
 import { mergeBody } from './carmerge.js';
 import { bodyMatFor } from './carbodymat.js';
 import { worldT } from './worldclock.js';
+import { trailerType } from './traffic-models.js';
+import { F, FRONT as T_FRONT, LENGTH as T_LEN, WIDTH as T_W, FLOOR as T_FLOOR,
+  CENTRE, REAR, TOP, trailerBody, curtain } from './trailer-body.js';
+import { tanker } from './trailer-tanker.js';
+import { carrier } from './trailer-carrier.js';
 
 export const SEMI_LEN = 16.5;     // m, tractor + trailer overall (what physics and the follow model see)
-export const SEMI_WID = 2.55;     // m, the trailer's width (the widest part)
+export const SEMI_WID = T_W;     // m, the trailer's width (the widest part)
 const TRACTOR_LEN = 6.2;          // vehicles.js KIND.semi.len
 const TR_OFF = -(SEMI_LEN - TRACTOR_LEN) / 2;   // tractor centre in the car's frame (nose at -SEMI_LEN/2)
 const KINGPIN = TR_OFF + 1.4;     // fifth wheel, car frame (KIND.semi.axle - 0.45)
-const T_FRONT = -1.2, T_LEN = 13.6, T_W = 2.55, T_FLOOR = 1.22, T_TOP = 4.0;
 const AXLES = [8.75, 10.1, 11.45];  // trailer frame, from the kingpin
 const AXLE_C = 10.1;              // m kingpin to the axle group's centre: the link length
 const WHEEL_R = 0.5;
 
-const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-const F = {
-  dark: { c: lin(0x0d0f12), r: 0.6, m: 0 },
-  rubber: { c: lin(0x111214), r: 0.9, m: 0 },
-  satin: { c: lin(0xaeb4bb), r: 0.34, m: 0.9 },
-  hub: { c: lin(0x9a9fa6), r: 0.4, m: 0.8 },
-  amber: { c: lin(0xc8690f), r: 0.25, m: 0 },
-};
 // curtain colours: fleet white mostly, the odd blue, red, grey, green
 const SKINS = [0xe2e3df, 0xe2e3df, 0xd3d6d8, 0x2f5597, 0xa8291f, 0x9aa0a6, 0x3d6b45, 0xe2e3df];
 const boxG = (w, h, l, x, y, z) => { const g = new THREE.BoxGeometry(w, h, l); g.translate(x, y, z); return g; };
@@ -67,28 +59,33 @@ let _marker = null;
 const markerMat = () => (_marker ??= new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff7a10).multiplyScalar(1.4), toneMapped: false }));
 
 const _tgeo = new Map();
-function trailerGeo(skin) {
-  let g = _tgeo.get(skin);
+function trailerGeo(type, skin) {
+  const key = type === 'curtain' ? SKINS[skin] : type;
+  let g = _tgeo.get(key);
   if (g) return g;
   const shotParts = [];
-  const D = new Soup(true), body = { c: lin(SKINS[skin]), r: 0.7, m: 0 };
-  const zc = T_FRONT + T_LEN / 2, zr = T_FRONT + T_LEN;
-  // the body: curtains, roof, front wall, rear doors
-  D.add(boxG(T_W, T_TOP - T_FLOOR - 0.12, T_LEN, 0, (T_TOP + T_FLOOR - 0.12) / 2 + 0.06, zc), body);
-  D.add(boxG(T_W + 0.03, 0.12, T_LEN + 0.03, 0, T_TOP - 0.06, zc), F.satin);          // roof rail
-  D.add(boxG(T_W + 0.03, 0.14, T_LEN + 0.03, 0, T_FLOOR + 0.07, zc), F.dark);         // floor rail
-  for (const z of [T_FRONT + 0.03, zr - 0.03]) for (const sg of [1, -1]) D.add(boxG(0.06, T_TOP - T_FLOOR, 0.06, sg * T_W / 2, (T_TOP + T_FLOOR) / 2, z), F.satin);
-  D.add(boxG(0.02, T_TOP - T_FLOOR - 0.3, 0.02, 0, (T_TOP + T_FLOOR) / 2, zr + 0.01), F.dark);   // door split
+  const parts = trailerBody(), {d:D, box, face, beam, close} = parts;
+  const zc = CENTRE, zr = REAR;
+  if (type === 'carrier') carrier(parts);
+  else if (type === 'tanker') tanker(parts);
+  else curtain(parts, SKINS[skin]);
   // chassis, landing legs, side guards, rear under-run, mudguards
+  box(F.steel,2.412,.097,.18,0,1.164,1.9);
   D.add(boxG(1.1, 0.30, T_LEN - 0.4, 0, T_FLOOR - 0.17, zc + 0.1), F.dark);
   for (const sg of [1, -1]) {
-    D.add(boxG(0.10, T_FLOOR - 0.25, 0.10, sg * 0.95, (T_FLOOR - 0.25) / 2 + 0.2, 1.9), F.dark);
-    D.add(boxG(0.30, 0.06, 0.30, sg * 0.95, 0.18, 1.9), F.dark);
-    D.add(boxG(0.04, 0.10, 5.6, sg * (T_W / 2 - 0.04), 0.62, 5.0), F.dark);
-    D.add(boxG(0.04, 0.10, 5.6, sg * (T_W / 2 - 0.04), 0.86, 5.0), F.dark);
+    // Landing gear travels retracted, the sole 45 cm clear of the road.
+    box(F.dark,.149,.56,.149,sg*.95,.94,1.9);
+    box(F.steel,.108,.174,.108,sg*.95,.586,1.9);
+    box(F.dark,.29,.056,.29,sg*.95,.478,1.9);
+    beam(F.steel,sg*.95,.74,1.93,1.185,2.47,.058);
+    box(F.hub,.04,.095,5.6,sg*1.216,.62,5);
+    box(F.hub,.04,.095,5.6,sg*1.216,.86,5);
+    for (const z of [2.41,5,7.59]) box(F.steel,.09,.63,.084,sg*1.153,.89,z);
+    box(F.rubber,.6,.62,.041,sg*.976,.751,12.075);
+    close(()=>box(F.white,.47,.045,.009,sg*.976,.519,12.099));
     D.add(boxG(0.62, 0.05, AXLES[2] - AXLES[0] + 1.3, sg * (T_W / 2 - 0.31), WHEEL_R * 2 + 0.12, AXLE_C), F.dark);
     for (const z of AXLES) {
-      const w = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.42, 14);
+      const w = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.42, 16);
       w.rotateZ(Math.PI / 2); w.translate(sg * (T_W / 2 - 0.25), WHEEL_R, z);
       const start = D.p.length / 3;
       D.add(w, F.rubber);
@@ -98,23 +95,40 @@ function trailerGeo(skin) {
       const h = new THREE.CylinderGeometry(0.24, 0.24, 0.44, 10);
       h.rotateZ(Math.PI / 2); h.translate(sg * (T_W / 2 - 0.25), WHEEL_R, z);
       D.add(h, F.hub);
+      close(()=>{
+        D.add(new THREE.CylinderGeometry(.115,.115,.045,10).rotateZ(Math.PI/2).translate(sg*1.246,WHEEL_R,z),F.steel);
+        for(let i=0;i<8;i++){
+          const a=i*Math.PI/4;
+          const y=WHEEL_R+.183*Math.cos(a), t=z+.183*Math.sin(a), x=sg*1.251;
+          face(F.dark,sg,0,0,[[x,y-.029,t],[x,y,t+.029],[x,y+.029,t],[x,y,t-.029]]);
+        }
+      });
       shotParts.push([rim,D.p.length/3,'rim',wheel]);
     }
   }
   D.add(boxG(2.3, 0.12, 0.10, 0, 0.58, zr - 0.25), F.dark);
   D.add(boxG(2.4, 0.16, 0.06, 0, 0.95, zr + 0.01), F.dark);                      // lamp bar
+  box(F.satin,2.25,.067,.053,0,.58,zr-.197);
+  box(F.white,.51,.114,.015,0,.952,zr+.043);
+  for (const s of [-1,1]) {
+    box(F.red,.39,.066,.015,.865*s,.58,zr-.166);
+    box(F.dark,.12,.43,.09,s*.61,.769,zr-.24);
+    box(F.dark,.086,.099,.085,s*1.213,1.173,zr-.006);
+  }
   // rear lamps: tail (lit with the car's own night gate), brake beside
   const T = new Soup(); T.g = [];
   for (const sg of [1, -1]) T.add(boxG(0.46, 0.17, 0.03, sg * 0.88, 0.95, zr + 0.05), null, 1);
-  for (const sg of [1, -1]) T.add(boxG(0.05, 0.05, 0.03, sg * (T_W / 2 - 0.05), T_TOP - 0.12, zr + 0.04), null, 1);   // top outline lamps
+  const outline = type === 'curtain' ? TOP-.12 : type === 'carrier' ? 2.635 : 1.173;
+  for (const sg of [1, -1]) T.add(boxG(.065,.057,.032,sg*(type === 'carrier' ? 1.167 : 1.215),outline,zr+.04),null,1);
   const B = new Soup();
   for (const sg of [1, -1]) B.add(boxG(0.18, 0.15, 0.035, sg * 0.50, 0.95, zr + 0.055));
   // amber side markers along the floor rail
-  const M = new Soup();
-  for (let z = 0.6; z < T_LEN - 1; z += 2.4) for (const sg of [1, -1]) M.add(boxG(0.03, 0.06, 0.10, sg * (T_W / 2 + 0.02), T_FLOOR - 0.02, T_FRONT + z));
-  g = { detail: D.build(), tail: T.build(), brake: B.build(), marker: M.build() };
+  const M = new Soup(), markerX = type === 'carrier' ? 1.246 : 1.265;
+  for (let z = 0.6; z < T_LEN - 1; z += 2.4) for (const sg of [1, -1])
+    M.add(boxG(.03,.06,.10,sg*markerX,T_FLOOR-.02,T_FRONT+z));
+  g = { detail: parts.build(), glazing: parts.glazing, tail: T.build(), brake: B.build(), marker: M.build() };
   g.detail.userData.shotParts = shotParts;
-  _tgeo.set(skin, g);
+  _tgeo.set(key, g);
   return g;
 }
 
@@ -129,16 +143,23 @@ export function attachTrailer(car) {
   for (const w of car.wheels) w.position.z += TR_OFF;
   // the skin follows the tractor's paint, so one lorry is always one lorry
   const skin = ((car.color ?? 0) >>> 0) % SKINS.length;
-  const g = trailerGeo(skin);
+  const type = trailerType(car.look);
+  const g = trailerGeo(type, skin);
   const grp = new THREE.Group();
   grp.position.set(0, 0, KINGPIN);
   const mk = (geo, mat, cast) => { const o = new THREE.Mesh(geo, mat); o.castShadow = cast; o.receiveShadow = true; o.matrixAutoUpdate = false; o.updateMatrix(); grp.add(o); return o; };
   let br = null, body = null;
   if (ud.carState) {
-    // the tractor is one draw (js/carmesh.js), so the trailer is too: box,
-    // chassis, wheels, tail and brake lamps in one geometry under the body
-    // material, whose lamps and brake follow the tractor's (updateTrailer)
-    g.body ??= mergeBody([{ geo: g.detail, kind: 'detail' }, { geo: g.tail, kind: 'tail' }, { geo: g.brake, kind: 'brake' }]);
+    // Keep the lights and silhouette first. WebGPU can then drop the
+    // fine fittings at distance without swapping this mesh or its damage.
+    if (!g.body) {
+      g.body = mergeBody([{geo:g.tail,kind:'tail'}, {geo:g.brake,kind:'brake'}, {geo:g.detail,kind:'detail'}]);
+      g.body.userData.responseBaseCount = g.tail.index.count + g.brake.index.count + g.detail.userData.responseBaseCount;
+      // Use the glass finish without making a cargo window a breakable
+      // pane of the tractor's cab or a sight line to its driver.
+      const offset = g.tail.attributes.position.count + g.brake.attributes.position.count;
+      for (const [a,b] of g.glazing) for (let i=a;i<b;i++) g.body.attributes.cpbr.setZ(offset+i,2.4);
+    }
     body = mk(g.body, bodyMatFor('trailer', 0xffffff, null, true, false), true);
   } else {
     mk(g.detail, detailMat, true);
@@ -150,7 +171,7 @@ export function attachTrailer(car) {
   mk(g.marker, markerMat(), false);
   m.add(grp);
   car.len = SEMI_LEN; car.wid = SEMI_WID;
-  car._tr = { grp, br, body, st: -1, psi: car.heading, init: false };
+  car._tr = { type, grp, br, body, st: -1, psi: car.heading, init: false };
 }
 
 const angWrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));

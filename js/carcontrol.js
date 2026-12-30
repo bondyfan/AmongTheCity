@@ -1,3 +1,5 @@
+import { resetDrift } from './drift.js';
+
 // The walking axis cancels opposing keys. In a car either pair of pedals
 // pressed together means stop, even if the driver is still holding W.
 export function carControls(input, throttle) {
@@ -14,6 +16,17 @@ export function serviceBrake(car, pedal, hb, both = false) {
   car._brakeHold = pedal < -0.01 && (both || hb || car.speed > 0 || !!car._brakeHold);
   if (both) return 1;
   return car._brakeHold || pedal * car.speed < 0 ? Math.abs(pedal) : 0;
+}
+
+// A stationary handover has no stored sideways motion, spin or held pedal.
+// Keep ignition, tyre condition and the surface beneath the wheels.
+export function parkMotion(car) {
+  if (car._drift) resetDrift(car);
+  car.speed = car._lat = car.yaw = car.vGround = car._vy = 0;
+  car.steer = car.driveLoad = car._serviceBrake = car._aLat = car._aLong = 0;
+  car.slipF = car.slipR = car.slip01 = car._slipPrev = 0;
+  car._brakeHold = car._hbPrev = car.espActive = car._espBrake = false;
+  car._parkKick = null;
 }
 
 // Rear contact only. Solve F = k * (static rear load - F * h / L)

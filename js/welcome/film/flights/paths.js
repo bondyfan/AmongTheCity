@@ -4,6 +4,17 @@ export const ease = MathUtils.smoothstep;
 export const mix = MathUtils.lerp;
 export const point = a => new Vector3().fromArray(a);
 
+// Each key gives time, position and velocity in apartment coordinates.
+// Cubic Hermite segments share their tangents, even when a cue is skipped.
+export function track(keys,u) {
+  let i=1;
+  while (u>keys[i][0]) i++;
+  const [a,p,v]=keys[i-1], [b,q,w]=keys[i];
+  const dt=b-a, t=(u-a)/dt;
+  return p.map((x,j)=>mix(x,q[j],t*t*(3-2*t)) +
+    dt*t*(1-t)*((1-t)*v[j]-t*w[j]));
+}
+
 // Integral of a smooth acceleration, cruise and brake. Distances are
 // fractions of the length of the rail, independently of its control points.
 export function travel(u, rise, brake) {

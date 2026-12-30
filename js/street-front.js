@@ -1,4 +1,5 @@
 import { frontageAccess } from './front-access.js';
+import { doorKit, ordinaryDoor } from './front-door-kit.js';
 import { dressFloor } from './front-detail.js';
 import { facadeRows, edgeRoles } from './typology.js';
 // Street detail for the economy setting. The existing city mesh still draws
@@ -51,16 +52,22 @@ export function streetFront(scene, f, cell, ground, terrain) {
     }
   }
   p.rows ??= facadeRows(f,p.use);
+  p.typ=p.rows.typ;
+  p.ring=f.o;
+  p.id=f._id;
+  p.brand=f._brand;
+  p.ordinaryDoor=ordinaryDoor(p,f);
+  frontageAccess(p,cell,terrain);
   if(p.rows.seed){
-    p.ring=f.o; p.typ=p.rows.typ; p.nova=!!f._nova; p.brand=f._brand;
-    frontageAccess(p,cell,terrain);
+    p.nova=!!f._nova;
     const roles=edgeRoles(p.ring,p.rows,p.entrance?.i);
     const add=box=>{box.style='paint';items.push(box)};
     for(let edge=0;edge<p.ring.length;edge++)
       for(let fi=0;fi<Math.min(p.storeys,6);fi++) dressFloor(p,edge,roles[edge],fi,add,true);
   }
-  for (const door of doors) streetDoor(items, door, p);
+  if (p.ordinaryDoor) items.push(...doorKit(p,true).parts);
+  else for (const door of doors) streetDoor(items, door, p);
   const batch = new Batch(scene);
   batch.draw(items);
-  return { f, doors, ground, batch, panel: !!p.block };
+  return { f, doors, ground, batch, panel: !!p.block, ordinaryDoor:p.ordinaryDoor };
 }

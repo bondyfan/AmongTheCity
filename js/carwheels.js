@@ -23,6 +23,8 @@ const STEEL = { c: lin(0x8f959c), r: 0.48, m: 0.7 };
 const DISC = { c: lin(0x7c8087), r: 0.38, m: 0.9 };
 const VOID = { c: lin(0x050506), r: 0.95, m: 0 };
 const WHITE = { c: lin(0xd9dbd8), r: 0.5, m: 0.1 };
+const BRONZE = { c: lin(0xa26936), r: .29, m: .72 };
+const CUT = { c: lin(0xd79c60), r: .19, m: .82 };
 
 // ring of points at radius r, station x (the lathe's one primitive)
 function ring(s, base, n, x, r, mat) {
@@ -66,15 +68,16 @@ function spoke(s, a, r0, r1, w0, w1, x0, x1, deep, mat) {
 function build(R, W, design, lod) {
   const s = new Soup(true);
   const n = lod ? 8 : 24;
-  const rr = R * (design === 'patrol' ? .655 : design === 'transit' ? .624 : design === 'steel' ? .60 : design === 'roadster' ? .815 : design === 'aero' ? .765 : design === 'five' ? .70 : .727);          // rim radius
+  const rr = design === 'wildtrak' ? .2286 : R * (design === 'patrol' ? .655 : design === 'transit' ? .624 : design === 'steel' ? .60 : design === 'roadster' ? .815 : design === 'aero' ? .765 : design === 'five' ? .70 : .727);          // rim radius
   const hw = W / 2, hgt = R - rr;
   if (lod) {
     // distance wheel: a chamfered drum and a bright disc, about 60 triangles
     const a = ring(s, s.base(), n, hw - 0.01, rr, WALL), b = ring(s, s.base(), n, hw - 0.02, R - 0.02, RUBBER);
     const c = ring(s, s.base(), n, -hw, R - 0.02, RUBBER);
     band(s, a, b, 1, 0); band(s, b, c, 0, 1);
-    const hub = s.v(hw - 0.015, 0, 0, null, design === 'aero' ? GUN : design === 'steel' ? STEEL : ALLOY);
-    const e = ring(s, s.base(), n, hw - 0.012, rr, design === 'aero' ? GUN : design === 'steel' ? STEEL : ALLOY);
+    const face = design === 'bronze6' ? BRONZE : design === 'aero' ? GUN : design === 'steel' ? STEEL : ALLOY;
+    const hub = s.v(hw - 0.015, 0, 0, null, face);
+    const e = ring(s, s.base(), n, hw - 0.012, rr, face);
     for (let k = 0; k < n; k++) s.tri(hub, e[k], e[(k + 1) % n], 1, 0, 0);
     const g = s.build();
     g.userData.tyreEnd = hub;
@@ -86,6 +89,14 @@ function build(R, W, design, lod) {
     [hw * 0.66, R, RUBBER], [hw * .95, R - .017, RUBBER], [hw, rr + hgt * .46, WALL],
     [hw * 0.88, rr, WALL],
   ];
+  if (design === 'six' || design === 'bronze6') {
+    // Two recessed circumferential grooves show at full countersteer.
+    const grooves = [];
+    for (const x of [-hw*.35, hw*.35]) {
+      grooves.push([x-.009,R,RUBBER],[x-.005,R-.006,VOID],[x+.005,R-.006,VOID],[x+.009,R,RUBBER]);
+    }
+    prof.splice(2,0,...grooves);
+  }
   let prev = null, px = 0, pr = 0;
   for (const [x, r, m] of prof) {
     const cur = ring(s, s.base(), n, x, r, m);
@@ -94,10 +105,20 @@ function build(R, W, design, lod) {
     if (prev) band(s, prev, cur, -(r - pr), x - px);
     prev = cur; px = x; pr = r;
   }
+  if (design === 'wildtrak') {
+    // Staggered tread lugs stay in the tyre range for punctures.
+    for(let i=0;i<24;i++)for(const side of [-1,1]){
+      const a=(i+(side>0?.5:0))*Math.PI/12;
+      const lug=new THREE.BoxGeometry(.091,.018,.047);
+      lug.rotateY(side*.31).translate(side*.075,R-.008,0).rotateX(a);
+      s.add(lug,WALL);
+    }
+  }
   const tyreEnd = s.p.length / 3;
   // ---- rim: lip, barrel, and a dark floor to stop the eye ----
   const xf = hw * 0.88;                                  // the wheel's face plane
-  const lip0 = ring(s, s.base(), n, xf, rr, ALLOY), lip1 = ring(s, s.base(), n, xf - 0.004, rr - 0.016, ALLOY);
+  const lip = design === 'bronze6' ? CUT : ALLOY;
+  const lip0 = ring(s, s.base(), n, xf, rr, lip), lip1 = ring(s, s.base(), n, xf - 0.004, rr - 0.016, lip);
   band(s, lip0, lip1, 1, 0);
   const bar0 = ring(s, s.base(), n, xf - 0.004, rr - 0.016, ALLOY_D), bar1 = ring(s, s.base(), n, xf - 0.075, rr - 0.022, ALLOY_D);
   band(s, bar0, bar1, 0, -1);
@@ -114,7 +135,38 @@ function build(R, W, design, lod) {
     const c = s.v(x + 0.004, 0, 0, null, mat), e = ring(s, s.base(), 10, x, r, mat);
     for (let k = 0; k < 10; k++) s.tri(c, e[k], e[(k + 1) % 10], 1, 0, 0);
   };
-  if (design === 'roadster') {
+  if (design === 'wildtrak') {
+    for (let i=0;i<6;i++) {
+      const a=i*Math.PI/3;
+      spoke(s,a,hubR*.78,.121,.023,.032,xh,xh+.008,.017,GUN);
+      for(const sign of [-1,1]) {
+        spoke(s,a+sign*.189,.092,rin+.008,.018,.022,xh+.01,xr,.02,ALLOY_D);
+        spoke(s,a+sign*.243,.113,rin+.007,.004,.006,xh+.012,xr+.002,0,ALLOY);
+      }
+    }
+    cap(hubR,xh+.008,GUN);
+  } else if (design === 'bronze6') {
+    // Forged, deep dish, with a bevel catching light as the wheel spins.
+    for (let k=0;k<6;k++) {
+      const a=k*Math.PI/3+.18;
+      spoke(s,a,hubR*.68,rin+.008,.026,.022,xh-.012,xr-.003,.023,BRONZE);
+      spoke(s,a+.029,hubR,rin-.001,.0035,.004,xh-.006,xr-.001,0,CUT);
+    }
+    cap(hubR*1.07,xh+.002,BRONZE);
+  } else if (design === 'six') {
+    // Recessed six-spoke silver wheel with an exposed outer lip.
+    for (let k=0;k<6;k++) {
+      const a=k*Math.PI/3;
+      spoke(s,a,hubR*.7,rin+.008,.026,.021,xh-.01,xr-.017,.018,ALLOY);
+      spoke(s,a,hubR,rin-.012,.009,.006,xh-.008,xr-.016,0,WHITE);
+    }
+    cap(hubR,xh-.006,ALLOY);
+    cap(hubR*.46,xh-.002,GUN);
+    for (let k=0;k<5;k++) {
+      const a=k*2*Math.PI/5;
+      spoke(s,a,.032,.045,.006,.006,xh,xh,.004,GUN);
+    }
+  } else if (design === 'roadster') {
     // Five tapered dark blades with a slim machined edge over pale aero panels.
     for(let i=0;i<5;i++){
       const a=i*Math.PI*2/5;
@@ -196,8 +248,9 @@ function build(R, W, design, lod) {
     }
   } else if (design !== 'steel' && design !== 'steelw') {
     cap(hubR*.59,xh+.012,GUN);
-    for (let j=0; j<5; j++) {
-      const a=j*2*Math.PI/5;
+    const nuts = design === 'wildtrak' ? 6 : 5;
+    for (let j=0; j<nuts; j++) {
+      const a=j*2*Math.PI/nuts;
       spoke(s,a,hubR*.70,hubR*.94,.005,.005,xh+.011,xh+.011,0,VOID);
     }
   }

@@ -11,11 +11,13 @@ export function stickVector(x, y, radius) {
 const icons = {
   camera: '<path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/>',
   more: '<path d="M5 6h14M5 12h14M5 18h14"/>',
+  door: '<path d="M4 21h16M6 21V3h12v18M6 3l8 3v15M11 13h.5"/>',
   use: '<path d="M10 12V4a1.5 1.5 0 0 1 3 0v7-3a1.5 1.5 0 0 1 3 0v3-1a1.5 1.5 0 0 1 3 0v5q0 6-6 6h-1q-3 0-5-3l-4-6q1-2 3-1l4 4z"/>',
   jump: '<path d="M12 17V4m-7 7 7-7 7 7M5 21h14"/>',
   brake: '<circle cx="12" cy="12" r="7"/><path d="M4 5q-5 7 0 14M20 5q5 7 0 14M12 8v5m0 3v.1"/>',
   attack: '<circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/>',
-  engine: '<path d="M12 3v9m-5-6a8 8 0 1 0 10 0"/>',
+  lights: '<path d="M11 5q-3 7 0 14c14 0 14-14 0-14ZM2 9l5-2m-5 7 5-2m-5 7 5-2"/>',
+  pump: '<path d="M3 21h12m-10 0V4h8v17M5 10h8m0 3h2q2 0 2 2v2a2 2 0 0 0 4 0V9l-4-4m4 6h-3V7"/>',
   exit: '<path d="M12 4H4v16h8M9 12h12l-5-5m5 5-5 5"/>',
 };
 const svg = key => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[key] + '</svg>';
@@ -42,11 +44,11 @@ function shortcuts(input, arms, driving) {
     if (arms.gun) add(driving ? 'KeyQ' : 'KeyR', 'Přebít');
   }
   panel.body.append(grid, el('p', 'atc-pn-note',
-    'Tažením po scéně otočíš kameru. Pro sprint posuň páčku za okraj. V autě přidej plyn pohybem nahoru, dolů brzdíš a couváš.'));
+    'Tažením po scéně otočíš kameru. Pro sprint posuň páčku za okraj. V autě přidej plyn pohybem nahoru, dolů brzdíš a couváš. Klepnutím na Světla je přepneš. Když stojíš, podržením stejného tlačítka vypneš nebo nastartuješ motor. U stojanu podrž Doplnit.'));
   panel.open();
 }
 
-export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
+export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, blocked }) {
   const root = el('div', 'touch-controls');
   const pad = el('div', 'touch-pad');
   const knob = el('i');
@@ -95,6 +97,7 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
   function release(node, cancel) {
     const finger = held.get(node);
     held.delete(node);
+    if (cancel && node.hasPointerCapture?.(finger.id)) node.releasePointerCapture(finger.id);
     node.classList.remove('pressed');
     finger.end(cancel);
   }
@@ -105,7 +108,9 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
   }
   canvas.addEventListener('webglcontextlost', reset);
   for (const type of ['blur', 'pagehide', 'orientationchange']) window.addEventListener(type, reset);
+  window.screen?.orientation?.addEventListener('change', reset);
   document.addEventListener('visibilitychange', reset);
+  document.addEventListener('atc:orientation', reset);
   const observe = new MutationObserver(() => { if (!allowed()) reset(); });
   observe.observe(document.body, { attributes: true, attributeFilter: ['data-panel-open', 'class'] });
 
@@ -149,14 +154,14 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
 
   function hold(code, label, icon) {
     const b = button(actions, code, label, icon);
-    bind(b, () => {
+    bind(b, e => {
       if (code === 'attack') input.touchAttack = input.leftPressed = true;
       else if (code === 'aim') input.mouse.right = true;
-      else if (code === 'KeyF') ignition.press(performance.now());
+      else if (code === 'KeyF' || code === 'KeyU') ignition.press(code, performance.now(), b);
       else {
         if (code === 'Space' && (mode === 'foot' || mode === 'armed')) input.touch.jump = true;
         input.keys.add(code);
-        input.trigger(code);
+        input.trigger(code, code === 'KeyH' ? e : undefined);
       }
     }, null, cancel => {
       if (code === 'attack') {
@@ -164,26 +169,32 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
         if (cancel) input.leftPressed = false;
         else input.leftReleased = true;
       } else if (code === 'aim') input.mouse.right = false;
-      else if (code === 'KeyF') cancel ? ignition.cancel() : ignition.release(performance.now());
+      else if (code === 'KeyF' || code === 'KeyU') ignition.release(code, performance.now(), b, cancel);
       else {
         input.keys.delete(code);
+        if (code === 'KeyH') releaseHorn(b,performance.now(),cancel);
         if (cancel && code === 'Space') input.touch.jump = false;
       }
     });
+    return b;
   }
-  let armedDriver=false;
+  let armedDriver=false, fill, door;
   function layout(next, ready) {
     reset();
+    fill = door = null;
     mode = next;
     armedDriver = ready;
     root.classList.toggle('armed-driver',ready);
     actions.replaceChildren();
     root.dataset.mode = mode;
-    const riding = ['car', 'ride', 'moto', 'heli', 'jet', 'seat', 'passenger'].includes(mode);
+    const heavy = ['tank','tactical','army'].includes(mode);
+    const riding = heavy || ['car', 'ride', 'moto', 'heli', 'jet', 'seat', 'passenger'].includes(mode);
     if (mode === 'foot' || mode === 'armed') {
       hold('attack', arms.gun ? 'Palba' : 'Úder', 'attack');
       hold('Space', 'Skok', 'jump');
       hold(arms.gun ? 'aim' : 'KeyV', arms.gun ? 'Mířit' : 'Kryt');
+      door=button(actions,'KeyF','Dveře','door');
+      tap(door,()=>input.trigger('KeyF'));
     } else if (mode === 'passenger') {
       if (armedDriver) {
         hold('aim', 'Mířit');
@@ -192,14 +203,18 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
     } else if (mode === 'moto') {
       hold('Space', 'Smyk', 'brake');
       hold('ShiftRight', 'Po zadním', 'jump');
-    } else if (mode === 'car' || mode === 'ride') {
+    } else if (heavy || mode === 'car' || mode === 'ride') {
       if (armedDriver) {
         hold('aim', 'Mířit');
         hold('attack', 'Palba', 'attack');
       }
       hold('Space', 'Brzda', 'brake');
-      if (mode === 'car') hold('KeyF', 'Motor', 'engine');
-      hold('KeyH', 'Troubit');
+      if (heavy || mode === 'car') {
+        hold('KeyF', 'Světla', 'lights').setAttribute('aria-label', 'Světla, podržením při stání ovládáš motor');
+        fill = hold('KeyU', 'Doplnit', 'pump');
+      }
+      if (mode==='tank') hold('KeyV','Kanón','attack');
+      else hold('KeyH', 'Troubit');
     } else if (mode === 'jet' || mode === 'heli') {
       const jet = mode === 'jet';
       hold(jet ? 'KeyW' : 'ArrowUp', jet ? 'Tah +' : 'Výš');
@@ -210,7 +225,7 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
     }
     hold('KeyE', riding ? 'Ven' : 'Akce', riding ? 'exit' : 'use');
   }
-  return next => {
+  return (next, atPump, atDoor) => {
     if (!allowed()) {
       if (!root.hidden) { reset(); root.hidden = true; }
       return;
@@ -218,11 +233,16 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
     if (root.hidden) root.hidden = false;
     const ready=(next==='car'||next==='passenger') && !!arms?.gun && !arms.gun.rocket;
     if (next !== mode || ready!==armedDriver) layout(next,ready);
+    if (door && door.hidden!==!atDoor) door.hidden=!atDoor;
+    if (fill && fill.hidden !== !atPump) {
+      if (!atPump && held.has(fill)) release(fill, true);
+      fill.hidden = !atPump;
+    }
   };
 }
 
 const labels = {
-  E: 'Akce', F: 'Motor', M: 'Mapa', P: 'Mobil', C: 'Kamera', H: 'Klakson', L: 'Jízdenky',
+  E: 'Akce', F: 'Světla', U: 'Doplnit', M: 'Mapa', P: 'Mobil', C: 'Kamera', H: 'Klakson', L: 'Jízdenky',
   G: 'Přehled', I: 'Taška', Y: 'Šatník', K: 'Zaklepat', B: 'Auto', V: 'Raketa',
   WASD: 'Páčka', Shift: 'Páčka za okraj', Space: 'Skok', T: 'Přeskočit', N: 'Rychlík',
 };

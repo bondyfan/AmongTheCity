@@ -140,6 +140,7 @@ export const radioReports = new RadioReports();
 //                one crime you can commit against a stationary patrol with a
 //                clean record.
 const CRIMES = Object.freeze({
+  vniknuti: Object.freeze({ key: 'vniknuti', heat: 20, noun: 'neoprávněné vniknutí' }),
   strelba: Object.freeze({ key: 'strelba', heat: 24, noun: 'střelba' }),
   postreleni: Object.freeze({ key: 'postreleni', heat: 38, noun: 'postřelení' }),
   rvacka:  Object.freeze({ key: 'rvacka',  heat: 22, noun: 'rvačka' }),
@@ -468,10 +469,12 @@ export function starEvents() { return _starEvents.slice(); }
  *  for you, which is also why the scan is skipped in the 99 % case. */
 export function seen() { return _now < _seenAt; }
 
-// A close pass can start and finish between two scans. The pursuit publishes
-// its verified contact after moving, without charging another offence.
-export function confirmSight(player, police, closeWitness = false) {
-  if (_stars > 0 && (closeWitness || anyEyesOn(player,police)))
+// A witness need not have a pursuit slot. Apply the same distance guard
+// to a verified observer as to the units in the regular list.
+export function confirmSight(player, police, witness = null) {
+  const close = witness === true || (witness &&
+    (witness.x-player.x)**2 + (witness.z-player.z)**2 <= LOCK_R**2);
+  if (_stars > 0 && (close || anyEyesOn(player,police)))
     _seenAt = _now + SEEN_HOLD;
 }
 

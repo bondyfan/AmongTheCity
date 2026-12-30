@@ -70,14 +70,22 @@ function reach(frame,side,x,y,z,w,offset) {
 }
 
 // The hinge, exterior handle and armrest pull are the dimensions of cardoor.js.
-export function handle(frame,open,inside,w,edge=false) {
+export function handle(frame,open,inside,w,edgeHand=0) {
   const d = frame.d, side = d.side;
   const a = side*open*DOOR_MAX, c = Math.cos(a), s = Math.sin(a);
   const dx = (inside ? side*(d.cardX-.03) : d.handle.x)-side*d.hingeX;
-  const dz = (edge ? d.zB+.015 : inside ? (d.zB+d.zF)/2+.025 : d.handle.z)-d.zF;
+  const dz = (edgeHand ? d.zB+.015 : inside ? (d.zB+d.zF)/2+.025 : d.handle.z)-d.zF;
   const x = side*d.hingeX+dx*c+dz*s, z = d.zF-dx*s+dz*c;
-  const y = edge ? d.yBelt+.026 : inside ? d.yBelt-.10 : d.handle.y;
-  reach(frame,edge ? -side : side,x,y,z,w,.067);
+  const y = edgeHand ? d.yBelt+.026 : inside ? d.yBelt-.10 : d.handle.y;
+  reach(frame,edgeHand || side,x,y,z,w,.067);
+}
+
+// Keep the supporting fingers on the handle while the other wrist makes
+// short adjustments below it. Work in the same car frame as the entry take.
+export function workHandle(frame,motion,w) {
+  const {side,handle:h} = frame.d;
+  reach(frame,side,h.x+side*.025,h.y+.018,h.z-.072,w,.063);
+  reach(frame,-side,h.x+side*(.064+.019*motion),h.y-.048+.029*motion,h.z+.04,w,.077);
 }
 
 export function wheel(frame,side,w) {

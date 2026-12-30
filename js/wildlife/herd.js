@@ -7,7 +7,7 @@ import { contact, strikeVehicle } from './road.js';
 
 const health={roe:54,stag:92,boar:86,hare:12,rabbit:10,bear:148,wolf:62};
 const sprint={roe:9.2,stag:10.4,boar:7,hare:8.7,rabbit:6.4,bear:7.8,wolf:10};
-const cap=18, radius=238;
+const cap=18, radius=238, smallShadows=6;
 const crossingChance=.19;
 const head=new T.Vector3();
 const towards=(dx,dz)=>Math.atan2(-dx,-dz);
@@ -24,7 +24,7 @@ function shadowBatch(scene) {
   map.magFilter=T.LinearFilter;
   map.needsUpdate=true;
   const mesh=new T.InstancedMesh(new T.PlaneGeometry(1,1).rotateX(-Math.PI/2),
-    new T.MeshBasicMaterial({map,color:0x15120c,transparent:true,depthWrite:false}),cap+6);
+    new T.MeshBasicMaterial({map,color:0x15120c,transparent:true,depthWrite:false}),cap+6+smallShadows);
   mesh.count=0;
   mesh.frustumCulled=false;
   scene.add(mesh);
@@ -294,7 +294,7 @@ export class Wildlife {
       shade.updateMatrix();
       this.shadows.setMatrixAt(count++,shade.matrix);
     }
-    this.shadows.count=count;
+    this.herdShadows=this.shadows.count=count;
     if(!count) return;
     this.shadows.instanceMatrix.needsUpdate=true;
     const remember=c=>{

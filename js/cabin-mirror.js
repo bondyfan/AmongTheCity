@@ -162,7 +162,7 @@ export function cabinMirror(s,wx,car) {
   const glass=lens({vertices,side:0,texCoords},car);
   // The axle midpoint is not the centre of every hull. Leave clearance
   // for the registration plate and the spare wheel on the short 4x4.
-  glass.mesh.userData.tailZ=Math.max(s.K.len*.5,s.K.hull.sts.at(-1)[0])+.09;
+  glass.mesh.userData.tailZ=Math.max(s.K.len*.5,s.K.hull.sts.at(-1)[0],s.K.plateRz ?? 0)+.09;
   if(!classicCabin(s.kind)) {
     mesh.add(glass.mesh);
     return { mesh, glass, dispose(){ mesh.removeFromParent(); mesh.geometry.dispose(); } };

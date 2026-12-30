@@ -18,20 +18,22 @@
 //                                                           pulls the door shut
 //
 //   out   open  the door goes out from the seat ─▶ out  round it onto the road
-//                                                  └─▶ the door swings shut
-//                                                      behind you as you go
+//                                                  └─▶ stay to push it shut
+//                                                      or walk away, door open
 //
 // The body is kept in the CAR's frame the whole way (a car being boarded may
 // still be creeping), and the door itself is js/cardoor.js setDoor(car, seat,
 // 0..1). Player methods call in here with `p`, the Player.
 
 import { SIT_DROP } from './seating.js';
+import { armourDoor, boardArmour, leaveArmour } from './armour-entry.js';
 import { setDoor, doorSpec } from './cardoor.js';
-import { startMotion, enterCar, leaveCar, closeFromSeat } from './car-entry-motion.js';
+import { startMotion, enterCar, leaveCar, closeFromSeat, closeFromOutside } from './car-entry-motion.js';
 import { reachPose, tugPose, swingPose, duckPose, pullDoorPose, haulPose, stepOutPose } from './bodymoves.js';
 
 const T_REACH = 0.24, T_TUG = 0.95, T_OPEN = 0.42, T_ENTER = 0.74, T_SHUT = 0.40, T_JACK = 0.62;
 const T_XOPEN = 0.28, T_XOUT = 0.81, T_XSHUT = 0.34;
+const EXIT_PAUSE = 0.30;
 const TWO_PI = Math.PI * 2;
 const smooth = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k));
 const wrap = (a) => ((a + Math.PI) % TWO_PI + TWO_PI) % TWO_PI - Math.PI;
@@ -39,7 +41,13 @@ const wrap = (a) => ((a + Math.PI) % TWO_PI + TWO_PI) % TWO_PI - Math.PI;
 /** The door this boarding goes through, or null (no door: the old slide). */
 export function entryDoor(veh, seat) {
   if (!veh || typeof veh.kind !== 'string' || seat > 1) return null;
+  if (veh.armourKind) return armourDoor(veh,seat);
   try { return doorSpec(veh.kind, seat); } catch { return null; }
+}
+
+// Match runOut's walking threshold. A rolling car can stop before landing.
+export function canStandAtDoor(veh, door, voluntary) {
+  return voluntary && door && !door.armour && Math.hypot(veh.speed ?? 0, veh._lat ?? 0) < .6;
 }
 
 // a heading (game convention) for a direction given in the car's frame
@@ -64,10 +72,14 @@ function place(p, veh, lx, ly, lz, heading) {
  * feet stand, car frame), fromH. `a` is the seat the body will sit on.
  */
 export function entryStep(p, b, dt, a) {
+  if (b.door.armour) return boardArmour(p,b,dt,a,place);
   const veh = b.veh, d = b.door, parts = p._cit.parts;
   const right = d.side < 0;                  // the hand that is nearer the handle
   const faceH = headingOf(veh, d.handle.x - b.sx, d.handle.z - b.sz);
   b.t += dt;
+  // Returning through a door left wide open skips the handle and opening sound.
+  if (b.phase === 'reach' && !b.locked && !b.jack && veh._door?.seat === b.seat && veh._door.k === 1)
+    b.phase = 'enter';
   b.motion ??= startMotion(p, b);
   if (b.motion) return enterCar(p, b, a, place);
 
@@ -132,6 +144,11 @@ export function entryStep(p, b, dt, a) {
 
 /** A boarding given up with the door already moving: let it fall shut. */
 export function entryCancel(p, b) {
+  if (b.door?.armour) {
+    if (b.door.lid) b.door.lid.position.x=-.533;
+    if (b.phase!=='walk') place(p,b.veh,b.sx,b.sy,b.sz,b.fromH);
+    return;
+  }
   if (b.door && (b.phase === 'open' || b.phase === 'enter' || b.phase === 'jack')) {
     if (b.motion && b.phase === 'enter') place(p, b.veh, b.sx, b.sy, b.sz, p.heading);
     p.doorAnim = { veh: b.veh, seat: b.seat, t: 0, T: T_XSHUT, pull: false, left: false,
@@ -143,13 +160,28 @@ export function entryCancel(p, b) {
  * One step of the door swinging shut on its own record (player.doorAnim),
  * whatever the body is doing meanwhile. Returns false when it is done.
  */
-export function doorStep(p, dt) {
+export function doorStep(p, dt, input) {
   const d = p.doorAnim, veh = d.veh;
   if (!veh.mesh?.parent) { p.doorAnim = null; return false; }
+  const out = d.outside;
+  if (out) {
+    // Let go permanently on the first step, even if the player stops again.
+    // Once pushed, the door has its own momentum and can finish without us.
+    const away = p.boarding || p.inCar || p.held != null || p.vault || !p.grounded || p.speed > 0 ||
+      Math.hypot(input.moveX, input.moveZ) > 1e-3 || input.keys.has('Space') || input.touch?.jump ||
+      Math.hypot(p.pos.x - out.x, p.pos.z - out.z) > .05 ||
+      Math.hypot(veh.x - out.cx, veh.z - out.cz) > .20;
+    if (veh._door !== out.leaf || (away && d.t < 0)) { p.doorAnim = null; return false; }
+    if (away) d.outside = null;
+  }
   d.t += dt;
+  if (d.t < -1e-8) return true;
+  if (d.t < 0) d.t = 0;
   const k = Math.min(1, d.t / d.T);
   // slow off the stop, fast into the latch: a door that is pulled, not lowered
-  if (d.motion && p.inCar === veh) closeFromSeat(p, d.motion, k);
+  if (veh.armourKind) {
+    if (veh.armourDrive.lid) veh.armourDrive.lid.position.x=-.533;
+  } else if (d.motion && p.inCar === veh) closeFromSeat(p, d.motion, k);
   else {
     setDoor(veh, d.seat, (d.from ?? 1) * (1 - k * k));
     if (d.pull && p.inCar === veh) {
@@ -164,19 +196,44 @@ export function doorStep(p, dt) {
   return false;
 }
 
+// Overlay the push after the walk controller has written the standing pose.
+export function exitDoorPose(p) {
+  const d = p.doorAnim, out = d.outside;
+  const w = smooth((d.t + .20) / .20) * (1 - smooth((d.t / d.T - .38) / .48));
+  if (!w) return;
+  if (out.motion) closeFromOutside(p, out.motion, out.leaf.k, w);
+  else reachPose(p._cit.parts, w, out.leaf.spec.side > 0);
+}
+
 /**
  * One step of stepping out through the door. x is player.exiting, with door
  * (the spec), seat, the seat point f*, the landing point t* (world).
  * Returns true on the step the feet are down.
  */
 export function exitStep(p, x, dt) {
-  const veh = x.veh, d = x.door, parts = p._cit.parts;
+  if (x.door.armour) return leaveArmour(p,x,dt);
+  const veh = x.veh;
   x.t += dt;
   x.motion ??= startMotion(p, x);
-  if (x.motion) return leaveCar(p, x, place);
+  const wait = canStandAtDoor(veh, x.door, x.voluntary);
+  if (x.motion) {
+    if (!leaveCar(p, x, place, wait)) return false;
+  } else if (!stepOut(p, x)) return false;
+  const leaf = veh._door;
+  const outside = wait && leaf?.seat === x.seat
+    ? { leaf, motion: x.motion, x: x.tx, z: x.tz, cx: veh.x, cz: veh.z } : null;
+  p.doorAnim = { veh, seat: x.seat, t: outside ? -EXIT_PAUSE : 0, T: x.motion && !outside ? .26 : T_XSHUT,
+    from: leaf?.k ?? 1, outside, pull: false, onShut: x.onShut ?? null };
+  return true;
+}
+
+function stepOut(p, x) {
+  const veh = x.veh, d = x.door, parts = p._cit.parts;
   if (x.phase === 'open') {
     const k = Math.min(1, x.t / T_XOPEN);
     setDoor(veh, x.seat, smooth(k));
+    p.pos.x=x.fx; p.y=x.fy; p.pos.z=x.fz;
+    p.mesh.rotation.y=p.heading=veh.heading;
     p.mesh.position.set(x.fx, x.fy, x.fz);
     p._sit(1);
     pullDoorPose(parts, 1 - k, d.side < 0);
@@ -202,7 +259,5 @@ export function exitStep(p, x, dt) {
   p.mesh.rotation.y = p.heading;
   p._sit(1 - smooth(k / .77));
   stepOutPose(parts, k, d.side < 0);
-  if (k < 1) return false;
-  p.doorAnim = { veh, seat: x.seat, t: 0, T: T_XSHUT, pull: false, left: false, onShut: x.onShut ?? null };
-  return true;
+  return k >= 1;
 }

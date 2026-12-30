@@ -115,3 +115,48 @@ test('burst reuses a bounded pool and clears marks on disposal',()=>{
   gun.dispose();
   assert.equal(scene.children.length,0);
 });
+
+test('a crouched target is protected only across the car and exposed when rising to shoot',()=>{
+  const {gun,events}=fixture(null,Array(40).fill(.25));
+  const pose={nx:0,nz:-1,blend:1,low:true,side:0,peek:0};
+  gun.player={cover:pose};
+  gun.cars=()=>[{x:0,z:1.4,y:0,len:4.7,wid:1.8,height:1.43,heading:Math.PI/2}];
+  assert.equal(gun.shoot(0,1.48,10,foot,false),'blocked');
+  assert.equal(events.length,0);
+  assert.equal(gun.shoot(0,1.48,-10,foot,false),'foot');
+  pose.peek=1;
+  assert.equal(gun.shoot(0,1.48,10,foot,false),'foot');
+  pose.peek=0;
+  assert.equal(gun.shoot(0,1.48,10,foot,false),'blocked');
+  assert.equal(gun.stats.hitFoot,2);
+  gun.dispose();
+});
+
+test('a solid gate protects the player only while it is closed and in the line of fire',async()=>{
+  const {GardenContacts}=await import('../js/brozanska-ultra/contacts.js');
+  const gardenContacts=new GardenContacts();
+  const remove= gardenContacts.segment(-2,.5,2,.5,.05,0,1.1);
+  const {gun}=fixture({gardenContacts},Array(40).fill(.25));
+  const pose={nx:0,nz:-1,blend:1,low:true,side:0,peek:0};
+  gun.player={cover:pose};
+  assert.equal(gun.shoot(0,1.48,10,foot,false),'blocked');
+  assert.equal(gun.shoot(0,1.48,-10,foot,false),'foot');
+  pose.peek=1;
+  assert.equal(gun.shoot(0,1.48,10,foot,false),'foot');
+  pose.peek=0;
+  remove();
+  assert.equal(gun.shoot(0,1.48,10,foot,false),'foot');
+  gun.dispose();
+});
+
+test('a high wall hides the body, but the shoulder at the open edge can take a round',()=>{
+  const {gun}=fixture({buildingAt(x,z){return z>.28 && z<1.6 && x>-.22;}},Array(20).fill(.25));
+  const pose={nx:0,nz:-1,blend:1,low:false,side:1,peek:0};
+  gun.player={cover:pose};
+  assert.equal(gun.shoot(0,1.48,12,foot,false),'blocked');
+  pose.peek=1;
+  assert.equal(gun.shoot(0,1.48,12,foot,false),'foot');
+  pose.side=0;
+  assert.equal(gun.shoot(0,1.48,12,foot,false),'blocked');
+  gun.dispose();
+});

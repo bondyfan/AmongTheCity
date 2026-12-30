@@ -266,3 +266,100 @@ test('call() refuses inside the cooldown and never throws without a world', () =
   assert.doesNotThrow(() => bare.call(0, 0));
   assert.deepEqual(bare.units, []);
 });
+
+function throughStreet() {
+  const R = rig({hospital:{x:720,z:0}});
+  R.amb._ambientAt = Infinity;
+  for (const n of R.nodes) n.inn = [];
+  for (const e of R.edges) e.b.inn.push(e);
+  R.traffic.edgesNear = (x,z,visit)=>R.edges.forEach(visit);
+  return R;
+}
+
+const listener = {x:320,z:12,car:null};
+
+test('a passing ambulance is audible from afar, crosses the street and reaches hospital without a ticket',()=>{
+  const {amb,traffic,step,built} = throughStreet();
+  const samples = [];
+  amb.warning = {update(u,d){ if (u) samples.push([u.x,d]); },stop(){}};
+  assert.ok(amb.startAmbientRun(listener.x,listener.z));
+  assert.equal(amb.startAmbientRun(listener.x,listener.z),false);
+  assert.equal(amb.units.length,1);
+  const [u] = amb.units, car = u.car;
+  assert.ok(u.x<listener.x-280 && u.car.siren && u.onCall);
+  assert.equal(u.tx,720);
+  assert.equal(amb.calls.jobs.size,0);
+  assert.equal(amb._callAt,0);
+  let gaveWay = false;
+  for (let i=0; i<1500 && amb.ambientRunActive; i++) {
+    step(.05,listener);
+    gaveWay ||= traffic.responses?.has(car);
+    assert.ok(!u.job && u.speed<=27);
+  }
+  assert.ok(gaveWay);
+  assert.ok(samples[0][1]>280 && samples.some(([,d])=>d<13) && samples.at(-1)[1]>320);
+  assert.ok(samples.every(([x],i)=>!i || x>=samples[i-1][0]));
+  assert.ok(car.x>680 && !car.siren && !amb.ambientRunActive);
+  assert.equal(traffic.responses.size+built.length+amb.units.length,0);
+});
+
+test('a real dispatch preempts a passing vehicle and keeps an occupied van in sight',()=>{
+  const {amb,step,traffic,built} = throughStreet();
+  assert.ok(amb.startAmbientRun(listener.x,listener.z));
+  const [car] = built;
+  for (let i=0;i<400;i++) step(.05,listener);
+  assert.ok(traffic.responses.has(car));
+  assert.ok(amb.reserve(car,true));
+  assert.ok(amb.call(220,0));
+  assert.ok(!amb.ambientRunActive && !car.siren && !traffic.responses.has(car));
+  assert.ok(built.includes(car) && live(amb).length===1 && live(amb)[0].car!==car);
+  assert.equal(amb.startAmbientRun(listener.x,listener.z),false);
+  assert.ok(amb.steal(car));
+  amb.reset();
+  assert.ok(!car.rescue && built.length===1 && built[0]===car);
+});
+
+test('an injury already in the dispatch queue takes precedence over a transfer',()=>{
+  const {amb,step,built,traffic} = throughStreet();
+  assert.ok(amb.startAmbientRun(listener.x,listener.z));
+  step(.05,listener);
+  assert.ok(amb.request({x:300,z:0,mesh:{},state:'down',free:1}));
+  assert.equal(amb.ambientRunActive,false);
+  assert.equal(traffic.responses.size+built.length,0);
+  assert.equal(amb.startAmbientRun(listener.x,listener.z),false);
+  amb.reset();
+});
+
+test('an idle vehicle elsewhere allows a run and a reset clears both vehicles',()=>{
+  const {amb,step,built,traffic} = throughStreet();
+  amb._ambientAt = 1;
+  step(.05,{x:20,z:18});
+  assert.ok(built.length===1 && !built[0].siren);
+  assert.ok(amb.startAmbientRun(listener.x,listener.z));
+  step(.05,listener);
+  assert.equal(built.length,2);
+  assert.equal(live(amb).length,1);
+  amb.reset();
+  assert.equal(traffic.responses.size+built.length,0);
+  assert.equal(amb.cancelAmbientRun(),false);
+});
+
+test('no passage is invented across a closed road or an incomplete graph',()=>{
+  const {amb,edges,built} = throughStreet();
+  for (const e of edges) if (e.mx>200 && e.mx<420) e.closed=true;
+  assert.equal(amb.startAmbientRun(listener.x,listener.z),false);
+  assert.equal(amb.startAmbientRun(-125,0),false);
+  assert.equal(amb.startAmbientRun(NaN,0),false);
+  assert.equal(new Ambulance().startAmbientRun(0,0),false);
+  assert.equal(built.length,0);
+});
+
+test('a passing van silences its siren at the end of the streamed road',()=>{
+  const {amb,step,built,traffic} = throughStreet();
+  amb.hx = 4000;
+  assert.ok(amb.startAmbientRun(listener.x,listener.z));
+  const [car] = built;
+  for (let i=0;i<1600 && amb.ambientRunActive;i++) step(.05,listener);
+  assert.ok(car.x>850 && !car.siren && !amb.ambientRunActive);
+  assert.equal(traffic.responses.size,0);
+});

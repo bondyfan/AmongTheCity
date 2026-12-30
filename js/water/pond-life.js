@@ -70,7 +70,7 @@ export function pondSites(waters,pos,y) {
       open.push(p);
     }
   }
-  if (edge.length) return {w,edge,open};
+  if (edge.length) return {w,edge,open,nx,nz};
 }
 
 // One local event drives the water normal, ballistic spray and stereo cue.

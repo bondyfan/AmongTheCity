@@ -21,6 +21,20 @@ function partitionBetween(walls, eye, lamp) {
 // visit share the two existing scene lights, never the lift/door ledger.
 export class InteriorVisit extends PanelVisit {
   casements=new Casements();
+  movingDoors=new Set();
+
+  nearFront(player) {
+    const d=this.front;
+    return d?.near(player) ? d : null;
+  }
+
+  useFront(player,sim) {
+    const d=this.nearFront(player);
+    if (!d?.use(player,sim.occupants)) return false;
+    if (d.pending) sim._wantFull(d.model.f,true);
+    this.movingDoors.add(d);
+    return true;
+  }
 
   leave() {
     if (this.house && this.casements.model===this.house.m) this.casements.clear();
@@ -29,15 +43,29 @@ export class InteriorVisit extends PanelVisit {
 
   step(dt, player, sim, yaw, webgpu=false) {
     super.step(dt, player, sim, yaw);
-    const panel=this.inside && !this.house?.ride && this.house?.detail && this.house;
-    if (!webgpu || !player || this.house && !panel) this.casements.clear();
-    else if (panel) this.casements.step(dt,panel.m,panel.fi,player);
+    this.front=null;
+    for (const door of this.movingDoors)
+      if (!door.step(dt,player,sim.occupants)) this.movingDoors.delete(door);
+    this.updateRooms(player,sim);
+    if (!webgpu || !player) return this.casements.clear();
+    if (this.inside && !this.house?.ride && this.house?.detail)
+      return this.casements.step(dt,this.house.m,this.house.fi,player);
+    // Keep the open sash and its collision in the same pose on the street.
+    const opening=!this.inside && this.casements.streetOpening(player,sim);
+    if (opening && !sim.modelAt(player.pos.x,player.pos.z))
+      return this.casements.step(dt,sim.models.get(opening.id),opening.fi,player);
+    if (this.rooms) this.casements.step(dt,this.rooms.model,this.rooms.fi,player);
+    else this.casements.clear();
+  }
+
+  updateRooms(player,sim) {
     if (!player || this.house || typeof document === 'undefined') {
       this.releaseRooms();
       return;
     }
     const {pos, y} = player;
     const m = sim.modelAt(pos.x,pos.z) ?? sim.nearestEntrance(pos.x,pos.z,6);
+    this.front=m?.frontDoor;
     if (m?.f && m.plan && !m.interiorBuilt && m !== sim.palac) sim._wantFull(m.f,true);
     if (m !== this.rooms?.model) this.releaseRooms();
     if (!m?.interiorBuilt || m.damaged || m.roomsHidden || !m.plan ||
@@ -46,7 +74,6 @@ export class InteriorVisit extends PanelVisit {
       return;
     }
     this.visitRooms(m,pos,y);
-    if (webgpu && this.rooms) this.casements.step(dt,m,this.rooms.fi,player);
   }
 
   visitRooms(model,pos,y) {
@@ -55,14 +82,13 @@ export class InteriorVisit extends PanelVisit {
     let r=this.rooms;
     if (!r || r.fi!==fi || Math.hypot(pos.x-r.x,pos.z-r.z)>7) {
       if (!roomStyle(p,model.f,fi)) { this.releaseRooms(); return; }
-      const {items,lights,leaves,walls,style,ground}=finishRooms(model,fi,pos);
+      const {items,lights,walls,style,ground}=finishRooms(model,fi,pos);
       const batch=r?.batch ?? new Batch(model.group);
       batch.draw(items);
       for (const [key,mesh] of Object.entries(batch.meshes)) {
         mesh.name='rooms:'+key;
         mesh.receiveShadow=true;
       }
-      model.entryLeaves=leaves;
       this.rooms=r={model,batch,lights,walls,style,ground,fi,x:pos.x,z:pos.z};
     }
 
@@ -89,12 +115,13 @@ export class InteriorVisit extends PanelVisit {
     if (!r) return;
     if (r.model===this.casements.model) this.casements.clear();
     r.batch.clear();
-    r.model.entryLeaves=null;
     this.rooms=null;
     if (!this.house) for (const light of this.lights) light.intensity=0;
   }
 
   dispose() {
+    this.front=null;
+    this.movingDoors.clear();
     this.casements.clear();
     this.releaseRooms();
     super.dispose();

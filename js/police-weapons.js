@@ -1,6 +1,6 @@
 import { validTarget } from './police-orders.js';
 import { sameLevel } from './levelsep.js';
-import { updateVehicle } from './police-gear.js';
+import { updateVehicle, kickGun } from './police-gear.js';
 
 // A fleeing driver rarely waits for officers to dismount. A passenger can
 // fire through the side window. A tank stays crewed
@@ -34,8 +34,10 @@ export function stepVehicleWeapons(police, dt, ctx) {
     if (tank) {
       // The meshless simulation uses the same firing point along the bore.
       const m = muzzle ?? { x: c.x + dx / range * 4, y: (c.y ?? 0) + 2.2, z: c.z + dz / range * 4 };
-      const hit = police.gunfire.shoot(m.x, m.y, m.z, target, false, 4.8, 3.8, true, null, { shooter:c });
+      const hit = police.gunfire.shoot(m.x, m.y, m.z, target, false, 4.8, 3.8, true, null,
+        { shooter:c, shoulder:m.breech, muzzle:() => m });
       if (hit === 'blocked') { u.nextShot = ctx.t + .2; continue; }
+      kickGun(c,police.city?.interiors?.dust);
       u.nextShot = ctx.t + 4.2 + police.rnd() * 1.4;
       police.stats.cannonShots++;
     } else {

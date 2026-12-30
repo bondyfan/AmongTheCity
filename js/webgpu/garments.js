@@ -1,5 +1,6 @@
 import { peopleShader } from './people.js';
 import { streetFabricShader } from './street-fabric.js';
+import { responseFabric } from './response-fabric.js';
 
 // Close HG hair. Reuse the same pigment as the tapered locks, including
 // the temporary atlas tile while the full texture is streaming.
@@ -29,6 +30,7 @@ const GARMENT = ${GARMENT}.;
 const HELD_WEAPON = ${HELD_WEAPON}.;
 ${peopleShader}
 ${street ? streetFabricShader : ''}
+${street ? responseFabric : ''}
 fn garmentPoint(v: Vertex, item: Item) -> vec3f {
   let p = v.position.xyz;
   let slot = u32(-item.glow.w);
@@ -69,6 +71,7 @@ fn garmentColour(p: vec4f, item: Item, base: vec3f) -> vec3f {
   let style = data[1];
   if (all(style.xyz==vec3f(0.))) { return base; }
   let dyes = bones[slot+1u];
+  ${street ? 'if (style.x == -3.) { return uniformDye(p.xyz,cut,style.y>0.,base,length(item.model[3].xyz)); }' : ''}
   ${street ? 'if (style.x == -2.) { return streetSample(p,data[2],base,cut,dyes,style.y,data[3].rgb,length(item.model[3].xyz)); }' : ''}
   if (style.x < 0.) {
     if (p.w < -.5) { return base; }
@@ -84,9 +87,40 @@ fn garmentColour(p: vec4f, item: Item, base: vec3f) -> vec3f {
   let sleeve = (x-cut.z)/(cut.w-cut.z);
   let fold = .76+.33*sqrt(dot(base,vec3f(.3,.55,.15)));
   var dye = base;
-  if (y>.065 && y<1. && sleeve<.94 && (y<.88 || x>.064 || p.z < -.064)) {
+  // HG marks the neck and hands as skin, so its original shirt seam can
+  // carry the print colour right up to the collar without dyeing the skin.
+  let shirtSeam = style.x>=5. && dyes[0].w>0. && p.w>-.5 && y<1.18;
+  if (y>.065 && sleeve<.94 && (shirtSeam || (y<1. && (y<.88 || x>.064 || p.z < -.064)))) {
     if (style.x>0.) {
       dye = dyes[0].rgb;
+      if (style.x>=5.) {
+        // The collection prints follow bind coordinates through a pose.
+        // Keep a plain back, contrast trim and a second ink for the chest.
+        let ivory=vec3f(.94,.84,.64);
+        let mint=vec3f(.14,.66,.59);
+        let chest=y-.55;
+        if (sleeve>.23 || y<.11 || y>.91) {
+          dye*=.38;
+        } else if (p.z<0. && x<.157) {
+          if (style.x==5.) {
+            let ridge=chest+1.62*x-.13;
+            if (abs(ridge)<.046) { dye=ivory; }
+            if (abs(ridge+.1)<.022) { dye=mint; }
+          } else if (style.x==6.) {
+            let radius=length(vec2f(p.x,chest*.48));
+            if (radius<.087) { dye=select(mint,ivory,chest>.012); }
+            if (abs(radius-.108)<.005) { dye=ivory; }
+          } else if (style.x==7.) {
+            let diamonds=abs(fract(vec2f(p.x*11.+chest*5.,p.x*11.-chest*5.))-.5);
+            if (abs(chest)<.16 && min(diamonds.x,diamonds.y)<.055) { dye=ivory; }
+            if (abs(chest)<.16 && max(diamonds.x,diamonds.y)<.1) { dye=mint; }
+          } else {
+            let wave=chest+.055*sin(28.*p.x);
+            if (abs(wave)<.041) { dye=ivory; }
+            if (abs(wave+.102)<.028) { dye=mint; }
+          }
+        }
+      }
       if (style.x==1. && (sleeve>.25 || y<.10)) { dye=vec3f(.14,.20,.27); }
       if (style.x==2. && fract(y*10.)<.47) { dye=vec3f(.87,.86,.75); }
       if (style.x==4.) {
@@ -119,6 +153,10 @@ fn garmentColour(p: vec4f, item: Item, base: vec3f) -> vec3f {
     }
     if (style.y==16. && x>.128 && h>.58 && h<.79) { dye*=select(1.22,.51,h>.74); }
     if (style.y==32. && x>.157 && abs(p.z-.015)<.024 && abs(p.z-.015)>.006) { dye=vec3f(.86,.81,.74); }
+    if (style.y==33.) {
+      if (h<.23 || h>.97) { dye*=.56; }
+      if (abs(h-.248)<.009 || abs(h-.274)<.004) { dye=vec3f(.14,.66,.59); }
+    }
     if (style.y==64.) {
       if (h<.71) { dye*=.57; }
       if (h<.68) { dye=dyes[3].rgb; }

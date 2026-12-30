@@ -40,6 +40,8 @@
 // ==========================================================================
 
 import { linkMedicReport } from './incidents/medic-alert.js';
+import { beginWitnessCall, endWitnessCall } from './theft/witness.js';
+import { EmergencyThefts, emergencyVehicle } from './theft/emergency.js';
 
 export const POLICE_R = 50;    // m: police nearer than this saw it (Frank's 50 m)
 export const CALLER_R = 40;    // m: a bystander this close saw it and can phone
@@ -51,6 +53,8 @@ const COLLISION_T = 6;        // s from the first knockdown, never extended by l
 // victim: the victim rings it in himself; always: it is a crime against the
 // police, they are the witness by definition
 export const RULES = Object.freeze({
+  // Only a resident with a verified view can report a private intrusion.
+  vniknuti: Object.freeze({ police: false, call: false, victim: true }),
   strelba:   Object.freeze({ police: true, call: true, victim: false }),
   postreleni: Object.freeze({ police: true, call: true, victim: true }),
   rvacka:    Object.freeze({ police: true, call: false, victim: false }),   // a punch: police only
@@ -104,6 +108,7 @@ export class CrimeLaw {
     this.toast = toast;
     this.vitals = vitals;
     this.calls = [];
+    this.emergency = new EmergencyThefts();
     this._collisions = new WeakMap();
     this._t = 0;
     this._cautionUntil = 0;
@@ -141,7 +146,7 @@ export class CrimeLaw {
    * any (who may ring it in, and who is never his own witness). Returns how
    * it went: 'now', 'call', 'none' or 'free' (self-defence).
    */
-  report(kind, x, z, victim = null, identity = victim, roadY = undefined, collision = null) {
+  report(kind, x, z, victim = null, identity = victim, roadY = undefined, collision = null, incident = null) {
     // the dead commit no crimes: the car you died in rolling on into somebody
     // is not a call that should wait for you at the hospital
     if (this.vitals?.down?.()) return 'none';
@@ -159,25 +164,78 @@ export class CrimeLaw {
       }
     }
     const v = verdict(rule, saw, callers ? callers.length : 0);
-    if (v === 'now') this.wanted?.add(kind, undefined, identity, 'police', undefined, collision);
-    else if (v === 'call') {
-      this.calls.push({ kind, identity, collision, due: this._t + CALL_T, callers, occurredAt:this.wanted?.time?.() });
+    if (v === 'now') {
+      if (incident) incident.reported = true;
+      this.wanted?.add(kind, undefined, identity, 'police', undefined, collision);
+    } else if (v === 'call') {
+      const call = { kind, identity, collision, due: this._t + CALL_T, callers, occurredAt:this.wanted?.time?.() };
+      if (incident) {
+        call.incident = incident;
+        call.at = this._t;
+        incident.call = call;
+      }
+      this.calls.push(call);
       const say = SAY_CALL[kind] && callers[0] === victim ? SAY_CALL[kind] : 'Svědek volá policii';
       this.toast?.(say, { icon: '📞', kind: 'warn', ms: 3000 });
     }
     return v;
   }
 
+  carjack(car, victim) {
+    if (car.service !== 'ambulance' || !car.rescue) return this.report('prepadeni', car.x, car.z, victim);
+    return this.report('prepadeni', car.x, car.z, victim, victim, car.y, null, this.emergency.incident(car));
+  }
+
+  takeVehicle(car, handover) {
+    if (emergencyVehicle(car)) {
+      const incident = this.emergency.take(car, handover);
+      if (incident) this.observeTheft(car, 0, incident);
+    } else if (handover.theft && !car.theftAccess) this.report('kradez', car.x, car.z);
+  }
+
+  // Only the interactive theft has a sustained, visible attempt at a lock.
+  // Sample it more than once, keeping a single call even if witnesses change.
+  // A patrol arriving during the call supersedes it, never charging twice.
+  observeTheft(car, radius, incident) {
+    if (incident.reported || this.vitals?.down?.()) return;
+    const {x,y,z} = car;
+    if (this.policeAt(x,z,POLICE_R,y)) {
+      const kind = incident.call?.kind ?? 'kradez';
+      if (incident.call) {
+        const i = this.calls.indexOf(incident.call);
+        if (i >= 0) this.calls.splice(i,1);
+        endWitnessCall(incident.call);
+      }
+      incident.reported = true;
+      this.wanted?.add(kind,undefined,null,'police');
+      return;
+    }
+    if (!(radius > 0) || incident.call) return;
+    const callers = (this.witnesses(x,z,Math.min(CALLER_R,radius),car,y) ?? [])
+      .filter(w => w && w !== car && this.alive(w));
+    if (!callers.length) return;
+    incident.call = { kind:'kradez', at:this._t, age:0, due:this._t + CALL_T, callers, incident, occurredAt:this.wanted?.time?.() };
+    beginWitnessCall(incident.call,car);
+    if (incident.call.owner) incident.call.due = this._t + 5;
+    this.calls.push(incident.call);
+    this.toast?.(incident.call.owner ? 'Majitel se vrací k autu a volá policii' : 'Svědek volá policii',
+      {icon:'📞',kind:'warn',ms:3000});
+  }
+
   /** One step: calls that are due go through, unless every caller is dead. */
-  update(dt) {
-    this._t += dt > 0 ? dt : 0;
+  update(dt, car = null, police = null) {
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    this._t += step;
     for (let i = this.calls.length - 1; i >= 0; i--) {
       const c = this.calls[i];
+      if (c.incident) c.age = this._t - c.at;
       if (this._t < c.due) continue;
       this.calls.splice(i, 1);
+      if (c.incident) endWitnessCall(c);
       let anyone = false;
       for (const w of c.callers) if (this.alive(w)) { anyone = true; break; }
       if (!anyone || !this.wanted) continue;
+      if (c.incident) c.incident.reported = true;
       const before = this.wanted.stars?.();
       this.wanted.add(c.kind, undefined, c.identity, 'call', c.occurredAt, c.collision);
       if (this.wanted.stars?.() > before) {
@@ -185,12 +243,15 @@ export class CrimeLaw {
         if (reason) this.toast?.('Svědek ohlásil ' + reason, { icon:'📞', kind:'warn', ms:3200 });
       }
     }
+    this.emergency.update(step, car, police, this);
   }
 
   /** A new game, an arrest or a death (through vitals.onDown, see the
    *  constructor): nobody is on the phone any more. */
   clear() {
+    for (const c of this.calls) if (c.incident) endWitnessCall(c);
     this.calls.length = 0;
+    this.emergency = new EmergencyThefts();
     this._cautionUntil = 0;
     this._collisions = new WeakMap();
   }

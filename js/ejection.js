@@ -155,7 +155,7 @@ export function stepBody(st, dt, world, hit) {
   if (!(dt > 0)) return true;
   st.t += dt;
   if (st.phase === 'lie') {
-    if (!st.stay && st.t >= LIE_T) {
+    if (!st.stay && st.t >= (st.lieTime ?? LIE_T)) {
       st.phase = 'rise'; st.t = 0;
       // Lying rolled right over is the same pose as lying the other way up
       // with the head at the other end: (yaw, p, pi) = (yaw + pi, pi - p, 0).
@@ -184,7 +184,12 @@ export function stepBody(st, dt, world, hit) {
     if (world.collide) {
       _p.x = st.x; _p.z = st.z;
       _o.aboveY = st.y - 0.4;
-      if (world.collide(_p, R_BODY, _o)) {
+      // The chassis already moved a full tick, the body only a substep.
+      // Give a sideways jump time to clear its own sill, never other cars.
+      _o.ignoreVehicle = st.exit && st.t <= .12 ? st.exit.car : null;
+      const pushed = world.collide(_p, R_BODY, _o);
+      _o.ignoreVehicle = null;
+      if (pushed) {
         let nx = _p.x - st.x, nz = _p.z - st.z;
         const l = Math.sqrt(nx * nx + nz * nz);
         st.x = _p.x; st.z = _p.z;
@@ -205,35 +210,47 @@ export function stepBody(st, dt, world, hit) {
     st.pitch += st.ap * h; st.roll += st.ar * h;
     const gy = groundAt(st, world, st.x, st.z);
     st.gy = gy;
-    if (st.y - gy <= LIE) {
-      st.y = gy + LIE;
+    // A tucked shoulder roll stands higher than the final prone pose.
+    const radius = st.exit ? LIE + .29 * Math.min(1, Math.abs(st.ap) / 4) : LIE;
+    if (st.y - gy <= radius) {
+      st.y = gy + radius;
       if (!st.landed) {
         st.landed = true;
         const hv = Math.sqrt(st.vx * st.vx + st.vz * st.vz);
+        if (st.exit) {
+          const ground = world.surfaceY?.(st.x, st.z, gy);
+          st.soft = ground?.road === false && Math.abs(ground.y - gy) < .3;
+          st.lieTime = Math.max(st.lieTime, Math.min(2, -st.vy * .093));
+        }
         // the fall and the first metres of tarmac, together
         hit?.(Math.sqrt(st.vy * st.vy + 0.25 * hv * hv), 'ground');
       }
       if (!st.bounced && st.vy < -2.5) {
         st.bounced = true;                       // one honest bounce
-        st.vy = -st.vy * BOUNCE;
-        st.vx *= 0.65; st.vz *= 0.65;
-        st.ap *= 0.5; st.ar *= 0.5;
+        st.vy = -st.vy * (st.soft ? .13 : BOUNCE);
+        const keep = st.soft ? .50 : .65;
+        st.vx *= keep; st.vz *= keep;
+        st.ap = st.exit ? -Math.min(14, Math.hypot(st.vx, st.vz)*1.5) : st.ap*.5;
+        st.ar *= 0.5;
       } else {
         st.vy = 0;                               // sliding out
         st.phase = 'slide';
         const sp = Math.sqrt(st.vx * st.vx + st.vz * st.vz);
-        const ns = Math.max(0, sp - SLIDE * h);
+        const ns = Math.max(0, sp - (st.soft ? 10 : SLIDE) * h);
         const fk = sp > 1e-4 ? ns / sp : 0;
         st.vx *= fk; st.vz *= fk;
         const damp = Math.min(1, h * 6);
-        st.ap -= st.ap * damp; st.ar -= st.ar * damp;
+        const spin = st.exit ? -Math.min(14, Math.max(0,ns-2)*1.8) : 0;
+        st.ap += (spin-st.ap) * damp; st.ar -= st.ar * damp;
         // settle flat: face down or face up, whichever is nearer
         const ease = Math.min(1, h * 5);
         const tp = Math.round((st.pitch - HALF_PI) / Math.PI) * Math.PI + HALF_PI;
         const tr = Math.round(st.roll / Math.PI) * Math.PI;
-        st.pitch += (tp - st.pitch) * ease;
+        st.pitch += (tp - st.pitch) * ease * (st.exit ? Math.max(0,1-Math.abs(st.ap)/4) : 1);
         st.roll += (tr - st.roll) * ease;
-        if (ns < 0.3 && Math.abs(st.ap) < 0.5 && Math.abs(st.ar) < 0.5) {
+        if (ns < 0.3 && Math.abs(st.ap) < 0.5 && Math.abs(st.ar) < 0.5 &&
+            (!st.exit || Math.abs(tp-st.pitch)<.06)) {
+          st.y = gy + LIE;
           st.pitch = wrap(tp); st.roll = wrap(tr);   // and forget the somersaults
           st.vx = st.vz = st.ap = st.ar = 0;
           st.phase = 'lie'; st.t = 0;

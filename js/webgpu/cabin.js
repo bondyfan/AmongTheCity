@@ -33,6 +33,10 @@ fn sleeveDepth(p:vec3f, dir:vec3f, a:vec3f, b:vec3f, r:f32) -> f32 {
 }
 fn cabinColor(p:vec3f, dir:vec3f, camera:vec3f, cabin:mat4x4f, driver:vec4f, seats:vec4f, night:f32, light:vec3f, dry:f32) -> vec3f {
   let a=cabin[0]; let b=cabin[1]; let c=cabin[2]; let chair=cabin[3];
+  // The reinforced partition screens the rear compartment of a carrier.
+  if (c.w>1.5 && p.z>.32) {
+    return vec3f(.009,.014,.021)*(.66+.34*smoothstep(a.z,a.w,p.y))*(1.-.88*night);
+  }
   let inv=sign(dir+1.e-7)/max(abs(dir),vec3f(1.e-5));
   let center=vec3f(0.,(a.y+a.w)*.5,(b.x+b.z)*.5);
   let edge=vec3f(a.x,(a.w-a.y)*.5,(b.z-b.x)*.5);
@@ -149,6 +153,49 @@ fn cabinColor(p:vec3f, dir:vec3f, camera:vec3f, cabin:mat4x4f, driver:vec4f, sea
         t=face;
         let local=p+t*dir-skull;
         color=select(vec3f(.36,.19,.102),vec3f(.047,.031,.023),local.y>.052 || local.z>.026);
+      }
+      if (chair.w<0.) {
+        let close=dot(camera,camera)<121.;
+        let army=driver.g>.1;
+        if (face==t && face<100.) {
+          let q=p+t*dir-skull;
+          let covered=(q.y < -.013 && !army) || q.z>.012;
+          let skin=select(vec3f(.28,.136,.076),driver.rgb,covered);
+          let shade=.57+.36*dot(normalize(q),normalize(light+vec3f(0.,1.,-.3)));
+          color=skin*shade;
+        }
+        let helmet=roundedSeat(p,dir,skull+vec3f(0.,.082,-.008),vec3f(.122,.091,.146));
+        if (helmet<t) {
+          t=helmet;
+          let crown=p+t*dir-skull;
+          color=driver.rgb*mix(.36,1.8,smoothstep(.029,.157,crown.y));
+          if (crown.y<.068 || (abs(crown.x)<.027 && crown.z < -.11)) { color*=.31; }
+        }
+        let visor=roundedSeat(p,dir,skull+vec3f(0.,.017,-.09),vec3f(.088,.032,.03));
+        if (visor<t) {
+          t=visor;
+          let q=p+t*dir-skull;
+          color=vec3f(.015,.021,.033)+vec3f(.092,.119,.131)*smoothstep(.012,.036,q.y);
+          if (abs(q.x)<.01 || abs(q.x)>.076) { color*=.24; }
+        }
+        if (i==0 && close) {
+          let rim=base+vec3f(0.,.42,-.45);
+          let along=(rim.z-p.z)*inv.z;
+          let radius=length((p+along*dir-rim).xy);
+          if (along>0. && along<t && abs(radius-.193)<.02) {
+            t=along;
+            color=vec3f(.019,.022,.024);
+          }
+          for (var j=0;j<2;j++) {
+            let signX=select(-1.,1.,j==1);
+            let armStart=base+vec3f(.18*signX,.37,.025);
+            let hand=rim+vec3f(.157*signX,.11,0.);
+            let arm=sleeveDepth(p,dir,armStart,hand,.061);
+            if (arm<t) { t=arm; color=driver.rgb*1.3; }
+            let glove=roundedSeat(p,dir,hand,vec3f(.054,.057,.048));
+            if (glove<t) { t=glove; color=vec3f(.024,.028,.031); }
+          }
+        }
       }
     }
   }

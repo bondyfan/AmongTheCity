@@ -1,0 +1,30 @@
+import { PRICES, onPremiumChange, premiumStatus } from '../access.js';
+import { el } from '../../panel.js';
+
+export function billingMode(status) {
+  return status?.ready === true && status.active === true ? 'active' : 'preview';
+}
+
+export function mountPlans(parent, fromMenu, signal) {
+  const prices = el('div', 'premium-prices');
+  const pay = el('button', '', 'Zaplatit');
+  pay.type = 'button';
+  prices.append(el('strong', '', PRICES.monthly + ' Kč'), ' měsíčně', pay);
+  const note = el('p', 'premium-status');
+  note.setAttribute('role', 'status');
+  parent.append(prices, note);
+
+  let requested = false;
+  function paint(status) {
+    pay.hidden = billingMode(status) === 'active';
+    note.textContent = pay.hidden ? 'Premium je aktivní.'
+      : requested ? 'Platby připravujeme. Premium bude brzy dostupné.' : '';
+  }
+  pay.addEventListener('click', () => {
+    requested = true;
+    paint(premiumStatus());
+    note.scrollIntoView({block:'nearest'});
+  }, {signal});
+  paint(premiumStatus());
+  signal.addEventListener('abort', onPremiumChange(paint), {once:true});
+}

@@ -3,11 +3,14 @@
 import { climate } from './climate.js';
 import { RainGear } from './street-life-rain.js';
 import { StreetRoutes } from './street-life-routes.js';
+import { OutdoorActions } from './outdoor-actions.js';
+import { tod } from './worldclock.js';
 
 export class StreetCrowd {
   constructor(scene, world) {
     this.rain = new RainGear(scene);
     this.routes = new StreetRoutes(scene, world);
+    this.actions = new OutdoorActions();
   }
 
   set(lines) {
@@ -19,11 +22,13 @@ export class StreetCrowd {
 
   update(dt, focus, walkers) {
     this.routes.update(dt, focus, walkers);
+    this.actions.update(walkers, focus, tod()*24);
     this.rain.update(dt, climate.rain, walkers, this.routes.active, focus);
   }
 
   dispose() {
     this.clear();
+    this.actions.dispose();
     this.rain.dispose();
   }
 }

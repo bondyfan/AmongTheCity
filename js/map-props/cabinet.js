@@ -58,4 +58,5 @@ export function draw(sink,x,y,z,h,col,deco,rnd,plaza,f,cell,terrain) {
     ? 0xa5adad : spec.paint[Math.min(2,Math.floor(rnd(1)*3))];
   const base = pole ? .9 : Math.min(spec.base,height*.26);
   cabinetMesh(sink,site,h,col,rnd,{type,w,d,height,base,paint,polymer,pole});
+  if (!pole && height>=.96) return {...site,w,height};
 }

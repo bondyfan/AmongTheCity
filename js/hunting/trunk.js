@@ -6,7 +6,7 @@ import { openTrunkView } from './trunk-view.js';
 import { shoulderPose, stow, unload } from './trunk-cargo.js';
 
 function parked(car, stops) {
-  if (car.ai || car.proxy || car.seats?.[0] || car._driverIn || car.armourModel || car.sinking ||
+  if (car.ai || car.proxy || car.securityCopy || car.seats?.[0] || car._driverIn || car.armourModel || car.sinking ||
       car.rescue || car.police || car.damage >= 1 || car._parkKick || !car.mesh?.visible ||
       !car.mesh.userData.carState?.body?.parent) return false;
   if (Math.abs(car.speed ?? 0) <= .15 && Math.abs(car._lat ?? 0) <= .15) return true;

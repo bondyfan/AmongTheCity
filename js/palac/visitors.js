@@ -5,6 +5,7 @@ import { actorSource,venueActor } from '../npc-impact.js';
 import { worldT } from '../worldclock.js';
 import { BASE,C,S,H,inside,local,worldAt } from './plan.js';
 import { shoppers,locate,escape,sidestep,alongRoute } from './visitor-motion.js';
+import { turnWalker } from '../pedestrian-locomotion.js';
 
 const category='palac-npc';
 const bags=[0xb54235,0x29659b,0xeee7d9,0xc3a275,0x3c393d];
@@ -167,6 +168,7 @@ export class Visitors {
         if(made)continue;
         c=this.create(s,scene);
         made=true;
+        s.steering=null;
         s.heading=heading(s.du,s.dv);
       }
       s.visible=true;
@@ -175,12 +177,11 @@ export class Visitors {
       const x=s.u+s.offsetU,z=s.v+s.offsetV,pos=worldAt(x,z);
       // The foyer route goes outside. Materials are shared with street walkers.
       c.group.galleryVisitor=inside(x,z)?light:null;
-      const turn=heading(s.du,s.dv)-s.heading;
-      s.heading+=Math.atan2(Math.sin(turn),Math.cos(turn))*Math.min(1,dt*9);
+      turnWalker(s,heading(s.du,s.dv),dt,!!s.alarm,c);
       c.group.position.set(pos.x,s.floor,pos.z);
       c.group.rotation.y=s.heading;
       s.stride+=s.speed*dt*1.6;
-      c.walk(s.stride,Math.min(1,s.speed/1.4),s.speed>2.1?1:0,s.speed);
+      c.walk(s.stride,Math.min(1,s.speed/1.4),0,s.speed);
       if(s.lastHit!=null && now-s.lastHit<.42)c.act?.('hitChest',Math.max(0,now-s.lastHit),1,'upper');
     }
     for(const [id,c] of this.people){

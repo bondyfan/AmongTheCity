@@ -1,6 +1,7 @@
 // Run with atc-heavy, PLAYWRIGHT_MODULE and one local evidence directory.
 import { createServer } from 'vite';
 import assert from 'node:assert/strict';
+import { enterFront } from './open-front.mjs';
 import { mkdirSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -48,6 +49,9 @@ async function entry(x,z,type) {
       if (!h.use(__atc.player,'use')) throw Error('Panel entrance not found');
     });
     await wait(()=>probe.model().house.floor.doors.some(d=>d.entry && probe.model().house.opening(d)>.92));
+  } else {
+    await page.evaluate(()=>probe.door(-1.32));
+    await enterFront(page,id);
   }
   const visit=await page.evaluate(()=>{
     const {samples,premature}=probe.loading;

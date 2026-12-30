@@ -14,6 +14,7 @@ import { dimmer } from '../indoor-light/core.js';
 import { clearCracks } from '../window-damage.js';
 import { DOOR_H, mullions } from './build.js';
 import { storeLighting } from './lighting.js';
+import { lidlReveals } from './lidl/plan.js';
 
 const LIT = new Set();          // every material that lights itself, for the night dimmer
 let _night = -1;
@@ -100,8 +101,9 @@ export function buildShellFx(site, base) {
   const add = (geo, mat, order = 0) => { const m = new THREE.Mesh(geo, mat); m.renderOrder = order; m.matrixAutoUpdate = false; group.add(m); made.push(geo); return m; };
 
   // ---- glass in the holes, lit wall faces round the room ----
-  const panes = [], walls = [], boxes=[];
+  const panes = [], walls = [], boxes=[], glassRuns=new Map();
   for (const s of site.segs) {
+    const start=boxes.length;
     const [au, av] = L(s.a), [bu, bv] = L(s.b);
     const [mu, mv] = [s.mx * site.ux + s.mz * site.uz, s.mx * site.nx + s.mz * site.nz];
     const ta = site.topAt(s.a[0], s.a[1]), tb = site.topAt(s.b[0], s.b[1]);
@@ -136,16 +138,20 @@ export function buildShellFx(site, base) {
         }
       }
       box(sill,gt,1-bar,1);
+      // Share the actual panes, mullions and sill with walking collisions.
+      // The sliding doors keep their own controller and never join this run.
+      glassRuns.set(s.a+'/'+s.b,boxes.slice(start));
     }
     // the room side, a hand inside the chunk's own inner face
     const o = 0.36, ia = [au - mu * o, av - mv * o], ib = [bu - mu * o, bv - mv * o];
     const y0 = s.kind === 'wall' ? fl : gt;
     walls.push([[ib[0], y0, ib[1]], [ia[0], y0, ia[1]], [ia[0], ta - 0.3, ia[1]], [ib[0], tb - 0.3, ib[1]], ni]);
+    if (site.chain.id === 'lidl') lidlReveals(walls, ia, ib, au, av, bu, bv, y0, ta-.3);
   }
   const glazing=panes.length ? add(quadGeo(panes), glassMaterial(), 3) : null;
   // Only the fixed, outward-facing sheets receive a reflected street view.
   // Keep the shared glass material and each pane's damage indices intact.
-  if (glazing && site.chain.id === 'mcdonalds') glazing.userData.shopWindow = true;
+  if (glazing && (site.chain.id === 'mcdonalds' || site.chain.id === 'lidl')) glazing.userData.shopWindow = true;
   const lighting=storeLighting(site,ceilAt(site,0)-.01,shopExposure);
   const { wallMat,floorMat,ceilMat }=lighting.mats;
   add(quadGeo(walls), wallMat);
@@ -182,6 +188,11 @@ export function buildShellFx(site, base) {
     const glass = new THREE.Mesh(new THREE.BoxGeometry(lw - 0.08, DOOR_H - 0.1, 0.02), glassMaterial());
     glass.position.y = DOOR_H / 2; glass.renderOrder = 3;
     g.add(glass); made.push(glass.geometry);
+    if (site.chain.id === 'lidl') {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(lw - .1, .044, .029), litMaterial(0x0050aa, .4));
+      glass.add(stripe);
+      made.push(stripe.geometry, stripe.material);
+    }
     for (const [x, y, sx, sy] of [[0, 0.04, lw, 0.08], [0, DOOR_H - 0.04, lw, 0.08], [-lw / 2 + 0.03, DOOR_H / 2, 0.06, DOOR_H], [lw / 2 - 0.03, DOOR_H / 2, 0.06, DOOR_H]]) {
       const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, 0.05), frameMaterial());
       b.position.set(x, y, 0); g.add(b); made.push(b.geometry);
@@ -210,7 +221,7 @@ export function buildShellFx(site, base) {
   for (const g of [left, right]) { g.matrixAutoUpdate = false; g.children.forEach((c) => { c.updateMatrix(); c.matrixAutoUpdate = false; }); }
   setDoor(0);
   return {
-    group, setDoor, boxes,
+    group, setDoor, boxes, glassRuns,
     breakPane(b) {
       if(b.dead) return false;
       b.dead=true;

@@ -1,155 +1,116 @@
-// Like the menu, use system fonts. Both images are already part of the loading screen.
 export const PREMIUM_CSS = `
-.atc-premium-entry {
-  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 46px; margin: 10px 0 0;
-  padding: 9px 14px; border-radius: 14px; border: 1px solid #ffc68056; cursor: pointer;
-  font: inherit; font-size: 16px; font-weight: 700; letter-spacing: .3px; color: #ffe2af;
-  background: linear-gradient(110deg, #67433075, #34232b88 75%); touch-action: manipulation;
+dialog.atc-premium {
+  --gold:#ffbf89; --line:#ffffff24; --room:clamp(18px,3vw,32px);
+  position:fixed; inset:0; width:100%; height:100%; height:100dvh;
+  max-width:none; max-height:none; margin:0; border:0;
+  padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right))
+    max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+  background:transparent; color:#fff9f3; font:500 15px/1.5 system-ui,sans-serif;
+  overscroll-behavior:contain; overflow:hidden; -webkit-text-size-adjust:100%;
 }
-.atc-premium-entry svg:first-child { width: 30px; color: #ffcb82; }
-.atc-premium-entry svg:last-child { width: 17px; }
-.atc-premium-entry small { margin-left: auto; font-size: 12px; font-weight: 550; color: #ffe8cc; }
-.atc-premium-entry:hover { background-color: #9c603e54; border-color: #ffcf8dc9; }
-.atc-premium-entry:focus-visible, .atc-premium button:focus-visible {
-  outline: 2px solid #ffd08c; outline-offset: 3px;
+.atc-premium::backdrop { background:#040912c9; }
+.atc-premium[open] { display:flex; align-items:center; justify-content:center; }
+.atc-premium .premium-card {
+  width:min(820px,100%); max-height:100%; display:flex; flex-direction:column;
+  border-radius:20px; border:1px solid #ffffff38; background:#101923;
+  box-shadow:0 24px 80px #0008; overflow:hidden;
 }
-
-.atc-pn-back.atc-premium {
-  --gold: #ffd291;
-  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
-           max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-  background: #070815bb; -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
+.atc-premium header {
+  flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px;
+  padding:18px var(--room); border-bottom:1px solid var(--line);
 }
-.atc-premium .atc-pn {
-  position: relative; width: min(940px,100%); max-height: 100%; overflow: hidden;
-  border: 1px solid #f3cb954d; border-radius: 24px; color: #fff7ec; background: #121323;
-  box-shadow: 0 28px 95px #03030a99; font-family: 'Avenir Next','Segoe UI',system-ui,sans-serif;
+.atc-premium h2 { display:flex; gap:10px; align-items:center; font-size:30px; letter-spacing:-.05em; }
+.atc-premium h2 svg { width:42px; color:var(--gold); }
+.atc-premium button {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px;
+  min-width:44px; padding:7px; background:#ffffff0b; border:1px solid #ffffff26;
+  border-radius:10px; color:inherit; font:650 14px/1.25 system-ui,sans-serif;
+  cursor:pointer; touch-action:manipulation; user-select:none; -webkit-user-select:none;
 }
-.atc-premium .atc-pn-head { position: absolute; z-index: 1; top: 16px; right: 16px; padding: 0; border: 0; }
-.atc-premium .atc-pn-sub { display: none; }
-.atc-premium .atc-pn-close {
-  width: 44px; height: 44px; border-radius: 50%; background: #0e0e1ecc; border-color: #fff3e254;
+.atc-premium button[hidden] { display:none; }
+.atc-premium button:disabled { opacity:.64; cursor:progress; }
+.atc-premium button:enabled:hover, .atc-premium .premium-picker:hover { background:#ffffff18; }
+.atc-premium button:focus-visible, .atc-premium .premium-picker:focus-within {
+  outline:3px solid var(--gold); outline-offset:2px;
 }
-.atc-premium .atc-pn-body {
-  padding: 0; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #9e8568 #121323;
+.atc-premium button svg, .atc-premium .premium-picker svg { width:20px; flex:none; }
+.atc-premium .premium-back { padding-inline:14px; }
+.atc-premium .premium-body {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--room);
+  padding:var(--room); overflow:auto; overscroll-behavior:contain; touch-action:pan-y;
+  scrollbar-width:thin; scrollbar-color:#807263 #101923; scroll-padding:12px;
 }
-.atc-premium .premium-poster {
-  position: relative; isolation: isolate; overflow: hidden; padding: 46px 52px;
-  background: url('/assets/loading/pardubice.webp') center / cover no-repeat;
-  user-select: text; -webkit-user-select: text;
+.atc-premium .premium-body:focus-visible { outline:2px solid var(--gold); outline-offset:-4px; }
+.atc-premium p { color:#d5dde5; user-select:text; -webkit-user-select:text; text-wrap:pretty; }
+.atc-premium .premium-art {
+  aspect-ratio:2; width:100%; border-radius:12px; background:#243047; overflow:hidden;
 }
-.atc-premium .premium-poster::before, .atc-premium .premium-poster::after {
-  content: ''; position: absolute; z-index: -1; pointer-events: none;
+.atc-premium .premium-art svg { width:100%; height:100%; display:block; }
+.atc-premium .premium-navigation { display:flex; align-items:center; gap:6px; margin-top:12px; }
+.atc-premium .premium-navigation strong {
+  margin-right:auto; color:var(--gold); font-size:12px; letter-spacing:.075em; text-transform:uppercase;
 }
-.atc-premium .premium-poster::before {
-  height: 105%; aspect-ratio: 2/3; top: 5%; right: 1%;
-  background: url('/assets/loading/traveller.webp') center bottom / contain no-repeat;
+.atc-premium .premium-navigation span { font-size:13px; font-variant-numeric:tabular-nums; color:#bac9d7; margin-right:5px; }
+.atc-premium .premium-prev svg { transform:rotate(180deg); }
+.atc-premium .premium-picker {
+  position:relative; display:flex; align-items:center; gap:9px; min-height:44px;
+  padding:4px 5px; margin:0 -5px 2px; border-radius:7px; font-size:23px; line-height:1.2;
+  font-weight:750; letter-spacing:-.035em;
 }
-.atc-premium .premium-poster::after {
-  inset: 0;
-  background: linear-gradient(90deg, #101121 1%, #16142aeb 31%, #1b1524aa 48%, transparent 72%),
-              linear-gradient(0deg, #101121cf, transparent 37%);
+.atc-premium .premium-picker svg { transform:rotate(90deg); color:var(--gold); }
+.atc-premium select {
+  position:absolute; inset:0; width:100%; height:100%; cursor:pointer; opacity:0;
+  font:500 16px system-ui,sans-serif;
 }
-.atc-premium h2 {
-  margin: 0; font-size: clamp(44px,7vw,72px); font-weight: 850; line-height: 1;
-  letter-spacing: .015em; text-transform: uppercase; text-shadow: 0 4px 22px #190e1433;
+.atc-premium .premium-reader { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.atc-premium .premium-preview p { min-height:4.5em; }
+.atc-premium .premium-copy {
+  align-self:center; padding-left:var(--room); border-left:1px solid var(--line);
 }
-.atc-premium h2 span {
-  display: flex; align-items: center; gap: 10px; margin-bottom: 10px; color: var(--gold);
-  font-size: 14px; line-height: 1.3; letter-spacing: .23em; font-weight: 700;
+.atc-premium h3 { font-weight:750; font-size:19px; line-height:1.25; letter-spacing:-.02em; margin-bottom:8px; }
+.atc-premium p + h3 { margin-top:24px; padding-top:21px; border-top:1px solid var(--line); }
+.atc-premium .premium-prices { margin-top:12px; }
+.atc-premium .premium-prices strong {
+  margin-right:4px; color:var(--gold); font-size:32px; line-height:1.2; letter-spacing:-.04em;
 }
-.atc-premium h2 svg { width: 46px; }
-.atc-premium .premium-price {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px;
-  color: #f9e9d8; font-size: 16px; font-weight: 500; line-height: 1.25;
+.atc-premium .premium-status { font-size:14px; margin-top:14px; color:#b6c4d2; }
+.atc-premium .premium-copy button { width:100%; margin-top:8px; }
+@media (max-width:740px), (max-height:530px) {
+  dialog.atc-premium { --room:16px; font-size:14px; line-height:1.4; }
+  .atc-premium header { padding-block:8px; }
+  .atc-premium h2 { font-size:24px; }
+  .atc-premium h2 svg { width:32px; }
+  .atc-premium .premium-prices strong { font-size:26px; }
+  .atc-premium .premium-picker { font-size:20px; }
+  .atc-premium .premium-navigation { gap:3px; margin-top:6px; }
+  .atc-premium .premium-navigation strong { font-size:11px; letter-spacing:.04em; }
+  .atc-premium .premium-navigation span { font-size:12px; }
+  .atc-premium p + h3 { margin-top:12px; padding-top:12px; }
+  .atc-premium h3 { font-size:17px; margin-bottom:5px; }
+  .atc-premium .premium-prices { margin-top:6px; }
+  .atc-premium .premium-status { margin-top:8px; }
+  .atc-premium .premium-art { max-height:clamp(74px,100dvh - 274px,165px); }
+  .atc-premium .premium-preview p { min-height:4.2em; }
 }
-.atc-premium .premium-price strong { font-size: 24px; margin-right: .14em; color: var(--gold); }
-.atc-premium .premium-price b {
-  display: inline-flex; align-items: center; gap: 7px; color: var(--gold); font-weight: 650;
-  font-size: 13px; padding: 5px 11px; border: 1px solid #ffcc815e; background: #37242abc; border-radius: 20px;
+@media (max-width:600px) and (orientation:portrait), (max-width:530px) {
+  .atc-premium .premium-card { width:min(430px,100%); border-radius:14px; }
+  .atc-premium .premium-body { grid-template-columns:minmax(0,1fr); }
+  .atc-premium .premium-copy { padding:var(--room) 0 0; border-left:none; border-top:1px solid var(--line); }
+  .atc-premium .premium-art { max-height:clamp(76px,100dvh - 565px,186px); }
 }
-.atc-premium .premium-price b::before {
-  content: ''; width: 6px; height: 6px; border-radius: 50%; background: #ffb868;
+@media (max-width:650px), (max-height:360px) {
+  dialog.atc-premium { --room:12px; }
+  .atc-premium .premium-navigation span { display:none; }
+  .atc-premium .premium-back { padding-inline:8px; }
+  .atc-premium .premium-status { font-size:13px; }
 }
-.atc-premium h3 {
-  display: flex; align-items: center; gap: 16px; margin: 38px 0 12px;
-  font-size: 12px; letter-spacing: .21em; font-weight: 650; color: #ddd4cf; text-transform: uppercase;
+@media (max-width:380px) {
+  .atc-premium h2 { font-size:21px; gap:6px; }
+  .atc-premium h2 svg { display:none; }
 }
-.atc-premium h3::after { content: ''; width: 185px; height: 1px; background: linear-gradient(90deg,#ffddb566,transparent); }
-.atc-premium li {
-  display: flex; align-items: center; gap: 15px; min-height: 43px;
-  font-size: 18px; font-weight: 550; line-height: 1.35;
-}
-.atc-premium li svg { flex: none; width: 23px; color: var(--gold); }
-.atc-premium .premium-back {
-  display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 32px;
-  min-height: 46px; padding: 10px 20px; font: inherit; font-size: 15px; font-weight: 650;
-  color: inherit; background: #ffffff10; border: 1px solid #ffffff47; border-radius: 13px;
-  cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none;
-}
-.atc-premium .premium-back svg { width: 19px; }
-.atc-premium .premium-back:hover { background: #ffffff25; }
-.atc-premium .atc-pn-close:hover { background: #292436; }
-
-@media (max-width: 820px), (max-height: 640px) {
-  .atc-premium .premium-poster { padding: 28px; }
-  .atc-premium .premium-poster::before { max-width: 51%; }
-  .atc-premium h2 { font-size: clamp(44px,7vw,56px); }
-  .atc-premium .premium-price { gap: 8px 12px; font-size: 14px; }
-  .atc-premium .premium-price strong { font-size: 21px; }
-  .atc-premium .premium-price b { font-size: 12px; }
-  .atc-premium h3 { margin: 24px 0 8px; }
-  .atc-premium li { min-height: 38px; font-size: 16px; }
-  .atc-premium li svg { width: 21px; }
-  .atc-premium .premium-back { margin-top: 20px; }
-}
-@media (min-width: 560px) and (max-height: 510px) {
-  .atc-premium .premium-poster { padding: 14px 26px; }
-  .atc-premium h2 { font-size: 40px; }
-  .atc-premium h2 span { font-size: 11px; margin-bottom: 4px; }
-  .atc-premium h2 svg { width: 34px; }
-  .atc-premium .premium-price { margin-top: 6px; }
-  .atc-premium h3 { margin: 15px 0 5px; font-size: 11px; }
-  .atc-premium li { min-height: 28px; font-size: 15px; gap: 11px; }
-  .atc-premium li svg { width: 18px; }
-  .atc-premium .premium-back { margin-top: 13px; min-height: 44px; }
-}
-@media (min-width: 560px) and (max-height: 380px) {
-  .atc-premium .premium-poster { padding: clamp(8px, calc(10vh - 24px), 14px) 20px; }
-  .atc-premium h2 { font-size: 34px; }
-  .atc-premium h2 span { margin-bottom: 0; }
-  .atc-premium .premium-price { margin-top: 4px; }
-  .atc-premium .premium-price b { padding-block: 3px; }
-  .atc-premium h3 { margin: 8px 0 3px; }
-  .atc-premium li { min-height: clamp(23px, calc(10vh - 9px), 28px); }
-  .atc-premium .premium-back { margin-top: 8px; }
-}
-@media (max-width: 559px) {
-  .atc-premium-entry { padding: 8px 10px; gap: 6px; letter-spacing: 0; }
-  .atc-premium-entry svg:first-child { width: 26px; }
-  .atc-premium .atc-pn { width: min(100%,440px); border-radius: 19px; }
-  .atc-premium .atc-pn-head { top: 10px; right: 10px; }
-  .atc-premium .premium-poster {
-    --sky: clamp(120px,24vh,222px);
-    padding: var(--sky) 22px 22px; background-position: center top; background-size: auto calc(var(--sky) + 115px);
-  }
-  .atc-premium .premium-poster::before {
-    top: 16px; right: 6%; height: calc(var(--sky) + 135px); max-width: none; background-position: center top;
-  }
-  .atc-premium .premium-poster::after {
-    background: linear-gradient(0deg,#121323 calc(100% - var(--sky) - 108px),#121323c9 calc(100% - var(--sky) - 10px), transparent calc(100% - var(--sky) + 80px));
-  }
-  .atc-premium h2 { font-size: clamp(36px,12vw,55px); }
-  .atc-premium h2 span { font-size: 12px; gap: 8px; margin-bottom: 6px; }
-  .atc-premium h2 svg { width: 36px; }
-  .atc-premium h3 { white-space: nowrap; }
-  .atc-premium .premium-back { width: 100%; }
-}
-@media (max-width: 370px) {
-  .atc-premium .premium-poster { padding-inline: 15px; padding-bottom: 15px; }
-  .atc-premium .premium-price { gap: 7px; font-size: 13px; }
-  .atc-premium .premium-price strong { font-size: 19px; }
-  .atc-premium .premium-price b { padding: 4px 8px; }
-  .atc-premium li { min-height: 34px; font-size: 15px; gap: 12px; }
+@media (max-height:360px) and (orientation:landscape) {
+  .atc-premium header { padding-block:4px; }
+  .atc-premium .premium-body { padding-block:7px; }
+  .atc-premium p + h3 { margin-top:7px; padding-top:7px; }
 }
 `;

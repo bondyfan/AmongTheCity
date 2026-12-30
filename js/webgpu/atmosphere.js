@@ -63,8 +63,12 @@ fn airPerspective(rgb:vec3f,p:vec3f,dist:f32,enabled:f32) -> vec3f {
   let mist=frame.ground.w*.18*smoothstep(12.,182.,dist);
   let air=day*(haze*(.32+.68*layer)+marine+.048*layer*smoothstep(45.,530.,dist));
   let scatter=max(wall,saturate(mist+air));
-  let sky=mix(frame.air.rgb,frame.haze.rgb,smoothstep(.04,.56,scatter));
+  // Keep the humid layer luminous at the horizon, but let distant
+  // forest and the outer reef retain their colour through the lower air.
+  let tropics=islandDay();
+  let sky=mix(frame.air.rgb,islandHorizon(),smoothstep(.04,.56,scatter));
+  let weight=mix(scatter,max(wall,scatter*(.59+.41*wall)),tropics);
   let glow=lowSun(ray)+vec3f(.51,.16,.065)*pow(saturate(dot(ray,frame.solar.xyz)),6.)*frame.solar.w;
-  return mix(rgb,sky+glow,scatter*enabled);
+  return mix(rgb,sky+glow,weight*enabled);
 }
 `;

@@ -68,7 +68,10 @@ export class EngineVoice {
 
   setSpec(spec) {
     const P = this.P = { ...ENGINE_DEFAULTS, ...spec };
-    const sr = this.sr, n = P.cyl;
+    const sr = this.sr, n = P.rotors || P.cyl;
+    // The Wankel repeats each rotor's port events once per eccentric shaft
+    // revolution. Offset the two housings by 180 degrees. No valve train.
+    this.cycle = P.rotors ? 60 : 120;
     // ---- the event list: every valve and spark of one cycle, in crank order
     const ev = [];
     this.bias = new Float32Array(n);      // each cylinder breathes a little differently
@@ -78,7 +81,8 @@ export class EngineVoice {
       const off = (P.fire ? P.fire[c] / 720 : c / n) % 1;
       this.bias[c] = 1 + (this._rand() - 0.5) * 0.14;
       this.hdr[c] = this._rand() * P.hdr * 0.001 * sr;
-      ev.push([off, T_TDC, c], [(off + EVO) % 1, T_EVO, c], [(off + IVO) % 1, T_IVO, c],
+      if (P.rotors) ev.push([off, T_TDC, c], [(off + .36) % 1, T_EVO, c], [(off + .815) % 1, T_IVO, c]);
+      else ev.push([off, T_TDC, c], [(off + EVO) % 1, T_EVO, c], [(off + IVO) % 1, T_IVO, c],
         [(off + EVC) % 1, T_TICK, c], [(off + IVC) % 1, T_TICK, c]);
     }
     ev.sort((a, b) => a[0] - b[0]);
@@ -141,9 +145,9 @@ export class EngineVoice {
     // idle hunting: the governor never quite holds the revs still
     this.hunt += ((this._rand() - 0.5) * 2 - this.hunt * 0.35) * 0.3;
     const huntK = 1 + this.hunt * 0.011 * (1 - r01) * (1 - r01);
-    const dph0 = rpm0 * huntK / 120 / sr, dph1 = rpm * huntK / 120 / sr;
+    const dph0 = rpm0 * huntK / this.cycle / sr, dph1 = rpm * huntK / this.cycle / sr;
     const dd = (dph1 - dph0) / n;
-    const period = 120 / Math.max(rpm, 200);                 // seconds per cycle
+    const period = this.cycle / Math.max(rpm, 200);
     // blowdown pulse: sharper and brighter the harder the cylinder is working
     const lk = Math.pow(load, 0.7);
     const tr = (P.rise[0] + (P.rise[1] - P.rise[0]) * lk) * 0.001;
@@ -169,7 +173,7 @@ export class EngineVoice {
     const inK = P.intake * thr * (1 + 0.5 * this.cabin);
     const kid = Math.exp(-1 / (period * 0.085 * sr));
     // every burn is also a burst of plain noise: short at revs, long at idle
-    const kn = Math.exp(-1 / (Math.min(0.012, period / P.cyl * 0.45) * sr));
+    const kn = Math.exp(-1 / (Math.min(0.012, period / (P.rotors || P.cyl) * 0.45) * sr));
     const roarK = P.roar * (0.5 + 0.5 * r01);
     const floorN = (P.mech * 0.035 + P.roar * 0.012) * (0.4 + 0.6 * r01);
     const raspK = P.rasp * (0.25 + 0.75 * load) * (0.5 + 0.9 * r01);

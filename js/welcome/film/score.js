@@ -1,15 +1,17 @@
 import { audioGraph } from '../../audio.js';
-import { captions, ease, filmEnd } from './cut.js';
+import { byName, freeCaptions, ease, filmEnd } from './cut.js';
 
 // One continuous edit of the clean 100 BPM Mezi městy instrumental.
 // The first 19.2 s are intact. The following phrases start on bars
 // 9, 16, 18, 24, 31 and 37. Only the opening contains the intro.
 const SCORE = new URL('./montage/mezi-mesty.mp3', import.meta.url);
-const NORMAL = .72;
+const INTRO = 1.12, STATION = 1, NORMAL = .72;
+const stationEnd = byName.arrival.end;
 const LOOP_IN = 73.2, LOOP_OUT = 87.6;
 
 export function prepareScore(signal) {
-  let graph, buffer, source, gain, origin, offset = 0, target = NORMAL;
+  let graph, buffer, source, gain, origin, offset = 0, target = INTRO;
+  let intro = true, fadeInEnd;
   let requested = false, paused = false, failed = false;
 
   function prepare() {
@@ -48,8 +50,9 @@ export function prepareScore(signal) {
       gain = ctx.createGain();
       source.connect(gain);
       gain.connect(film);
+      fadeInEnd = now + .025;
       gain.gain.setValueAtTime(0, now);
-      gain.gain.linearRampToValueAtTime(target, now + .025);
+      gain.gain.linearRampToValueAtTime(target, fadeInEnd);
       source.start(now, offset);
       origin = now - offset;
     } catch {
@@ -76,13 +79,24 @@ export function prepareScore(signal) {
     stop();
   }
 
-  function follow(t) {
+  function follow(t, fan = false) {
     if (requested && !graph) prepare();
-    const line = captions.some(([a,b]) => t >= a - .16 && t < b + .06);
-    const next = (line ? .47 : NORMAL) * (1 - .98 * ease(t, filmEnd - 2.45, filmEnd));
-    if (Math.abs(next - target) < .003) return;
+    // The opening video starts the score before the first live cue.
+    // Later inserts also pass zero, including the hockey dialogue.
+    if (t > 0 || fan) intro = false;
+    let level = intro ? INTRO : NORMAL;
+    if (t > 0 && t < stationEnd) {
+      level = STATION + (NORMAL - STATION) * ease(t, stationEnd - .8, stationEnd - .1);
+    }
+    // The dinner now starts at the train's out point on the source reel.
+    // Its lead-in is behind the corner, several cuts after the train.
+    const line = fan || freeCaptions.some(([a,b]) =>
+      t >= (a === stationEnd ? a : a - .16) && t < b + .06);
+    const next = (line ? .47 : level) * (1 - .98 * ease(t, filmEnd - 2.45, filmEnd));
+    if (next === target || (next !== NORMAL && Math.abs(next - target) < .003)) return;
     target = next;
-    gain?.gain.setTargetAtTime(next, graph.ctx.currentTime, line ? .055 : .13);
+    // Without video, the station cue can arrive on the same tick as play().
+    gain?.gain.setTargetAtTime(next, Math.max(graph.ctx.currentTime, fadeInEnd), line ? .055 : .13);
   }
 
   prepare();

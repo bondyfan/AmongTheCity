@@ -8,10 +8,11 @@ import * as wanted from '../js/wanted.js';
 import { PoliceRadio } from '../js/police-radio/dispatch.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
-const { Scene } = await import('three');
+const { Scene,Box3,Matrix4,Vector3 } = await import('three');
 const { Police } = await import('../js/police.js');
-const { Vehicles } = await import('../js/vehicles.js');
-const { ahead } = await import('../js/police-spikes/road.js');
+const { Vehicles,driveStep } = await import('../js/vehicles.js');
+const { ahead,roadEnd } = await import('../js/police-spikes/road.js');
+const { makeStrip } = await import('../js/police-spikes/model.js');
 const { wheelSweep } = await import('../js/police-spikes/contact.js');
 
 function road(a,b) {
@@ -123,10 +124,10 @@ test('one star never deploys, two require a long chase, higher levels escalate e
   assert.ok(!f.spikes.active);
   f.tick(3);
   assert.ok(f.spikes.active);
-  f.tick(45);
+  f.tick(50);
   assert.ok(!f.spikes.active);
   assert.equal(f.vehicles.cars.size,1);
-  f.tick(28);
+  f.tick(53);
   assert.ok(f.spikes.active);
 });
 
@@ -150,11 +151,11 @@ test('loss of sight, unrecognised replacement, stopped driver and on foot cannot
   assert.ok(f.spikes.active);
 });
 
-test('place on the actual continuation, leaving an exit, never on a bridge, bend or occupied site',t=>{
+test('place on the actual continuation, across both lanes, never on a bridge, bend or occupied site',t=>{
   const {tr,world,car,second,first,node} = fixture(t);
   car.speed = 65;
   const p = ahead(tr,world,car);
-  assert.ok(-p.z > 6*car.speed && p.x-p.width/2 > 0 && p.parked.z < p.z);
+  assert.ok(-p.z > 6*car.speed && p.x === 0 && p.width === 7 && p.parked.z < p.z);
   second.road.br = true;
   assert.ok(!ahead(tr,world,car));
   second.road.br = false;
@@ -164,7 +165,7 @@ test('place on the actual continuation, leaving an exit, never on a bridge, bend
   tr.cars.add({...p.parked});
   assert.ok(ahead(tr,world,car).z < p.z-10);
   tr.cars.clear();
-  tr.cars.add({...p.parked,x:-p.x,z:p.z});
+  tr.cars.add({...p.parked,x:-2,z:p.z});
   assert.ok(ahead(tr,world,car).z < p.z-10);
   world.surfaceY = ()=>({y:6,road:true});
   assert.ok(!ahead(tr,world,car));
@@ -178,7 +179,7 @@ test('a relocation onto an unfolding strip cancels it before arming',t=>{
   const {tick,spikes,car,vehicles} = fixture(t);
   tick(26.5);
   const p = spikes.active;
-  assert.ok(p && !p.sweep);
+  assert.ok(p && !p.armed);
   car.z = p.z + 1.343;
   tick(2);
   assert.ok(!car.flatTyres && !spikes.active && !vehicles.cars.has(p.car));
@@ -258,36 +259,41 @@ test('one warning on a free channel only after a patrol exists, no stale radio r
   assert.ok(p.car.siren && f.police.cars.includes(p.car) && f.police.blockers.includes(p.blocker));
   assert.equal(f.police.units.length,0);
   assert.equal(f.spikes.model.group.parent,f.scene);
-  assert.ok(!p.sweep && -p.z/f.car.speed >= 6);
+  assert.ok(!p.armed && -p.z/f.car.speed >= 6);
   f.tick(2,r.radio);
-  assert.ok(p.sweep);
+  assert.ok(p.armed);
   assert.equal(r.warnings,1);
   f.police.sees = false;
   f.tick(3,r.radio);
   assert.ok(wanted.searching());
   assert.equal(f.spikes.active,p);
-  f.tick(18,r.radio);
+  f.tick(48,r.radio);
   assert.equal(r.warnings,1);
   assert.equal(f.spikes.active,null);
   assert.equal(f.spikes.model.group.parent,null);
   assert.ok(!p.car.siren && !f.vehicles.cars.has(p.car));
 });
 
-test('switching vehicles retires the strip without cutting off the voice on the radio',t=>{
+test('a fall and exit during setup do not cancel the deployment or its voice',t=>{
   const f = fixture(t), r = receiver();
   r.channel.held = false;
   f.tick(27,r.radio);
   assert.ok(f.spikes.active);
   assert.equal(r.warnings,1);
-  f.spikes.update(.05,{...f.ctx,pcar:null});
-  assert.equal(f.spikes.active,null);
+  const p = f.spikes.active;
+  f.ctx.lying = true;
+  delete f.ctx.pcar;
+  f.tick(3,r.radio);
+  assert.equal(f.spikes.active,p);
+  assert.ok(p.armed && p.car.siren && f.spikes.model.group.parent===f.scene);
+  assert.equal(r.warnings,1);
   assert.equal(r.cuts,0);
 });
 
 test('death, custody, end, immediate new case and reset remove car, blocker, mesh and warning',t=>{
   const f = fixture(t), r = receiver();
-  for (const end of ['down','lying','clear','replace','reset']) {
-    f.ctx.down = f.ctx.lying = false;
+  for (const end of ['down','detained','clear','replace','reset']) {
+    f.ctx.down = f.ctx.detained = false;
     f.ctx.tier = {stars:3};
     if (!wanted.stars()) wanted.add(80,'chase');
     f.police.P.car = f.car;
@@ -307,6 +313,7 @@ test('death, custody, end, immediate new case and reset remove car, blocker, mes
     }
     assert.equal(f.spikes.active,null);
     assert.equal(r.cuts,r.warnings);
+    assert.equal(p.tracks.size,0);
     assert.ok(!p.car.siren && !p.car.pursuit && !f.vehicles.cars.has(p.car));
     assert.ok(!f.police.cars.includes(p.car) && !f.police.blockers.includes(p.blocker));
     assert.equal(f.spikes.model.group.parent,null);
@@ -328,4 +335,136 @@ test('both original Czech warnings decode with headroom and fit the advance time
       assert.ok(peak < 1 && Math.sqrt(power/samples.length) > .04);
     } finally { decoder.free(); }
   }
+});
+
+test('the assembled links reach both edges without gaps on tilted and wide roads',t=>{
+  const {tr,world,car,second} = fixture(t);
+  const model = makeStrip();
+  t.after(()=>model.dispose());
+  for (const [w,slope] of [[6,0],[7.25,-.052],[10.5,.04],[18,0]]) {
+    second.road.w = w;
+    world.terrain.heightAt = x=>slope*x;
+    world.surfaceY = x=>({road:Math.abs(x)<=w/2,y:.2+slope*x});
+    const p = ahead(tr,world,car);
+    assert.ok(p && Math.abs(p.width-w)<.001);
+    model.place(p); model.extend(1);
+    model.group.updateMatrixWorld(true);
+    const span = model.group.children[0];
+    const m = new Matrix4(), a = new Vector3(), b = new Vector3();
+    const box = new Box3().setFromBufferAttribute(span.geometry.attributes.position);
+    let last = -w/2;
+    for (let i=0;i<span.count;i++) {
+      span.getMatrixAt(i,m);
+      m.premultiply(span.matrixWorld);
+      a.set(box.min.x,0,0).applyMatrix4(m);
+      b.set(box.max.x,0,0).applyMatrix4(m);
+      assert.ok(Math.abs(a.x-last)<.001);
+      assert.ok(Math.abs(a.y-.223-a.x*slope)<.001);
+      assert.ok(b.x-a.x<=.501);
+      last = b.x;
+    }
+    assert.ok(Math.abs(last-w/2)<.001);
+  }
+  world.surfaceY = x=>({road:true,y:.2+(x>1&&x<3 ? .24 : 0)});
+  assert.equal(ahead(tr,world,car),undefined);
+});
+
+test('three motorway lanes end at the same-level median and the edge of this ribbon',t=>{
+  const {tr,world,car,second} = fixture(t);
+  Object.assign(second.road,{t:'motorway',ow:true,w:12.5,_paved:true,ln:3});
+  second.mw = 1;
+  const p = ahead(tr,world,car);
+  assert.equal(p.width,12.5);
+  const rail = (_,q,r,{y})=>y<1 && Math.abs(q.x+6)<.25+r;
+  assert.ok(Math.abs(roadEnd(world,p,.2,-1,6.25,rail)-5.69)<.003);
+  assert.equal(roadEnd(world,p,5,-1,6.25,rail),6.25);
+  assert.equal(roadEnd(world,p,.2,1,6.25,rail),6.25);
+});
+
+test('outermost tyres in either direction cross the whole width, nothing past the kerb',t=>{
+  const {tr,world,car,second,vehicles} = fixture(t);
+  second.road.w = 14;
+  world.terrain.heightAt = x=>x*.05;
+  world.surfaceY = x=>({road:true,y:.2+x*.05});
+  const p = ahead(tr,world,car);
+  for (const side of [-1,1]) for (const gap of [-.02,.02,1.9]) {
+    const c = vehicles.add('octavia',0,p.z+side*4,side<0 ? Math.PI : 0,0x444444,0);
+    c.x = side*(p.width/2+Math.abs(c.wheels[0].position.x)+gap);
+    c.y = .2+c.x*.05;
+    c._gr = Math.atan(.05*side);
+    c.speed = 85;
+    const sweep = wheelSweep(p,c);
+    c.z -= side*8;
+    sweep(.1);
+    assert.equal(c.flatTyres||0,gap<0 ? 5 : 0);
+  }
+});
+
+test('the old vehicle rolls on after exit, hidden replacements never inherit a sweep',t=>{
+  const {police,car,spikes,vehicles,tick,ctx,scene} = fixture(t);
+  tick(29);
+  const p = spikes.active;
+  assert.ok(p.armed);
+  const step = next=>{
+    ctx.pcar = next;
+    police.P.car = next;
+    spikes.update(.1,ctx);
+    police._sync();
+  };
+  police.sees = false;
+  police.recognition.unknown = true;
+  const fix = police.search.fix;
+  car.z = p.z+3;
+  car.speed = 65;
+  step(car);
+  step(null);
+  step(car);
+  assert.equal(spikes.active,p);
+  step(null);
+  const next = vehicles.add('octavia',-1.6,p.z-3,Math.PI,0x888888,0);
+  next.y = p.y;
+  next.speed = 65;
+  step(next);
+  assert.ok(!next.flatTyres && !car.flatTyres);
+  car.z -= 6;
+  step(next);
+  assert.equal(car.flatTyres,15);
+  assert.ok(!next.flatTyres);
+  next.z += 6;
+  step(next);
+  assert.equal(next.flatTyres,15);
+  step(null);
+  assert.ok(police.recognition.unknown && !police.sees);
+  assert.equal(police.search.fix,fix);
+  assert.equal(spikes.model.group.parent,scene);
+  vehicles.remove(car);
+  step(null);
+  assert.ok(!p.tracks.has(car));
+  ctx.tier.stars = 1;
+  step(null);
+  assert.equal(spikes.active,p);
+  p.age = p.life;
+  step(null);
+  assert.ok(!spikes.active && !p.tracks.size && !vehicles.cars.has(p.car));
+});
+
+test('after two seconds at 198 km/h the driver can still stop before the full strip',t=>{
+  const {world,car,spikes,tick,ctx} = fixture(t);
+  world.collide = ()=>false;
+  car.speed = 55;
+  car.ignition = 'running';
+  tick(26.1);
+  const p = spikes.active;
+  assert.ok(p && -p.z>car.speed*6);
+  for (let i=0;i<120;i++) {
+    car.z -= car.speed/60;
+    spikes.update(1/60,ctx);
+  }
+  assert.ok(p.armed);
+  for (let i=0;i<360;i++) {
+    driveStep(car,{gas:-1},1/60,world);
+    spikes.update(1/60,ctx);
+  }
+  assert.ok(car.vGround<.05 && car.z-car.len/2>p.z);
+  assert.ok(!car.flatTyres && spikes.active===p);
 });

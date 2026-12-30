@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { doorContact, shopping } from './contact.js';
 import { makeGun, animateGun } from '../handguns.js';
+import { tuckGun } from '../cover-pose.js';
 import { linkArm, pose } from './arms.js';
 import { makeViewPistol } from './pistol.js';
 import { pistolPose } from './pistol-hands.js';
@@ -66,7 +67,8 @@ function bare(arm, state, combat, interiors, camera) {
   pose(arm, Math.max(brace, 0.11 + 0.12 * walk + 0.46 * run + 0.035 * swing + idle * 10));
   const stores = interiors.world?.stores;
   if (!combat.stance && !knock) {
-    if (side > 0 && state.door && house) doorContact(arm, state.door, house, camera);
+    const entry=house ?? interiors.visit.front;
+    if (side > 0 && state.door && entry) doorContact(arm, state.door, entry, camera);
     else if (stores?.here) shopping(arm, stores, camera);
   }
   // Retract at near walls, door leaves and furniture. The hand stays
@@ -80,7 +82,7 @@ function bare(arm, state, combat, interiors, camera) {
   linkArm(arm, shoulder, arc * 0.91);
 }
 
-function armed(arms, state, weapon, model, interiors, camera) {
+function armed(arms, state, weapon, model, interiors, camera, cover) {
   const { root, magazine, moving } = model;
   const long = model.long,
     k = weapon.reloadPhase;
@@ -113,7 +115,7 @@ function armed(arms, state, weapon, model, interiors, camera) {
   state.room = Math.min(space, (state.room ?? 1) + state.dt * 4);
   // Fold the weapon down close to cover. Keep the receiver, both
   // hands and the magazine in a single frame throughout this motion.
-  const low = 1 - state.room;
+  const low = Math.max(1 - state.room, .67*tuckGun(cover));
   // Bloom is raised only by a real shot and decays on the simulation clock.
   // Keep the target in focus through recoil, including fire from the hip.
   const shot = smoothstep(weapon.bloom, .04, .26) * (1 - dip);
@@ -214,7 +216,7 @@ export class Indoor {
           m.castShadow = false;
         });
       }
-      armed(arms, this, weapon, model, interiors, camera);
+      armed(arms, this, weapon, model, interiors, camera, player.cover);
     } else {
       if (this.model) this.hideWeapon();
       for (const arm of arms) bare(arm, this, combat, interiors, camera);

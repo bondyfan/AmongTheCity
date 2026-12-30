@@ -16,10 +16,12 @@ export const fallbackStart = filmEnd - 3.1;
 export const reduceMotion = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 export const byName = Object.fromEntries(shots.map(shot => [shot.name, shot]));
 
-// Keep the original dialogue and caption offsets, including in the shorter
-// accessible version. Only the free opening changes the order of the reels.
-export const freeShots = ['arrival','pernerka','mason','kitchen','palac','miru','street','terminal']
-  .map(name => byName[name]);
+// The accessible cut keeps the original dialogue and camera timing.
+const cranes = { ...byName.pernerka, end:14.625 };
+const drill = { ...byName.mason, start:16.64, end:18.49 };
+export const supper = { ...byName.kitchen, end:byName.kitchen.start + 3 };
+export const freeShots = [byName.arrival,cranes,drill,supper,byName.palac,
+  byName.miru,byName.street,byName.terminal];
 export const features = [
   { name: 'cigarette', after:'palac', duration:3.15, from:'palac', to:'miru' },
   { name: 'pursuit', after:'miru', duration:10.2, from:'miru' },
@@ -29,11 +31,16 @@ export const features = [
 });
 for (const shot of features) byName[shot.name] = shot;
 
+// The corner and the family share one actor and one continuous camera.
+export const hockey = { after:'mason', at:drill.end, name:'hockey', to:'kitchen', duration:3 };
+export const descent = { after:'kitchen', at:supper.end, name:'window', from:'kitchen', duration:2.4 };
+
 export const inserts = [
   { at:0, chapter:0, duration:8.7 },
   { after:'arrival', at:byName.arrival.end, name:'island', to:'pernerka', duration:2.55 },
-  { after:'kitchen', at:byName.kitchen.end, name:'window', from:'kitchen', duration:3.8 },
-  { after:'kitchen', at:byName.kitchen.end, chapter:1, duration:6.6 },
+  hockey,
+  descent,
+  { after:'kitchen', at:supper.end, chapter:1, duration:6.6 },
   byName.cigarette,
   byName.pursuit,
   { after:'miru', at:byName.miru.end, chapter:2, duration:2.4 },
@@ -42,7 +49,8 @@ export const inserts = [
 
 // A healthy movie ends on its own media clock. Bound a wedged decoder
 // separately so a broken insert cannot swallow the rest of the film.
-export const openingLength = filmEnd + inserts.reduce((total, cut) => total + cut.duration, 0);
+export const openingLength = freeShots.reduce((total,s) => total + (s.end - s.start), 0) +
+  inserts.reduce((total, cut) => total + cut.duration, 0);
 export const openingTimeout = Math.ceil(openingLength + 20);
 
 // A late picture can be the one frame that furnished the apartment.
@@ -59,6 +67,15 @@ export const captions = [
   [11.48, 12.72, 'Už jdu!'],
   [27.51, 28.80, 'Nech to bejt!'],
   [28.87, 30.44, 'Vždyť jo.'],
+];
+
+// Same three lines, with the pauses cut out of vecere.mp3.
+export const freeCaptions = [
+  captions[0],
+  [supper.start, 7.84, captions[1][2]],
+  [7.84, 8.63, captions[2][2]],
+  [8.63, supper.end, captions[3][2]],
+  ...captions.slice(4),
 ];
 
 export function ease(t, from, to) {

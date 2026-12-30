@@ -59,7 +59,7 @@ try {
     await page.keyboard.press('Escape');
   }
   await wait(()=>__atc.career.welcome()?.phase==='explore' && !document.body.classList.contains('story-cinema') &&
-    __atc.parked.some(c=>c.kind==='octavia' && Math.hypot(c.x-__atc.player.pos.x,c.z-__atc.player.pos.z)<3.4));
+    __atc.parked.some(c=>c.parkOrigin==='loan' && Math.hypot(c.x-__atc.player.pos.x,c.z-__atc.player.pos.z)<3.4));
   await prepare(true);
   report.device=await page.evaluate(()=>[probe.backend.label,__atc.settings.preset,probe.backend.canvas.width,probe.backend.canvas.height]);
   console.log(report.device);
@@ -179,7 +179,7 @@ async function prepare(station) {
     const {straighten}=await import('/js/garage.js');
     const {setCarLod}=await import('/js/vehicles.js');
     const {updateSky}=await import('/js/sky.js');
-    const car=a.parked.find(c=>c.kind==='octavia' && Math.hypot(c.x-a.player.pos.x,c.z-a.player.pos.z)<3.4);
+    const car=a.parked.find(c=>c.parkOrigin==='loan' && Math.hypot(c.x-a.player.pos.x,c.z-a.player.pos.z)<3.4);
     const p=window.probe={frames:0,car,target:car,straighten,trace,applySurface,shotPath,setCarLod,Vector3};
     const delta=Clock.prototype.getDelta;
     p.pause=()=>{Clock.prototype.getDelta=()=>0;};

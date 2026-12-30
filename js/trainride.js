@@ -22,10 +22,17 @@ const BODY = 2.8;      // m of coach over its base a walker's body can meet
 const STEP_UP = 1.54;  // m a walker's feet may be off the floor and still be "in" (the campaign's)
 // On diagonal track a taxicab distance would cut off the last coaches.
 const near = (t, x, z) => Math.hypot(x - t.x, z - t.z) < t.length + 40;
+const openAtPlatform = t => t.halted && t.station && t.closed < DOOR_OPEN;
 
 export function installRide(Trains) {
   // (descriptors, not Object.assign: the getters must stay getters)
   Object.defineProperties(Trains.prototype, Object.getOwnPropertyDescriptors({
+    // Restrict only a new boarding. The rider keeps the real floor, steps
+    // and doors even if eligibility changes between stations.
+    _mayBoard(t) {
+      return this.riding === t || this.opts.canBoard?.(t) !== false;
+    },
+
     /**
      * The train's floor, walls and doors for the world (main.js hands it to
      * city.js as world.rideDeck): the same four questions the campaign's
@@ -33,6 +40,12 @@ export function installRide(Trains) {
      */
     get deck() {
       return (this._deck ??= {
+        inside: (x, z, y) => {
+          const t = this.riding;
+          if (!t || this.locked || !near(t, x, z)) return false;
+          const at = locate(t.frames, x, z);
+          return !!at && Math.abs(y - t.frames[at.i].y - FLOOR) < 1.2;
+        },
         // inside the train he rides: nothing else in the world holds or stops him
         carrying: (x, z) => {
           const t = this.riding;
@@ -43,6 +56,7 @@ export function installRide(Trains) {
           let y = -Infinity;
           for (const t of this.trains) {
             if ((t !== this.riding && !t.halted) || !near(t, x, z)) continue;
+            if (!this._mayBoard(t)) continue;
             const h = deckY(t.frames, x, z, t.closed);
             if (h > y) y = h;
           }
@@ -56,7 +70,7 @@ export function installRide(Trains) {
             if ((t !== this.riding && !t.halted) || !near(t, pos.x, pos.z)) continue;
             const base = t.frames.find(f => Math.abs(f.x-pos.x)+Math.abs(f.z-pos.z)<24)?.y ?? t.frames[0].y;
             if (opts.yLo > base + BODY || opts.yHi < base) continue;
-            if (deckWalls(t.frames, pos, r, t.closed)) moved = true;
+            if (deckWalls(t.frames, pos, r, this._mayBoard(t) ? t.closed : 1)) moved = true;
           }
           return moved;
         },
@@ -66,7 +80,7 @@ export function installRide(Trains) {
           if (this.locked) return false;
           for (const t of this.trains) {
             if ((t !== this.riding && !t.halted) || !near(t, x, z)) continue;
-            if (locate(t.frames, x, z) || atDoor(t.frames, x, z, t.closed)) return true;
+            if (this._mayBoard(t) && (locate(t.frames, x, z) || atDoor(t.frames, x, z, t.closed))) return true;
           }
           return false;
         },
@@ -100,13 +114,13 @@ export function installRide(Trains) {
         if (this._seat?.taken) return;                 // the seat holds him
         const at = locate(t.frames, p.pos.x, p.pos.z);
         if (at) { this._at = at; this._baseY = t.frames[at.i].y; }
-        else if (t.halted) this._leave();              // he walked out of the door
+        else if (openAtPlatform(t)) this._leave();    // he walked out of the door
         // (not in it and it is moving: he is put back where he last stood)
         return;
       }
       if (p.inCar || p.boarding || p.exiting || p.ragdoll) return;
       for (const o of this.trains) {
-        if (!o.halted || o.closed >= DOOR_OPEN || !near(o, p.pos.x, p.pos.z)) continue;
+        if (!openAtPlatform(o) || !near(o, p.pos.x, p.pos.z)) continue;
         const at = locate(o.frames, p.pos.x, p.pos.z);
         if (!at) continue;
         if (o.family) {
@@ -115,6 +129,7 @@ export function installRide(Trains) {
         }
         const floor = o.frames[at.i].y + FLOOR;
         if (typeof p.y === 'number' && Math.abs(p.y - floor) > STEP_UP) continue;
+        if (!this._mayBoard(o)) continue;
         this._enter(o, at);
         return;
       }
@@ -155,7 +170,7 @@ export function installRide(Trains) {
      * aisle. For tests and scripts; the player gets on by the door.
      */
     board(train, player) {
-      if (!train || !this.trains.has(train) || !train.halted || this.riding) return false;
+      if (this.locked || !train || !this.trains.has(train) || !train.halted || this.riding || !this._mayBoard(train)) return false;
       if (player) this.player = player;
       const i = train.frames.findIndex(f => f.spec?.passenger !== false);
       if (i < 0) return false;
@@ -170,12 +185,14 @@ export function installRide(Trains) {
      */
     alight() {
       const t = this.riding;
-      if (!t || !t.halted) return false;
+      // Local scripts can transfer as soon as the train stops. A fleet
+      // train must first establish the enabled doors on its platform side.
+      if (!t?.halted || !t.station || (t.family && t.closed >= DOOR_OPEN)) return false;
       const f = t.frames[Math.min(this._at?.i ?? 0, t.frames.length - 1)];
       const st = t.station;
       const side = st && (st.z - f.z) * f.c - (st.x - f.x) * f.s < 0 ? -1 : 1;
       const w = t.family ? exitDoor(t, this._at) : toWorld(f, doorX, side * 4.6);
-      if (!w || (t.family && (!st || t.closed >= DOOR_OPEN))) return false;
+      if (!w) return false;
       const tgt = this._rideTarget();
       if (tgt) { tgt.x = w.x; tgt.z = w.z; }
       if (this.player && typeof this.player.y === 'number') this.player.y = (w.y ?? f.y) - 0.6;

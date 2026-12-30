@@ -63,7 +63,7 @@ export class WaterPlay {
       if(d>330 || (b.ai && (b.stuck>4 || b.life>95) && d>38)) this.drop(b);
     }
     if(this.room?.follow || !this.world.terrain.ready(pos.x,pos.z)) return;
-    const free=this.boats.filter(b=>!b.ai);
+    const free=this.boats.filter(b=>!b.ai && !b.canBoard);
     const spawn=!this.ride && free.length<6 && !free.some(b=>distance(pos,b)<92);
     const pass=this.trafficIn<=0 && !this.boats.some(b=>b.ai);
     if(!spawn && !pass) return;
@@ -93,6 +93,7 @@ export class WaterPlay {
       if(b.ai || Math.abs(p.y-b.y)>4.4) continue;
       const dist=distance(b,p.pos);
       if(dist>=d || dist>=4.2) continue;
+      if(b.canBoard && !b.canBoard()) continue;
       if(!this.swim && this.waters.at(p.pos.x,p.pos.z) && this.waters.deck(p.pos.x,p.pos.z,p.y)
           && !Number.isFinite(this.world.piers?.floor(p.pos.x,p.pos.z))) continue;
       best=b; d=dist;
@@ -102,16 +103,17 @@ export class WaterPlay {
   hint() {
     if(this.ride) return '<b>'+this.ride.type.name+'</b> · <kbd>W S</kbd> jízda · <kbd>A D</kbd> směr · <kbd>Mezerník</kbd> brzda · <kbd>E</kbd> ven';
     if(this.escape) return 'Z auta ven na hladinu';
-    if(this.swim?.climb) return '';
+    if(this.swim?.climb || this.swim?.fall) return '';
     const b=this.nearest();
     if(b) return '<kbd>E</kbd> Nastoupit · '+b.type.name;
+    if(this.swim && !this.p.swimming) return '<kbd>W A S D</kbd> brodit se · v hlubší vodě začneš plavat';
     if(this.swim) return '<kbd>W A S D</kbd> plavat · <kbd>Shift</kbd> zrychlit · ke břehu doplav a vylezeš';
     return '';
   }
 
   use() {
     const p=this.p;
-    if(this.escape || this.swim?.climb) return true;
+    if(this.escape || this.swim?.climb || this.swim?.fall) return true;
     if(this.ride) {
       const b=this.ride;
       if(Math.abs(b.speed)>2.3) { this.host.hint('Před vystoupením zpomal mezerníkem'); return true; }
@@ -120,7 +122,7 @@ export class WaterPlay {
       for(const off of [Math.PI/2,-Math.PI/2,Math.PI,0]) {
         const a=h+off, r=(Math.abs(Math.sin(off))>.5 ? b.type.beam : b.type.len)*.5+.7;
         for(const step of [r,r+.75,r+1.6]) {
-          dry=landing(this.waters,b.x,b.z,a,b.y,step);
+          dry=landing(this.waters,b.x,b.z,a,b.y,step,false,this.boats);
           if(dry) break;
         }
         if(dry) break;
@@ -132,7 +134,7 @@ export class WaterPlay {
       if(dry) stand(p,dry.x,dry.z,dry.y);
       else {
         stand(p,wet.x,wet.z,b.y);
-        this.swim=startSwim(p,b.w,b.y,this.fx);
+        this.enterWater(b.w);
         this.host.changed();
       }
       return true;
@@ -153,6 +155,7 @@ export class WaterPlay {
   reset(lost=false) {
     if(!this.active) return;
     const p=this.p;
+    const retired=this.ride?.retireAfterRide && this.ride;
     if(this.ride) {
       const b=this.ride;
       if (!lost) this.room?.park(b);
@@ -162,8 +165,24 @@ export class WaterPlay {
     this.scene.add(p.mesh);
     stand(p,p.pos.x,p.pos.z,p.y);
     this.ride=this.swim=this.escape=null;
+    if(retired && this.boats.includes(retired)) this.drop(retired);
     this.fx.sound.engine(null);
     this.host.changed();
+  }
+
+  enterWater(w,car=false) {
+    const {x,z}=this.p.pos, y=this.waters.level(w,x,z);
+    this.swim=startSwim(this.p,w,y,this.fx,car,this.waters.depth(w,x,z,y));
+  }
+
+  // A descending walker must reach the water with the actual jump velocity.
+  // Ignore the survey grid over open water before it fires a dry landing.
+  fallFloor(x,z,support) {
+    const w=this.waters.entry(x,z,support);
+    if (!w) return support;
+    const level=this.waters.level(w,x,z);
+    if (!w.pool && (this.world.wetlandBank ?? this.world.naturalBanks)?.dryAt(x,z,level)) return support;
+    return Math.min(support,level-.65);
   }
 
   walkIn() {
@@ -172,9 +191,9 @@ export class WaterPlay {
     const {x,z}=p.pos, w=this.waters.entry(x,z,p.y);
     if (!w) return false;
     const y=this.waters.level(w,x,z);
-    if (!w.pool && this.world.wetlandBank?.dryAt(x,z,y)) return false;
+    if (!w.pool && (this.world.wetlandBank ?? this.world.naturalBanks)?.dryAt(x,z,y)) return false;
     if (!p.grounded && p.y>y+.35) return false;
-    this.swim=startSwim(p,w,y,this.fx);
+    this.enterWater(w);
     this.host.changed();
     return true;
   }
@@ -224,10 +243,11 @@ export class WaterPlay {
         // Emerge on the open side, clear of the rolling bodywork.
         for(const side of [-1,1,0]) {
           const x=c.x+Math.cos(c.heading)*1.78*side, z=c.z-Math.sin(c.heading)*1.78*side;
-          if(this.waters.at(x,z)!==w || (side && blockedByBoat(this.boats,x,z))) continue;
+          if(!this.waters.clear(x,z,w,.23,true) || this.world.wetlandBank?.dryAt(x,z,a.level)
+            || blockedByBoat(this.boats,x,z)) continue;
           stand(p,x,z,a.level); break;
         }
-        this.swim=startSwim(p,w,a.level,this.fx,true);
+        this.enterWater(w,true);
         this.fx.burst(p.pos.x,a.level,p.pos.z,.65,true);
         this.host.changed();
       }
@@ -272,12 +292,18 @@ export class WaterPlay {
         this.swim=null; this.host.changed();
       }
     }
-    if(!this.active && !interrupt && p.grounded && p.speed>.32 && this.fx.age>.36) {
+    // Narrow streams have an explicit walkable bed, outside the polygons
+    // used for swimming. Keep the walking controller and its shoe sounds.
+    this.brookSpeed=null;
+    if(!this.active && !interrupt && !p.inCar && p.grounded && (p.speed>.32 || input.moveX || input.moveZ)) {
       const {x,z}=p.pos,cell=this.world.city?.chunkIndex?.get(chunkKey(x,z));
-      const q=(cell?.brooks?.length && brookAt(cell,x,z,this.world.terrain)) || this.world.mappedWetlands?.at(x,z);
-      // The shoe plays its own splash on contact. Keep this visual burst silent.
-      if(q && q.depth>.025 && p.y<q.water+.02 && Math.abs(p.y-q.y)<.13)
-        this.fx.burst(x,q.water,z,.085+Math.min(.15,p.speed*.027),true,false);
+      const brook=cell?.brooks?.length && brookAt(cell,x,z,this.world.terrain);
+      const spray=p.speed>.32 && this.fx.age>.36;
+      const q=brook || (spray && this.world.mappedWetlands?.at(x,z));
+      if(q && q.depth>.025 && p.y<q.water+.02 && Math.abs(p.y-q.y)<.13) {
+        if(brook) this.brookSpeed=1-Math.min(.55,q.depth*.68);
+        if(spray) this.fx.burst(x,q.water,z,.085+Math.min(.15,p.speed*.027),true,false);
+      }
     }
     this.pond.step(this,dt,climate);
     this.fx.update(dt,this.ride,ai,this.swim,p,night);

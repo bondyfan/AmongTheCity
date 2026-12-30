@@ -1,247 +1,208 @@
-// One local game page. Run under atc-heavy, with PLAYWRIGHT_MODULE pointing
-// to playwright-core/index.mjs when it lives outside this project.
+// One temporary guest. Run under atc-heavy, optionally with --touch and
+// PLAYWRIGHT_MODULE pointing to the local playwright-core/index.mjs.
 import { createServer } from 'vite';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
-const server = await createServer({
-  server:{ host:'127.0.0.1', port:5469, hmr:false, watch:null },
-  logLevel:'error',
-  plugins:[{ name:'ignition-observe', transform(code, id) {
-    // Read the gains already used for the real tyres, without changing the mix.
-    if (id.endsWith('/js/audio.js')) return code + `
-      window.rollingGain = () => Math.max(0, ...[rollA,rollD].flatMap(layer =>
-        layer?.b.map(band => band?.g.gain.value ?? 0) ?? []));`;
-  } }],
-});
+const touch = process.argv.includes('--touch');
 const errors = [];
-let browser, page;
-const wait = (fn, arg, timeout=25000) => page.waitForFunction(fn, arg, { timeout });
-const press = key => page.keyboard.press(key);
-const shot = async name => {
-  if (process.env.CAPTURE_DIR) await page.screenshot({path:join(process.env.CAPTURE_DIR, name+'.jpg'), quality:92});
+let server, browser, page;
+const wait = (fn,arg,timeout=24000) => page.waitForFunction(fn,arg,{timeout});
+const key = k => page.keyboard.press(k);
+const control = code => page.locator('.touch-actions [data-control="'+code+'"]');
+const tap = () => touch ? control('KeyF').tap() : key('f');
+const hold = async (letter='f', ms=820) => {
+  if (!touch) return page.keyboard.press(letter,{delay:ms});
+  const rect=await control('Key'+letter.toUpperCase()).boundingBox();
+  assert.ok(rect);
+  const cdp=await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',
+      touchPoints:[{x:rect.x+rect.width/2,y:rect.y+rect.height/2}]});
+    await page.waitForTimeout(ms);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  } finally { await cdp.detach(); }
 };
-const state = async label => {
-  const snapshot = await page.evaluate(()=>{
-    const c = __atc.game.car;
-    const audio = carAudioState();
-    return { ignition:c?.ignition, speed:c?.speed, load:c?.driveLoad, brake:c?._serviceBrake,
-      heading:c?.heading, x:c?.x, z:c?.z, rpm:audio.drivetrain?.rpm ?? 0,
-      tyreGain:rollingGain(), fuel:c?._fuel, money:__atc.wallet.money(), fuelPaid:window.fuelPaid,
-      hint:document.querySelector('#action-hint').innerText };
-  });
-  console.log(label, JSON.stringify(snapshot));
-  return snapshot;
+const state = async label=>{
+  const result=await page.evaluate(()=>probe.state());
+  console.log(label,JSON.stringify(result));
+  return result;
 };
-const running = () => wait(()=>__atc.game.car?.ignition==='running' && carAudioState().drivetrain?.rpm > 0);
-const off = () => wait(()=>__atc.game.car?.ignition==='off' && !carAudioState().drivetrain);
-const enter = async () => {
-  // The station also has rental bicycles. Put the player at the loan car
-  // before E so a closer bicycle cannot take the interaction.
-  await page.evaluate(()=>{
-    const { player, world, bikes } = __atc;
-    for (const side of [-1,1]) {
-      const x = loan.x + side*1.6*Math.cos(loan.heading);
-      const z = loan.z - side*1.6*Math.sin(loan.heading);
-      Object.assign(player.pos,{x,z});
-      player.y = world.walkY(x,z);
-      if (!bikes?.nearest()) return;
-    }
-    throw Error('Bikes at both doors');
-  });
-  await press('e');
-  await wait(()=>__atc.game.car===loan && !__atc.player.boarding && !__atc.player.doorAnim);
+const shot = async (name,view) => {
+  if (!process.env.CAPTURE_DIR) return;
+  const n=await page.evaluate(v=>{probe.check();probe.view=v;return probe.frames;},view);
+  await wait(n=>probe.frames>n+4,n);
+  await page.screenshot({path:join(process.env.CAPTURE_DIR,(touch?'touch-':'')+name+'.jpg'),quality:92,
+    style:view?'body > *:not(#atc-webgpu):not(script):not(style){visibility:hidden!important}#atc-webgpu{visibility:visible!important}':undefined});
+  await page.evaluate(()=>{probe.view=null;});
 };
-const leave = async () => {
-  await press('e');
-  await wait(()=>!__atc.game.car && !__atc.player.inCar && !__atc.player.exiting && !__atc.player.doorAnim);
+const photos=async (label,on)=>{
+  await wait(on=>probe.last?.on===on && probe.last.beams===+on,on);
+  await shot(label+'-front',[[3.7,1.35,-6.8],[0,.8,-1],31]);
+  await shot(label+'-road',[[5,4.7,5],[0,.25,-6],49]);
 };
-const move = async point => {
-  await page.evaluate(async ({x,z,heading})=>{
-    const {world, game, player} = __atc;
-    await world.city.ensureTiles(x,z);
-    world.terrain.ensure?.(x,z);
-    Object.assign(game.car, {x,z,heading,y:world.heightAt(x,z),speed:0,steer:0,yaw:0,
-      vGround:0,_lat:0,_vy:0,air:0,_grounded:false});
-    Object.assign(player.pos,{x,z});
-  }, point);
-  await wait(()=>__atc.world.terrain.ready(__atc.game.car.x, __atc.game.car.z));
-  await page.waitForTimeout(800);
-};
-
 try {
+  server=await createServer({server:{host:'127.0.0.1',port:0,hmr:false,watch:null},logLevel:'error'});
   await server.listen();
-  const url = server.resolvedUrls.local[0];
-  browser = await chromium.launch({ channel:'chrome', headless:true });
-  page = await browser.newPage({ viewport:{width:1280,height:780}, serviceWorkers:'block' });
-  page.on('pageerror', e=>{ errors.push(e.message); console.error(e.stack?.slice(0,400)); });
-  await page.route('**/*', route=>route.request().url().startsWith(url) ? route.continue() : route.abort());
+  const url=server.resolvedUrls.local[0];
+  browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
+  page=await browser.newPage({serviceWorkers:'block',hasTouch:touch,
+    viewport:touch?{width:844,height:390}:{width:1152,height:648}});
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack?.slice(0,320));});
+  page.on('console',m=>{if(/Invalid ShaderModule|GPUValidation|WebGPU:|WGSL reader/.test(m.text()))
+    errors.push(m.text().slice(0,320));});
+  await page.routeWebSocket('**/*',ws=>ws.close());
+  await page.route('**/*',r=>{
+    const u=r.request().url();
+    if (!u.startsWith(url) || r.request().method()!=='GET') return r.abort();
+    if (u.startsWith(url+'account/')) return r.fulfill({json:{}});
+    if (/\/(api|local-assets|assets\/(music|radio|club-music))\//.test(u)) return r.abort();
+    return r.continue();
+  });
   await page.addInitScript(()=>{
-    localStorage.setItem('atc-settings',JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',
-      season:'summer',weather:'clear',volume:.7,v:2}));
-    localStorage.setItem('atc-look','1-m06-m06');
+    Object.defineProperty(navigator,'hardwareConcurrency',{value:2});
+    localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',preset:'medium',v:2,
+      season:'summer',weather:'clear',resScale:1,volume:.35,mouseLook:false,chatter:false,chatVoice:false}));
+    localStorage.setItem('atc-look-free','1-m06-m06');
+    localStorage.setItem('atc-save-free',JSON.stringify({v:3,money:2500,played:130,savedAt:10,pos:{x:92774,z:62109,h:1.67}}));
   });
-  await page.goto(url+'?devmode',{waitUntil:'domcontentloaded', timeout:90000});
-  await page.locator('.atc-mode.free').click();
-  await page.locator('.atc-cities input').check();
-  await page.getByRole('button',{name:'Pardubice',exact:true}).click();
-  await wait(()=>{
-    const fatal = document.body.lastElementChild?.textContent;
-    if (fatal?.startsWith('⚠ ')) throw Error(fatal);
-    if (window.__atc?.game.mode !== 'play') return false;
-    window.loan = __atc.parked.find(c=>c.kind==='octavia' && c.color===0x2061aa &&
-      Math.hypot(c.x-__atc.player.pos.x,c.z-__atc.player.pos.z)<50);
-    return !!window.loan;
-  },null,150000);
-  await page.evaluate(async ()=>{
-    const clock = await import('/js/worldclock.js');
-    clock.overrideTod(.55); clock.overrideSky(.55);
-    window.carAudioState = (await import('/js/caraudio.js')).carAudioState;
-    window.pumps = await import('/js/pumps.js');
-    window.fKeys = [];
-    for (const type of ['keydown','keyup']) window.addEventListener(type, e=>{
-      if (e.code==='KeyF') fKeys.push({type, trusted:e.isTrusted, repeat:e.repeat,
-        ignition:__atc.game.car?.ignition, at:e.timeStamp});
-    });
-  });
-  await enter();
-  await off();
-  await wait(()=>carAudioState().stage==='ready');
-  await state('seated');
-  await page.keyboard.down('f');
-  await running();
-  await page.keyboard.down('f');
-  await page.keyboard.up('f');
-  await wait(()=>document.querySelector('#action-hint').innerText.includes('vypnout motor'));
-  await state('held through firing');
-  await shot('01-running');
-  await press('f');
-  await off();
-  await page.keyboard.down('w');
-  await page.waitForTimeout(500);
-  await page.keyboard.up('w');
-  const stopped = await state('off with throttle');
-  assert.equal(stopped.speed,0);
-  assert.equal(stopped.load,0);
-  await shot('02-off');
-  await leave(); await enter(); await off();
-  console.log('Re-entered cold');
-  await press('f'); await running();
-  await leave(); await enter(); await running();
-  console.log('Re-entered running');
-  await page.evaluate(()=>{
-    const field = document.body.appendChild(document.createElement('input'));
-    field.id = 'typing-test'; field.focus();
-  });
-  await press('f');
-  assert.equal(await page.locator('#typing-test').inputValue(), 'f');
-  await page.evaluate(()=>document.querySelector('#typing-test').remove());
-  await press('m'); await wait(()=>__atc.worldMap.open);
-  await press('f'); await press('m'); await wait(()=>!__atc.worldMap.open);
-  await running();
-  // The local run blocks remote streams. Turn the radio off for dashboard shots.
-  await press('r');
-  await wait(()=>document.querySelector('#radio').dataset.state==='off');
-
-  const station = await page.evaluate(async ()=>{
-    const {world,game} = __atc;
-    const {x,z} = game.car;
-    const dist = p=>Math.hypot(p.p[0]-x,p.p[1]-z);
-    const pump = [...pumps.pumpList()].sort((a,b)=>dist(a)-dist(b))[0];
-    const frame = pumps.frameOf(world.city,pump);
-    const {pumpPrice} = await import('/js/prices.js');
-    const price = pumpPrice(pump.n,__atc.fuel.fuelTypeOf(game.car.kind));
-    return { name:pump.n, price, x:frame.x,z:frame.z,heading:Math.atan2(-frame.lx,-frame.lz) };
-  });
-  console.log('Forecourt', station);
-  await move(station);
-  await wait(()=>document.querySelector('#action-hint').innerText.includes('doplnění'));
-  await page.evaluate(()=>{
-    __atc.game.car._fuel = 20;
-    __atc.wallet.setMoney(500);
-    // The first fill also awards a bonus, so observe actual fuel charges separately.
-    window.fuelPaid = 0;
-    __atc.wallet.onChange((_, delta, label)=>{ if (label==='palivo') fuelPaid -= delta; });
-  });
-  await press('f'); await off();
-  const tap = await state('tap off at pump');
-  assert.equal(tap.fuelPaid,0);
-  assert.equal(tap.fuel,20);
-  await shot('03-pump-off');
-  await page.evaluate(()=>{ __atc.game.car._fuel = 0; });
-  await press('f'); await off();
-  await wait(()=>document.querySelector('#action-hint').innerText.includes('Prázdná nádrž'));
-  for (const expected of ['off','running']) {
-    const before = await state('before filling');
-    await page.keyboard.down('f');
-    await wait(b=>fuelPaid > b.fuelPaid && __atc.game.car._fuel > b.fuel, before);
-    await page.waitForTimeout(850);
-    await page.keyboard.up('f');
-    const after = await state('after filling');
-    assert.equal(after.ignition, expected);
-    assert.ok(after.fuel > before.fuel);
-    assert.equal(after.fuelPaid - before.fuelPaid, Math.floor((after.fuel - before.fuel)*station.price));
-    if (expected==='off') {
-      await press('f'); await running();
-      const start = await state('tap start at pump');
-      assert.equal(start.fuel, after.fuel);
-      assert.equal(start.fuelPaid, after.fuelPaid);
-      await shot('04-pump-running');
+  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.locator('.atc-welcome:enabled').click({timeout:135000});
+  await page.getByRole('button',{name:/^Pokračovat, kde jsem skončil/}).click({timeout:45000});
+  await wait(()=>window.__atc?.graphicsApi==='webgpu' && !document.getElementById('enter-overlay') &&
+    __atc.game.mode==='play',null,180000);
+  console.log('GPU',await page.evaluate(async()=>{
+    function check() {
+      const device=document.getElementById('atc-webgpu')?.getContext('webgpu')?.getConfiguration()?.device;
+      if (__atc.graphicsApi!=='webgpu' || !(device instanceof GPUDevice) || __atc.net) throw Error('Expected offline WebGPU');
+      return device;
     }
-  }
-
-  // An unobstructed stretch of the local runway for repeatable coast/brake inputs.
-  await move({ x:-2100,z:1990,heading:-1.618 });
-  await press('c'); await wait(()=>__atc.cam().cabin);
-  await page.keyboard.down('w');
-  await wait(()=>__atc.game.car.speed > 13 && rollingGain() > .001);
-  const powered = await state('powered');
-  await press('f'); await off();
-  const coast = await state('power cut');
-  await page.keyboard.down('d');
-  await wait(()=>Math.abs(__atc.game.car.steer) > .02);
-  await page.waitForTimeout(200);
-  await page.keyboard.up('d');
-  await page.keyboard.up('w');
-  const turn = await state('coast and steer');
-  assert.ok(coast.speed > powered.speed*.8 && coast.rpm===0 && coast.load===0);
-  assert.ok(turn.speed > 0 && turn.speed < coast.speed && turn.tyreGain > .001);
-  assert.ok(Math.abs(turn.heading - coast.heading) > .001);
-  assert.equal(turn.fuel, coast.fuel);
-  await wait(()=>{
-    const hint = document.querySelector('#action-hint');
-    return hint.innerText.includes('nastartovat') && hint.getBoundingClientRect().bottom < innerHeight*.35;
+    const device=check();
+    const clock=await import('/js/worldclock.js');
+    const {WorldRenderer}=await import('/js/webgpu/renderer.js');
+    const {carAudioState}=await import('/js/caraudio.js');
+    const {world,camera,player,traffic,settings,game,vehicles,wallet,fuel}=__atc;
+    const p=window.probe={frames:0,check,samples:[],paid:0};
+    p.time=t=>{clock.overrideTod(t);clock.overrideSky(t);};
+    p.time(.54);
+    settings.traffic=0;traffic.resetTrips();
+    const c=p.car=vehicles.add('octavia',92800,62087.1,Math.atan2(60,-6.11),0x2061aa);
+    c.unlocked=true;c.ignition='off';c.y=world.surfaceY(c.x,c.z,player.y).y;
+    fuel.fill(c,Infinity);c._fuel=20;
+    game.car=c;player.setInCar(c);
+    wallet.onChange((_, delta, label)=>{ if (label==='palivo') p.paid-=delta; });
+    p.hint=()=>document.getElementById('action-hint').textContent;
+    p.state=()=>{
+      check();
+      return {ignition:c.ignition,speed:c.speed,lat:c._lat,yaw:c.yaw,ground:c.vGround,lights:c.headlights,
+        fuel:c._fuel,paid:p.paid,damage:c.damage,seat:player.seat,driver:c.seats[0]===player,
+        rpm:carAudioState().drivetrain?.rpm??0,hint:p.hint(),frame:p.last};
+    };
+    const local=(x,y,z)=>c.mesh.localToWorld(camera.position.clone().set(x,y,z));
+    const draw=WorldRenderer.prototype.render;
+    WorldRenderer.prototype.render=function(frame) {
+      if(this.device!==device || frame.camera!==camera) return draw.call(this,frame);
+      const old=p.view && [camera.position.clone(),camera.quaternion.clone(),camera.fov];
+      if(p.view) {
+        const [eye,at,angle]=p.view;
+        camera.position.copy(local(...eye)); camera.lookAt(local(...at));
+        camera.fov=angle;camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+      }
+      try {
+        const result=draw.call(this,frame);
+        p.frames++;
+        let beams=0;
+        for(let i=0;i<this.frame[47];i++) if(this.frame[91+12*i]>0 && this.frame[84+12*i]>0) beams++;
+        p.last={on:c.mesh.userData.carState.body.userData.headlights,beams,brake:c.mesh.userData.carState.brake,
+          night:__atc.sky.nightK};
+        if(p.samples.length<600)p.samples.push(p.last);
+        return result;
+      } finally {
+        if(old) {
+          camera.position.copy(old[0]);camera.quaternion.copy(old[1]);camera.fov=old[2];
+          camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+        }
+      }
+    };
+    return [__atc.graphicsApi,device.constructor.name,device.adapterInfo.vendor];
+  }));
+  await wait(()=>probe.frames>12 && __atc.world.ready(__atc.player.pos),null,65000);
+  await state('seated');
+  if (touch) assert.equal(await control('KeyU').isVisible(),false);
+  await shot('hud');
+  await tap();
+  assert.equal((await state('day tap')).ignition,'off');
+  await photos('day-on',true);
+  await tap(); await photos('day-off',false);
+  await page.evaluate(()=>{probe.time(.001);});
+  await wait(()=>probe.last.night>.95);
+  await photos('night-off',false);
+  await tap();await photos('night-on',true);
+  await page.evaluate(()=>{probe.samples=[];});
+  await hold('f',1750);
+  await wait(()=>probe.car.ignition==='running');
+  assert.ok(await page.evaluate(()=>probe.samples.length>1 && probe.samples.every(s=>s.on && s.beams===1)));
+  await state('held through firing');
+  await page.keyboard.down('f');
+  await key('m');await wait(()=>__atc.worldMap.open);
+  await page.waitForTimeout(730);
+  await key('m');await wait(()=>!__atc.worldMap.open);
+  await page.keyboard.up('f');
+  assert.equal((await state('map during hold')).ignition,'running');
+  await page.evaluate(async()=>{
+    const {indexPumps,pumpAt}=await import('/js/pumps.js');
+    const {x,z}=probe.car;
+    const pump={t:'fuel',n:'Benzina',p:[x,z],cv:[x,z,0,1,6,6]};
+    indexPumps([pump]);
+    if(pumpAt(__atc.world.city,x,z)!==pump)throw Error('Missing fixture');
   });
-  await shot('05-coasting');
-  await page.keyboard.down('s');
-  await wait(()=>__atc.game.car._serviceBrake > 0 && __atc.game.car.speed < 4);
-  const braking = await state('braking');
-  assert.ok(braking.brake > 0 && braking.ignition==='off');
-  await wait(()=>Math.abs(__atc.game.car.speed)<.01);
-  await page.keyboard.up('s');
-  await press('f'); await running();
-  await page.waitForTimeout(1600);
-  const restart = await state('restarted');
-  assert.ok(restart.rpm > 0);
-  await shot('06-restart');
+  await wait(label=>probe.hint().includes(label),touch?'Doplnit':'doplnění');
+  await shot('pump');
+  await tap();
+  const before=await state('pump tap');
+  assert.equal(before.ignition,'running');
+  assert.equal(before.lights,false);
+  await page.evaluate(()=>{probe.samples=[];});
+  await hold();await wait(()=>probe.car.ignition==='off');
+  const off=await state('pump engine off');
+  assert.equal(off.fuel,before.fuel);
+  assert.equal(off.paid,0);
+  assert.ok(await page.evaluate(()=>probe.samples.every(s=>!s.on && !s.beams)));
+  await page.keyboard.down('w');await page.waitForTimeout(370);await page.keyboard.up('w');
+  assert.equal((await state('no drive')).speed,0);
+  await hold('u',1400);
+  const after=await state('fuel');
+  assert.ok(after.fuel>off.fuel && after.paid>0);
+  assert.equal(after.ignition,'off');
+  await wait(label=>probe.hint().includes('nastartování') && probe.hint().includes(label),touch?'Doplnit':'doplnění');
+  await shot('pump-off');
+  await page.keyboard.down('f');
+  await key('e');
+  await wait(()=>!__atc.game.car && !__atc.player.exiting && !__atc.player.doorAnim);
+  await page.keyboard.up('f');
+  assert.equal((await state('exit during hold')).ignition,'off');
+  await key('e');
+  await wait(()=>__atc.game.car===probe.car && !__atc.player.doorAnim);
+  await hold();await wait(()=>probe.car.ignition==='running');
+  assert.equal((await state('restart')).fuel,after.fuel);
   await page.keyboard.down('w');
-  await wait(()=>__atc.game.car.speed > 9);
-  await press('f'); await off();
-  await press('f'); await running();
-  const moving = await state('restart while moving');
-  assert.ok(moving.speed > 0 && moving.load > 0 && moving.tyreGain > 0);
-  await page.keyboard.up('w');
-  const keys = await page.evaluate(()=>fKeys);
-  assert.ok(keys.length && keys.every(k=>k.trusted) && keys.some(k=>k.repeat));
+  await wait(()=>probe.car.speed>4);
+  await tap();
+  await wait(()=>probe.last.on===false && !probe.last.beams);
+  await hold();
+  const moving=await state('moving hold');
+  assert.ok(moving.speed>0 && moving.ignition==='running' && !moving.lights);
+  await page.keyboard.up('w');await page.keyboard.down('s');
+  await wait(()=>probe.last.brake && !probe.last.on && !probe.last.beams);
+  await state('brake only');
+  await page.keyboard.up('s');
   assert.deepEqual(errors,[]);
-  console.log('PASS', JSON.stringify(keys));
-} catch (error) {
-  console.error(await page?.evaluate(()=>[document.body.innerText.slice(-600),window.__atc?.game?.car?.kind,
-    window.__atc?.game?.car?.ignition, window.__atc?.player?.pos, window.fKeys?.slice(-4)]).catch(()=>null));
-  await shot('error').catch(()=>{});
+  console.log('PASS',touch?'touch':'keyboard','WebGPU, tap, hold, day/night, map, pump, exit, motion, brake');
+} catch(error) {
+  console.error(errors.slice(0,5),await page?.evaluate(()=>window.probe?.state?.() ?? document.body.innerText.slice(-350)).catch(()=>null));
   throw error;
 } finally {
-  try { await browser?.close(); } finally { await server.close(); }
+  try {await browser?.close();} finally {await server?.close();}
 }

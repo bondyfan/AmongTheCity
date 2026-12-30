@@ -22,7 +22,7 @@ import * as THREE from 'three';
 import { SLOT, SLOT_COUNT } from './skeletonmap.js';
 import { deltasFromJoints, deltasOf, solve, worldOf } from './retarget.js';
 import { sampleClip, mixLocals } from './clipbank.js';
-import { sampleWalk } from './walker-posture.js';
+import { sampleWalk, turnClip } from './walker-posture.js';
 import { idleAt } from './animset.js';
 import { roleClip } from './avatars.js';
 import { talking } from './mouth.js';
@@ -34,6 +34,9 @@ const NONE = [];
 const OWN_FULL = 0.35;        // radians off the base at which a joint is wholly the game's
 const LEGS = [SLOT.hips, SLOT.upperLegL, SLOT.upperLegR, SLOT.lowerLegL, SLOT.lowerLegR];
 const ARM = { L: [SLOT.upperArmL, SLOT.lowerArmL, SLOT.handL], R: [SLOT.upperArmR, SLOT.lowerArmR, SLOT.handR] };
+const PALM_DOWN = [];
+for (const side of [-1,1]) PALM_DOWN[side<0 ? SLOT.handL : SLOT.handR] =
+  new THREE.Quaternion().setFromEuler(new THREE.Euler(.32,side*1.24,0));
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 const _ia = {};
 const _a = new THREE.Quaternion(), _b = new THREE.Quaternion(), _c = new THREE.Quaternion();
@@ -112,6 +115,8 @@ export function makeResolver(av, J, st, hold) {
     if (!(dt > 0)) dt = 0; else if (dt > 0.1) dt = 0.1;
     const S = scratch(n);
     const ck = clipPose(S, now);
+    if (ck && st.steering && (st.kind === 'idle' || (st.kind === 'move' && !st.posture)))
+      turnClip(rig, S, st.steering);
     const bp = J.body.position;
     deltasFromJoints(J, D, has);
     let out = S.out;
@@ -132,6 +137,9 @@ export function makeResolver(av, J, st, hold) {
       moved = true;
     } else {
       let any = false;
+      // Retain the recorded torso and head motion. Use the chair pose for
+      // the lap and legs so the hands and knees fit the same rested thighs.
+      const bench = st.kind==='sit' && st.bench ? smooth(st.sitK) : 0;
       for (let i = 0; i < SLOT_COUNT; i++) {
         own[i] = 0;
         if (!has[i]) continue;
@@ -142,6 +150,10 @@ export function makeResolver(av, J, st, hold) {
         const w = ang > 1e-3 ? smooth(ang / OWN_FULL) : 0;
         if (w > 0) moved = true;
         own[i] = w > force[i] ? w : force[i];
+        if (bench && (i===SLOT.hips || i>=SLOT.upperArmL)) {
+          const arm=i<SLOT.upperLegL && i!==SLOT.hips;
+          own[i]=Math.max(own[i],arm ? smooth(st.sitK*1.9) : bench);
+        }
         if (own[i] > 0) any = true;
       }
       const dx = bp.x - baseBody[0], dy = bp.y - baseBody[1], dz = bp.z - baseBody[2];
@@ -159,6 +171,7 @@ export function makeResolver(av, J, st, hold) {
           // what the game added since its base, laid over the clip…
           _a.fromArray(D, o); _b.fromArray(base, o).conjugate(); _c.fromArray(CD, o);
           _b.premultiply(_a).multiply(_c);
+          if (bench && PALM_DOWN[i] && !force[i]) _a.multiply(PALM_DOWN[i]);
           // …giving way to the game's own angle as the difference grows
           _b.slerp(_a, own[i]).toArray(F, o);
         }

@@ -363,8 +363,7 @@ export function gainAt(vol, x, z, maxDist) {
 // Since 21 Nov 2026 these are PLACED, not just turned down: js/spatialsfx.js
 // pans them to their side, takes the treble off with distance and sends the far
 // ones into the street reverb (the traffic going past, a siren, a crash, a
-// scream). `rate` is a playback rate (the ambulance's two-tone is the police
-// clip played faster).
+// scream). For the moving two-tone siren see ambulance-siren.js.
 export function sfxAt(name, vol, x, z, maxDist = 260, cooldown = 0, rate = 1) {
   if (!ctx || ctx.state !== 'running') return;
   const g = gainAt(vol, x, z, maxDist);
@@ -846,6 +845,14 @@ const ENG_KINDS = {
   octavia: { cyl: 4, alpha: 70, beta: 10, rpmIdle: 780, rpmMax: 6200, vmax: 64,
     exL: 3.6, combG: 0.55, knock: 0.012, turbo: 0, drive: 2.9, pops: 0,
     peak1: 120, peak2: 560, cutLo: 430, cutHi: 4600, vol: 0.22, intake: 0.075 },
+  // Fallback graph runs a 720 degree oscillator. Two rotor events per
+  // revolution give four impulses in this longer period.
+  rx7: { cyl: 4, alpha: 42, beta: 17, rpmIdle: 990, rpmMax: 8800, vmax: 78,
+    exL: 2.45, combG: .47, knock: 0, turbo: .048, drive: 3.9, pops: .6,
+    peak1: 164, peak2: 1180, cutLo: 660, cutHi: 6200, vol: .24, intake: .08 },
+  silvia: { cyl: 4, alpha: 82, beta: 8, rpmIdle: 940, rpmMax: 8000, vmax: 76,
+    exL: 3.42, combG: .57, knock: .012, turbo: .055, drive: 3.75, pops: .85,
+    peak1: 115, peak2: 530, cutLo: 450, cutHi: 4750, vol: .24, intake: .11 },
   picasso: { cyl: 4, alpha: 125, beta: 10, rpmIdle: 790, rpmMax: 4600, vmax: 50,
     exL: 3.85, combG: .56, knock: .06, turbo: .02, drive: 2.5, pops: 0,
     peak1: 118, peak2: 480, cutLo: 400, cutHi: 2700, vol: .219, intake: .05 },
@@ -1354,9 +1361,9 @@ function exhaustPop(t0, level, dest) {
  * The player's own engine. Everything below is per-INSTANCE now (engineStep),
  * because the same synthesis drives the traffic — see engineVoices().
  */
-export function engineSet(speedMS, throttle01) { engineStep(eng, speedMS, throttle01); }
+export function engineSet(speedMS, throttle01, drive, pitch) { engineStep(eng, speedMS, throttle01, drive, pitch); }
 
-function engineStep(eng, speedMS, throttle01) {
+function engineStep(eng, speedMS, throttle01, drive, pitch = 1) {
   if (!eng) return;
   // written ">0 ? … : 0" rather than "<0 ? 0 : …" so a NaN speed (one bad
   // physics frame) clamps to zero instead of poisoning every AudioParam in
@@ -1368,14 +1375,15 @@ function engineStep(eng, speedMS, throttle01) {
   const th = throttle01 > 0 ? (throttle01 > 1 ? 1 : throttle01) : 0;
   const t = ctx.currentTime, tau = ENGINE.tau;
 
-  if (eng.ev) { evSet(eng, v, th, t, tau); return; }
+  if (eng.ev) { evSet(eng, v, th, t, tau, pitch); return; }
 
   // --- pick the gear: hop bands only once v clears the edge by the
   // hysteresis; the do/while lets hard braking drop several gears in one
   // frame. Edges and hysteresis are this kind's, in m/s, from gearbox(). ---
   const edges = eng.gearEdges, hyst = eng.gearHyst;
   let g = eng.gear;
-  if (v > edges[g] + hyst) {
+  if (drive) g = drive.gear;
+  else if (v > edges[g] + hyst) {
     do g++; while (v > edges[g] + hyst);
   } else if (g > 0 && v < edges[g - 1] - hyst) {
     do g--; while (g > 0 && v < edges[g - 1] - hyst);
@@ -1389,10 +1397,10 @@ function engineStep(eng, speedMS, throttle01) {
   // k = m·cyl and gives an odd-cylinder engine its half-orders for free. ---
   const P = eng.P;
   const lo = g > 0 ? edges[g - 1] : 0;
-  let frac = (v - lo) / (edges[g] - lo);
+  let frac = drive ? (drive.rpm - drive.B.idle) / (drive.B.redline - drive.B.idle) : (v - lo) / (edges[g] - lo);
   frac = frac < 0 ? 0 : frac > 1 ? 1 : frac;
   const rpm01 = 0.25 + 0.75 * frac;
-  const f = (P.rpmIdle + (P.rpmMax - P.rpmIdle) * frac) / 120;
+  const f = (drive?.rpm ?? (P.rpmIdle + (P.rpmMax - P.rpmIdle) * frac)) / 120 * pitch;
   // Off the throttle the engine is being turned BY the wheels with no fuel
   // burning: quieter and darker than idle, but with more pipe (see fb below).
   // That combination is the entire "hollow" character of lifting off.
@@ -1402,7 +1410,12 @@ function engineStep(eng, speedMS, throttle01) {
   const vol = P.vol * eng.levelK
     * (0.55 + 0.45 * th + 0.28 * frac * th - 0.12 * over);
 
-  if (g !== eng.gear) {
+  if (drive) {
+    eng.gear = g;
+    eng.osc.frequency.setTargetAtTime(f, t, .018);
+    eng.kOsc.frequency.setTargetAtTime(f, t, .018);
+    eng.out.gain.setTargetAtTime(vol * (drive.cut || drive.shiftT > 0 ? .27 : 1), t, .009);
+  } else if (g !== eng.gear) {
     // --- the shift: glide freq+gain DOWN past the new landing values, then
     // recover, all pre-scheduled so the next ~130 ms plays out untouched.
     // setTargetAtTime always departs from the live value → click-free even if
@@ -1506,7 +1519,7 @@ function duckSpeed(v) {
 // a single reduction gear leaves nothing else to be a function of. th only
 // controls the inverter tone — that one is proportional to TORQUE, which is
 // why you hear it accelerating and not cruising.
-function evSet(eng, v, th, t, tau) {
+function evSet(eng, v, th, t, tau, pitch) {
   // v is m/s straight from the caller now. It used to be reconstructed as
   // s·SPEED_REF from a number main.js had already clamped at 1, so every tone
   // in here — whine, second stage, motor hum, inverter sidebands, the regen
@@ -1514,7 +1527,7 @@ function evSet(eng, v, th, t, tau) {
   // constant for the 120 km/h it still had left. Nothing to reconstruct any
   // more, and no per-kind vmax needed either: an EV's tones are proportional
   // to road speed and to nothing else, which is the whole point of the model.
-  let fw = EV.whineK * v;
+  let fw = EV.whineK * v * pitch;
   fw = fw < EV.whineMin ? EV.whineMin : fw > EV.whineMax ? EV.whineMax : fw;
   const n3 = EV.humK * v;                        // motor rate × 3 pole pairs
   // Regen: lifting off does NOT unload an EV, it loads it the other way — the
@@ -2719,12 +2732,20 @@ function hallEcho(input) {
 
 // Story dialogue and Foley use the same master volume as the rest of the city.
 // `hall` plays it as a station announcement (see hallEcho).
-export function storyRecording(id, {level = 1, phone = false, loop = false, meter = false, hall = false, playRadio, end, missing} = {}) {
+export function storyRecording(id, options) {
+  return playRecording('story/' + id, options);
+}
+
+export function playRecording(name, {level = 1, phone = false, loop = false, meter = false, hall = false,
+  transient = false, playRadio, started, end, missing} = {}) {
   let source, gain, analyser, samples, transmission, stopped = false;
   // `missing` is told when there is nothing to play (no recording on disk, or
   // no sound yet), so a caption can be timed by its length instead.
   if (ctx?.state !== 'running') queueMicrotask(() => { if (!stopped) missing?.(); });
-  else loadBuffer('story/' + id).then(buffer => {
+  else loadBuffer(name).then(buffer => {
+    // A long run of one-off dialogue should not keep every decoded line
+    // in the city cache. The active source keeps its own reference.
+    if (transient && buffers.get(name) === buffer) buffers.delete(name);
     if (!buffer && !stopped) missing?.();
     if (!buffer || stopped) return;
     // Radio has its own mix level and switch sounds. Keep the same cache,
@@ -2757,6 +2778,7 @@ export function storyRecording(id, {level = 1, phone = false, loop = false, mete
     gain.connect(storyBus());
     source.onended = () => { gain.disconnect(); if (!stopped) end?.(); };
     source.start();
+    started?.(ctx, buffer.duration);
   });
   return { intensity() {
     if(stopped || !analyser) return 0;

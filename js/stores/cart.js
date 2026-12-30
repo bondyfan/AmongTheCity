@@ -52,7 +52,11 @@ export class Bag {
       for (const [id, n] of Object.entries(raw)) if (goodById(id) && n > 0) this.items.set(id, Math.min(99, n | 0));
     } catch { /* an unreadable bag is an empty bag */ }
   }
-  save() { try { this.store?.setItem(this.key, JSON.stringify(Object.fromEntries(this.items))); } catch { /* full or private */ } }
+  full(id) { return (this.items.get(id) ?? 0) >= 99; }
+  save() {
+    try { this.store?.setItem(this.key, JSON.stringify(Object.fromEntries(this.items))); return true; }
+    catch { return false; }
+  }
   /** Everything a paid cart held that is worth keeping (food and drink). */
   takeAll(lines) {
     let kept = 0;

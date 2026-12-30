@@ -11,10 +11,15 @@ const {Police}=await import('../js/police.js');
 const {Ambulance}=await import('../js/ambulance.js');
 const {bodyGap}=await import('../js/traffic-clearance.js');
 const {giveWay,responsePlan,endResponse}=await import('../js/emergency-lane.js');
+const {playerSiren}=await import('../js/player-siren.js');
 
 function road(w,p) { return {w,p,d:1,v:50,t:'primary'}; }
-function rig(w=7,junction=false) {
+function rig(w=7,junction=false,motorway=false) {
   const roads=[road(w,[[0,230],[0,-250]])];
+  if (motorway) {
+    Object.assign(roads[0],{t:'motorway',ow:1,ln:2,v:100});
+    roads.push({...roads[0],p:[[15,-250],[15,230]]});
+  }
   if (junction) roads.push(road(7,[[-160,0],[210,0]]));
   const scene=new Scene(),vehicles=stubVehicles(),add=vehicles.add;
   vehicles.add=function(kind,...args) {
@@ -32,7 +37,7 @@ function rig(w=7,junction=false) {
   const pol=new Police({traffic:t,scene,vehicles,wanted:{stars:()=>0}});
   t.clock=a.clock=pol.clock=()=>now;
   t.maxCars=0;t._simT=now;t._scanT=Infinity;t.actors=[];a._ambientAt=Infinity;
-  function put(z,v=0,edge=e) {
+  function put(z,v=0,edge=e,lane=1) {
     const startS=edge.fdx>.99 ? z-edge.a.x : (z-edge.a.z)/edge.fdz;
     const route=[{e:edge,base:-startS,turnIn:0,turnOut:0}];
     const nx=edge.b.out.find(o=>o.fdx*edge.ldx+o.fdz*edge.ldz>.99);
@@ -40,6 +45,7 @@ function rig(w=7,junction=false) {
     for (const l of route) l.e.sig=null;
     const p=t._fixed({key:'case'+t.cars.size,kind:'octavia',seed:t.cars.size+1,t0:now,tEnd:now+120,vK:1,
       route,startS,len:edge.len-startS+(nx?.len ?? 0),stops:[]});
+    p.ln=p.lnF=lane;
     p.stops=null;
     if (!v) p.nwait=60;
     t._nomTo(p,now);
@@ -231,6 +237,136 @@ test('no blue-light response on parallel edges, another deck, or after cancellat
   endResponse(t,car);
   p.refuge=null;
   assert.ok(!giveWay(t,p,.05));
+});
+
+test('a stolen ambulance toggles once per hold and only the original driver can finish a press',()=>{
+  const {a,t,medic}=rig();
+  const car=medic().car;
+  assert.ok(a.reserve(car,true) && a.steal(car));
+  assert.equal(car.rescue,false);
+  assert.equal(car.service,'ambulance');
+  let driver=car, ready=true, heard=null, honks=0;
+  const siren=playerSiren({driver:()=>driver,ready:()=>ready,honk:c=>{assert.equal(c,car);honks++;},
+    warning:{update(u,d){heard=u.car;assert.equal(d,0);},stop(){heard=null;}}});
+  const key={},touch={};
+  siren.press(t,key,0);
+  siren.release(key,110);
+  assert.equal(honks,1);
+  assert.equal(car.siren,false);
+  siren.press(t,touch,150);
+  siren.release(key,300);
+  siren.step(.05,749);
+  assert.equal(car.siren,false);
+  siren.step(.05,750);
+  assert.ok(car.siren && t._sirens.has(car) && t.responses.has(car) && heard===car);
+  t._tickSirens(0);
+  assert.equal(car._cop.st,1);
+  t._tickSirens(.25);
+  assert.equal(car._cop.st,2);
+  siren.step(.05,2800);
+  siren.release(touch,2900);
+  assert.ok(car.siren);
+  assert.equal(honks,1);
+  siren.press(t,touch,3000);
+  siren.release(touch,3050);
+  assert.equal(honks,2);
+  assert.ok(car.siren);
+  siren.press(t,key,3100);
+  siren.release(key,3700);
+  assert.ok(!car.siren && !t.responses.has(car) && !t._sirens.has(car) && !heard);
+  assert.equal(car._cop.st,0);
+  siren.press(t,touch,4000);
+  siren.release(touch,4100,true);
+  siren.press(t,key,4200);
+  ready=false;
+  siren.step(.05,4900);
+  ready=true;
+  siren.release(key,5000);
+  assert.equal(car.siren,false);
+  siren.press(t,key,5100);
+  driver={...car};
+  siren.release(key,5900);
+  assert.ok(!car.siren && !driver.siren);
+  driver=car;
+  siren.press(t,key,6000);
+  siren.step(.05,6600);
+  assert.ok(car.siren && t.responses.has(car));
+  driver=null;
+  siren.step(.05,6700);
+  assert.ok(!car.siren && !t.responses.has(car) && !heard);
+  assert.equal(honks,2);
+});
+
+test('player priority follows the actual turn, clearing the old road, reverse and off-road',()=>{
+  const {a,t,medic,e,end}=rig(7,true);
+  const car=medic(32).car;
+  assert.ok(a.steal(car));
+  const siren=playerSiren({driver:()=>car,ready:()=>true});
+  siren.press(t,'H',0);
+  siren.step(.05,610);
+  const path=()=>t.responses.get(car)?.route.map(l=>l.e);
+  assert.deepEqual(path(),[e,end]);
+  Object.assign(car,{x:6,z:0,heading:-Math.PI/2,speed:5});
+  siren.step(.05);
+  assert.deepEqual(path(),[e.b.out.find(o=>o.fdx>.99)]);
+  car.speed=-3;
+  siren.step(.05);
+  assert.ok(car.siren && !path());
+  Object.assign(car,{x:35,z:22,speed:5});
+  siren.step(.05);
+  assert.ok(car.siren && !path());
+  siren.stop();
+  assert.equal(car.siren,false);
+});
+
+test('player drives between two yielding queues, both return once the rear clears',()=>{
+  const {a,t,medic,put,tick,e}=rig(7);
+  const queue=[];
+  for (const edge of [e,e.twin]) for (const z of [30,39,48]) {
+    const p=put(z,0,edge);
+    queue.push({p,x:p.sx});
+  }
+  const car=medic(85).car;
+  assert.ok(a.steal(car));
+  Object.assign(car,{x:0,speed:7});
+  t.actors=[car];
+  const siren=playerSiren({driver:()=>car,ready:()=>true});
+  siren.press(t,'H',0);
+  let open=false,min=Infinity;
+  for (let i=0;i<380;i++) {
+    car.z-=car.speed*.05;
+    siren.step(.05,600+50*i);
+    tick();
+    open ||= queue.every(({p,x})=>p.refuge?.out && Math.abs(p.sx)>Math.abs(x)+.5);
+    for (const {p} of queue)
+      min=Math.min(min,bodyGap(car.x,car.z,car.heading,car.len,car.wid,p.sx,p.sz,p.sh,p.body.len,p.body.wid));
+  }
+  assert.ok(open && min>.14,'queues opened='+open+', minimum gap='+min);
+  assert.ok(car.siren && queue.every(({p,x})=>!p.refuge && Math.abs(p.sx-x)<.07));
+  siren.stop();
+});
+
+test('a player siren opens a motorway corridor in the direction of travel only',()=>{
+  const {a,t,put,tick,e}=rig(11,false,true);
+  const other=t.edges.find(edge=>edge.fdz>.99);
+  const left=put(48,17,e,0), right=put(35,17), opposite=put(15,17,other);
+  const van=a._van(0,104,0);
+  Object.assign(van,{speed:25,y:0,rescue:false});
+  const siren=playerSiren({driver:()=>van,ready:()=>true});
+  siren.press(t,'H',0);
+  for (let i=0;i<60;i++) {
+    van.z-=van.speed*.05;
+    siren.step(.05,600+50*i);
+    tick();
+    assert.equal(opposite.emergencyOffset,0);
+  }
+  assert.ok(left.sx < -2.25 && right.sx > 2.25, JSON.stringify([left.sx,right.sx]));
+  assert.deepEqual([left.car.blink,right.car.blink],[-1,1]);
+  assert.deepEqual([left.ln,right.ln],[0,1]);
+  siren.stop();
+  for (let i=0;i<75;i++) tick();
+  assert.deepEqual([left.emergencyOffset,right.emergencyOffset],[0,0]);
+  assert.ok(Math.abs(left.sx+1.875)<.16 && Math.abs(right.sx-1.875)<.16);
 });
 
 test('a ninety-degree ambulance turn has continuous motion and a planned stop',()=>{

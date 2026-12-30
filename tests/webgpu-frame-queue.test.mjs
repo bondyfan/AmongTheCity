@@ -47,6 +47,7 @@ function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false,cove
   Object.assign(graphics,{backend,active:'webgpu',inWorld:true});
   const no=()=>false;
   const env={
+    ignitionKey:{check:no},streetDispatch:null,
     nativeDisplay,graphics,performance:{now:()=>now},document:{hidden,body:{classList:{contains:no}}},
     clock:{getDelta(){const dt=(now-previous)/1000;previous=now;return dt;}},
     setInterval(fn,ms){assert.equal(ms,66);interval=fn;},

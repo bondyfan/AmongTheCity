@@ -77,6 +77,8 @@ function position(sys,p,arc,lane,ground=true) {
   return q;
 }
 
+export { position as escapePosition };
+
 function trafficAt(sys,q) {
   if (sys.playerCar && sys._overCar(sys.playerCar,q.x,q.z,q.y)) return true;
   const moving=sys._useGrid ? sys._movingCars.at(q) : sys.cars;
@@ -143,6 +145,8 @@ export function hearGunfire(sys,shot) {
   if (seen.has(shot.id)) return;
   if (seen.size>=128) seen.delete(seen.values().next().value);
   seen.add(shot.id);
+  sys.reactions?.event('shot',shot.x,shot.z,30,shot.y);
+  if (radius(shot,shot.end)>13) sys.reactions?.event('shot',shot.end.x,shot.end.z,7,shot.end.y);
   for (const p of sys.peds) {
     if (!available(p)) continue;
     const old=p.fright;
@@ -239,7 +243,7 @@ export function stepFright(sys,p,dt,wt) {
       // m.arc is a signed offset, not the distance along the entire walk.
       p.fright={...m.fright};
       arc=Math.max(p.fLo,Math.min(p.fSpan,sys._arcAt(s,m.time).arc+m.arc));
-      p.x=m.x; p.z=m.z; p.heading=m.h; p.gy=sys._gy(p.x,p.z);
+      p.x=m.x; p.z=m.z; p.gy=sys._gy(p.x,p.z);
       since=m.time;
     }
   }
@@ -275,10 +279,14 @@ export function stepFright(sys,p,dt,wt) {
   else p.rush=arc-a.arc;
   if (moving && f.left>0) {
     const look=position(sys,p,Math.max(p.fLo,Math.min(p.fSpan,arc+.6*f.dir)),f.lane,false);
-    sys._face(p,look.dx*f.dir*f.lane,look.dz*f.dir*f.lane,dt);
+    sys._face(p,look.dx*f.dir*f.lane,look.dz*f.dir*f.lane,dt,moved>0);
+  } else {
+    const h=m?.fright && p.frightSample===m ? m.h : p.heading;
+    sys._face(p,-Math.sin(h),-Math.cos(h),dt,false);
   }
   p.stride.at=wt;
   p.speed=elapsed>0 ? moved/elapsed : moving && f.left>0 ? m?.v ?? p.speed : 0;
+  p.pace=p.speed;
   if (p.speed>0) {
     p.shelterAt=null;
     if (p.pose) { p.pose=0; p.standPose(); }

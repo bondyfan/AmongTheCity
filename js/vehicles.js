@@ -4,6 +4,8 @@ import { profiles, localPaint } from './mahe/fleet.js';
 import { fleetIndex } from './transit/fleet.js';
 import { printBus, sweepPrints } from './transit/film.js';
 import { picasso, citroenBadge } from './picasso.js';
+import { rx7, mazdaBadge, mazdaOvals, mountRX7Lights, moveRX7Lights } from './rx7.js';
+import { silvia, nissanBadge } from './silvia.js';
 import { golf4, volkswagenBadge } from './golf4.js';
 // ---- Vehicles: the cars + arcade drive physics (v6: real sheet metal) ----
 // Cars are the city's second citizens: traffic.js marches a swarm of them
@@ -47,11 +49,14 @@ import { golf4, volkswagenBadge } from './golf4.js';
 import * as THREE from 'three';
 import { climate } from './climate.js';
 import { serviceBrake, lockedRear, stabilityBrake, weatherGrip, cornerDriveLimit } from './carcontrol.js';
+import { driftStep, driftYaw, resetDrift } from './drift.js';
+import { trackStep } from './armour-drive.js';
 import { CAR, CAR_COLORS, LAYER_Y } from './config.js';
 import { dentCar, dentFromWork, impactContact, finishContacts, crushImpact } from './crumple.js';
 import { enginePowerLoss } from './drive-damage.js';
 export { dentCar };
-import { flatDrag } from './flat-tyres.js';
+import { axleGrip, flatDrag } from './flat-tyres.js';
+import { RimSparks } from './rim-sparks.js';
 import { clearVehicleCracks } from './vehicle-panes.js';
 import { updateFlats } from './shot-car.js';
 import { detailMat, headMat, tailMat, brakeMat, carNight, makeContactShadows, U as carUniforms } from './carpaint.js';
@@ -72,7 +77,8 @@ import { setCabinLookup } from './carglass.js';
 import { hookScene, setCarInstancing, carInstancingOn, carInstanceStats } from './carinstances.js';
 import { attachTrailer, updateTrailer, updateBlink } from './semitrailer.js';   // round 8: the articulated lorry, indicators
 import { tyreContact } from './wheelshade.js';
-import { beginDrive, coastInAir, suspension } from './car-flight.js';
+import { beginDrive, coastInAir, settleLanding, suspension } from './car-flight.js';
+import { playLanding, warmLanding } from './car-landing-sfx.js';
 import { startCarTerrain, carTerrain, ridePlane, endCarTerrain } from './car-terrain.js';
 import { rainDrag } from './rain-drag.js';
 import { pitchOf } from './roadpose.js';
@@ -161,7 +167,8 @@ function drawBadge(brand) {
   x.scale(2, 2);
   const disc = (r, col) => { x.beginPath(); x.arc(c, c, r, 0, Math.PI * 2); x.fillStyle = col; x.fill(); };
   const ring = (r, w, col) => { x.beginPath(); x.arc(c, c, r, 0, Math.PI * 2); x.lineWidth = w; x.strokeStyle = col; x.stroke(); };
-  if (brand === 'skoda') {
+  if (brand === 'mazda') mazdaBadge(x);
+  else if (brand === 'skoda') {
     // The okřídlený šíp — and it is a SILHOUETTE, not line art. One solid wing
     // fills the upper two thirds: a lobe on the right, three feathers fanning
     // up-LEFT, the feathers being slits CUT INTO the mass. It sits on an arrow
@@ -209,6 +216,8 @@ function drawBadge(brand) {
     x.beginPath(); x.moveTo(47.5, 49.0); x.quadraticCurveTo(37, 42, 22.5, 35.5); x.stroke();
   } else if (brand === 'citroen') {
     citroenBadge(x);
+  } else if (brand === 'nissan') {
+    nissanBadge(x, disc, ring);
   } else if (brand === 'vw') {
     volkswagenBadge(x, disc, ring);
   } else if (brand === 'bmw') {
@@ -580,6 +589,8 @@ export const CAR_KINDS = ['octavia', 'fabia', 'bmw', 'mercedes', 'tesla', 'van',
 // door into this module, so an old save gets an Octavia, not a crash.
 // Owned and remote cars can be any retail model. Regional spawn pools stay local.
 Object.assign(KIND, profiles);
+KIND.rx7 = rx7;
+KIND.silvia = silvia;
 export const VEHICLE_KINDS = Object.freeze(Object.keys(KIND));
 if (MAHE) CAR_KINDS.push(...Object.keys(profiles));
 const ALIAS = { sedan: 'octavia', hatch: 'fabia', kombi: 'octavia', suv: 'bmw' };
@@ -610,7 +621,9 @@ export function normalizeKind(k) {
 // engine trim the accel curve would immediately contradict (this Octavia
 // pulls 0–100 in 5.7 s, which no badge on a real one would justify).
 const CAR_LABELS = {
+  rx7: ['Mazda RX-7 FD', '13B Turbo · dva rotory · šest rychlostí · zadokolka na drift'],
   picasso: ['Citroën Grand C4 Picasso', '2009 · 1.6 HDi · sedmimístné MPV · předokolka'],
+  silvia: ['Nissan Silvia S15 Spec-R', '2.0 Turbo · šest rychlostí · zadokolka na drift'],
   golf4:    ['Volkswagen Golf IV', '2002 · 1.6 · pětidveřový hatchback · předokolka'],
   octaviaCombi: ['Škoda Octavia Combi', 'kombi · předokolka'],
   octavia:  ['Škoda Octavia', 'liftback · předokolka'],
@@ -781,7 +794,7 @@ function pacejka(alpha) {
  * terms below. Getting that pair backwards is the classic way to build a car
  * that accelerates out of corners for free.
  */
-function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
+function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb), grade = 0, drift = null) {
   if (car.air) return coastInAir(car,dt);
   const L = car.len * WHEELBASE;
   const a = L * CG_FRONT, b = L - a;
@@ -793,19 +806,22 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
   const soil = car._ride;
   const base = (1 - MU_OFF * (car.offroad ?? 0)) * weatherGrip(climate);
   const surface = base * (1 - .24 * (soil?.mud ?? 0));
-  const dryGrip = G * clamp(K.grip / MU_REF, MU_MIN, MU_MAX);
+  const dryGrip = G * clamp((drift ? drift.grip : K.grip) / MU_REF, MU_MIN, MU_MAX);
   const grip = dryGrip * surface;
   // Keep the existing mean loss on a meadow. On a split surface shift
   // a bounded part of that loss to the axle actually on the verge.
   const bias = .08 * (soil?.bias ?? 0);
-  const gripF = dryGrip * base * (1 - .24 * (soil?.front ?? 0) - bias);
-  const gripR = dryGrip * base * (1 - .24 * (soil?.rear ?? 0) + bias);
-  const esp = stabilityBrake(car, L, vx, vy, r, grip, hb);
+  const tyreF = car.flats ? axleGrip(car.flats,true,vx) : 1;
+  const tyreR = car.flats ? axleGrip(car.flats,false,vx) : 1;
+  const gripF = dryGrip * base * (1 - .24 * (soil?.front ?? 0) - bias) * tyreF;
+  const gripR = dryGrip * base * (1 - .24 * (soil?.rear ?? 0) + bias) * tyreR;
+  const esp = drift ? 0 : stabilityBrake(car, L, vx, vy, r, grip, hb);
   if (esp) car.espActive = car._espBrake = true;
   const cut = Math.min(1, Math.abs(esp) / (0.18 * grip));
   const direction = Math.sign(vx);
   const transfer = (K.cgH ?? CG_H) / (L * G);
-  const service = foot * surface * Math.min(CAR.brake * (K.brakeK ?? 1), 0.82 * dryGrip);
+  const brakeGrip = .4+.38*tyreF+.22*tyreR;
+  const service = foot * surface * Math.min(CAR.brake * (K.brakeK ?? 1), 0.82 * dryGrip) * brakeGrip;
   const rear = hb ? lockedRear(gripR, a / L, transfer, direction) : 0;
   // Arcade assist shortens the stop without unloading the rear axle or
   // spending all the front grip. Space still locks the rear. Take the
@@ -889,9 +905,10 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
   const fr = -capR * latR * pacejka(Math.atan(vlr / vxs));   // rear, along R
   const ff = fw * cd;                     // the front's component along R
   // −fw·sd is cornering drag: a steered tyre pushing sideways also pushes back.
-  const aLong = ax + coast - fw * sd;
+  const aLong = ax + coast - fw * sd + grade;
   const aLat = ff + fr;
-  const rdot = (-a * ff + b * fr + esp * (car.wid ?? CAR.wid) * 0.42) / kz2;
+  let rdot = (-a * ff + b * fr + esp * (car.wid ?? CAR.wid) * 0.42) / kz2;
+  if (drift) rdot = driftYaw(drift, r, rdot, aLong, aLat);
 
   vx += (aLong - vy * r) * dt;
   // Dissipation alone cannot drive through zero. A broadside slide may
@@ -1133,6 +1150,7 @@ function plateGeo(K, S) {
   return mergeDecals(list);
 }
 function badgeGeo(K, S, style) {
+  if (K === rx7) return mazdaOvals(S);
   if (!K.brand) return null;
   const list = [];
   for (const rear of [false, true]) {
@@ -1225,6 +1243,7 @@ export function makeCarMesh(colorHex, kind = 'octavia', look = 0, exterior = nul
   const decal = decalTexFor(kind, colorHex, look);
   group.userData.registration = decal.userData.registration;
   const dress = dressCar({ g, K, kind, hex: colorHex, look, decal, near, far, wheels });
+  if (K === rx7) mountRX7Lights(near, dress, g.shape);
   if (fleet>=0) dress.hulls.push(printBus(group,body,g.shape,fleet));
   // dentCar crumples these: the merged body is one mesh, every draped layer
   // in it, so a pushed-in nose takes its grille and headlamps with it
@@ -1366,6 +1385,7 @@ export class Vehicles {
   }
 
   remove(car) {
+    car.armourDrive?.release(car);
     if (car.glassMarks) clearVehicleCracks(car);
     this.cars.delete(car);
     this.scene.remove(car.mesh);         // geometry + materials are shared: keep them
@@ -1404,8 +1424,10 @@ export class Vehicles {
     const night = carUniforms.uCarNight.value;
     if (night && want && !this._rear && this.scene?.add) this._rear = new RearSpill(this.scene);
     this._rear?.begin(night,fo);
+    let flatsInView = false;
     for (const car of this.cars) {
       const m = car.mesh;
+      if (car.armourDrive && !car.pursuit) car.armourDrive.step(car,dt);
       // Parked cars have no motion step between hits. Once the push has
       // stopped moving the car, don't store its impulse for the next driver.
       const kick = car._parkKick;
@@ -1496,11 +1518,14 @@ export class Vehicles {
       const cabin = m.userData.cabin?.userData;
       if (cabin) turnWheel(cabin, car.steer);
       const spin = car.speed * dt / m.userData.wheelR;
+      const rearSpin = car.driftPower
+        ? spin + car.driftPower * (car.vGround - car.speed + 9) * dt / m.userData.wheelR
+        : spin;
       for (let i = 0; i < 4; i++) {
         const r = car.wheels[i].rotation;
         // forward (−z) travel spins the axle negative; wrap so the angle
         // never drifts into float-precision territory on long drives
-        const roll = i < 2 || !car._bLive || !car._hbPrev ? (r.x - spin) % (Math.PI * 2) : r.x;
+        const roll = i >= 2 && car._bLive && car._hbPrev ? r.x : (r.x - (i < 2 ? spin : rearSpin)) % (Math.PI * 2);
         const steer = (i<2 ? -car.steer : 0)+(car.crush?.toe[i] ?? 0);
         // Both components feed the same quaternion. Skip stationary wheels.
         if (r.x !== roll || r.y !== steer) r.set(roll, steer, r.z);
@@ -1520,6 +1545,14 @@ export class Vehicles {
         car._roll += (clamp(car.steer * car.speed * 0.004, -0.05, 0.05) - car._roll) * k;
         car._pitch += (clamp(car._acc * 0.008, -0.05, 0.05) - car._pitch) * k;
         if (car._heave) car._heave *= 1 - k;
+        if (car._landing) settleLanding(car, dt);
+      }
+      if (sprung || car.air) warmLanding();
+      // Consume the same contact once, even with particles switched off.
+      const touchdown = car._thump;
+      if (touchdown) {
+        car._thump = 0;
+        playLanding(car, touchdown, climate, car.mass ?? kindOf(car.kind).mass);
       }
       // ---- smoke ----
       // Three plumes off the shared dust pool (main wires vehicles.dust):
@@ -1558,11 +1591,8 @@ export class Vehicles {
           }
         } else car._tsT = 0;
         // ---- landing ----
-        // suspension() sets _thump on the frame the wheels come back down. All
-        // four corners shove dust, the tyres bark, and a really hard arrival
-        // (the springs bottoming out) adds the crunch of the floorpan.
-        if (car._thump) {
-          const t = car._thump; car._thump = 0;
+        if (touchdown) {
+          const t = touchdown;
           const fx3 = -Math.sin(car.heading), fz3 = -Math.cos(car.heading);
           const rx3 = -fz3, rz3 = fx3;
           if (dry > 0) for (const [a, b2] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
@@ -1572,8 +1602,6 @@ export class Vehicles {
               0.2 + t * 0.3, 1.0 + t, 0.9, 0.4 * dry, 0xa9a196,
               rx3 * b2 * 1.4, 0.9 + t, rz3 * b2 * 1.4);
           }
-          sfxAt('tyre_touchdown', 0.35 + t * 0.5, car.x, car.z, 90);
-          if (t > 0.7) crash(t * 0.45);
         }
         car._smokeT = (car._smokeT ?? 0) - dt;
         if (car._smokeT <= 0) {
@@ -1618,10 +1646,11 @@ export class Vehicles {
       // keeps a car stopped at a light, or just left by the player, from
       // blinking out for a frame.
       if (m.userData.carState) {
-        if (car.ai || car.police || car.rescue || sprung || car._litT === Infinity
+        if (car.ai || (car.police && !car.stationPatrol) || car.rescue || sprung || car._litT === Infinity
           || Math.abs(car.speed) > 0.3) car._litT = Math.max(car._litT ?? 0, 2);
         else if (car._litT > 0) car._litT -= dt;
         setCarState(m, car._litT > 0, braking);
+        if (m.userData.carState.rx7Lights) moveRX7Lights(m.userData.carState, dt);
       }
       // ---- contact shadow ----
       // Rides the car's own matrix (so it lies along the hill with the car),
@@ -1647,7 +1676,13 @@ export class Vehicles {
       b.position.y = -0.055 * dmgK - 0.14 * (car._sag ?? 0) + (car._heave ?? 0);
       b.rotation.z = car._roll + (car._crushR ?? 0);  // +z roll lifts the right flank
       b.rotation.x = car._pitch;         // +x pitch lifts the nose
-      if (car.flats) updateFlats(car,b);
+      if (car.flats) {
+        updateFlats(car,b);
+        if (m.visible && this.world && this.scene) {
+          flatsInView = true;
+          (this._rims ??= new RimSparks(this.scene)).emit(car,this.world,dt,fo);
+        }
+      }
       if (car._tr) updateTrailer(car, dt);
       if (car.blink || car._bl) updateBlink(car);
       if (night) this._rear?.add(m,car);
@@ -1658,6 +1693,13 @@ export class Vehicles {
       nb = this._nb;
     }
     this._rear?.finish();
+    if (this._rims) {
+      this._rims.step(dt);
+      if (!flatsInView && !this._rims.count) {
+        this._rims.dispose();
+        this._rims = null;
+      }
+    }
     if (blobs) {
       blobs.count = nb;
       blobs.instanceMatrix.needsUpdate = true;
@@ -1799,6 +1841,7 @@ function carCarPass(car, others, world) {
       const first = crushImpact(car,hit,mA,lost*wA,car.x+ax,car.z+az,nx,nz,Math.abs(nx*rx+nz*rz)>.71,.22);
       crushImpact(o,hit.partner ??= {work:0},mB,lost*wB,o.x+bx,o.z+bz,-nx,-nz,Math.abs(rightB)>.71,.22);
       if (first) {
+        if (o.stationPatrol && !o.unlocked && !o.owned) world.onStationImpact?.(car,o);
         crash(Math.min(1,closing/18));
         if (closing > 6) world.crashDebris?.(
           car.x+ax, car.y, car.z+az, car.color, Math.min(8, 2 + closing | 0), closing * .5);
@@ -1882,7 +1925,7 @@ function fencePass(car,world,K) {
 const _wallOpts = { y: 0, wholeCarBarriers: true, vehiclePairs: _pairs };
 const _barrier = {};
 function wallPass(car, world, flex) {
-  _wallOpts.profile = kindOf(car.kind); // overhead clearance at the Palác entrance
+  _wallOpts.profile = kindOf(car.armourKind ? 'truck' : car.kind); // overhead clearance at the Palác entrance
   _wallOpts.waterEntry = car.seats?.[0]?.inCar === car;
   const h = car.heading;
   const fx = -Math.sin(h), fz = -Math.cos(h);
@@ -1983,7 +2026,7 @@ function wallPass(car, world, flex) {
   if (flex && nx*flex.nx+nz*flex.nz>.97 && Math.abs(impact-flex.closing)<.3) {
     noteImpact(car,impact,nx,nz,vwx,vwz,'fence');
     if (impact>HIT_DMG_V) {
-      const mass=kindOf(car.kind).mass;
+      const mass=car.mass ?? kindOf(car.kind).mass;
       yieldingDent(car,mass,.5*mass*jn*impact*(1-e),impact,car.x+ax,car.z+az,nx,nz,contact);
     }
     return;
@@ -2054,10 +2097,18 @@ function bodyStep(car, dt, world, mass) {
   const w2 = BODY_W * BODY_W, c = 2 * BODY_Z * BODY_W;
   const hw2 = HEAVE_W * HEAVE_W, hc = 2 * HEAVE_Z * HEAVE_W;
   for (let i = 0; i < n; i++) {
-    if (ride) ridePlane(ride, 1 - (i + 1) / n);
-    rv += (w2 * (tR + (ride?.roll ?? 0) - r) - c * rv) * h; r += rv * h;
-    pv += (w2 * (tP + (ride?.pitch ?? 0) - p) - c * pv) * h; p += pv * h;
-    yv += (hw2 * ((ride?.y ?? 0) - y) - hc * yv) * h; y += yv * h;
+    if (ride) ridePlane(ride, 1 - (i + 1) / n, h);
+    rv += (w2 * (tR + (ride?.roll ?? 0) - r) - c * rv) * h;
+    pv += (w2 * (tP + (ride?.pitch ?? 0) - p) - c * pv) * h;
+    yv += (hw2 * ((ride?.y ?? 0) - y) - hc * yv) * h;
+    if (ride) {
+      // Damp relative to the moving hubs. Their displacement over this
+      // substep already integrates velocity, including a short one-wheel hit.
+      rv += c * ride.rollStep;
+      pv += c * ride.pitchStep;
+      yv += hc * ride.heaveStep;
+    }
+    r += rv * h; p += pv * h; y += yv * h;
   }
   car._bRoll = clamp(r, -ROLL_MAX * 1.4, ROLL_MAX * 1.4); car._bRollV = rv;
   car._bPitch = clamp(p, -PITCH_MAX * 1.4, PITCH_MAX * 1.4); car._bPitchV = pv;
@@ -2070,7 +2121,8 @@ export function driveStep(car, ctl, dt, world, others) {
   dt = Math.min(dt, 1 / 20);             // tab-return dt spikes must not teleport us
   beginDrive(car, world);
   startCarTerrain(car, world);
-  const K = kindOf(car.kind);            // alias-safe: an old save may still say 'sedan'
+  const K = car.armourDrive ?? kindOf(car.kind);
+  const tracked = car.armourKind === 'tank';
 
   const steer = clamp(ctl.steer ?? 0, -1, 1);
   // ---- the tyre model, on its own clock ----
@@ -2080,13 +2132,22 @@ export function driveStep(car, ctl, dt, world, others) {
   // at SUB_DT regardless of what the frame is doing. Everything in tyreStep is
   // arithmetic on scalars.
   const pedal = Math.abs(ctl.gas) > 0.01 ? clamp(ctl.gas, -1, 1) : 0;
-  const hb = !!ctl.brake;
-  const foot = serviceBrake(car, pedal, hb, ctl.both);
+  const lever = !!ctl.brake;
+  let hb = lever;
+  const foot = ctl.freeBrake ?? serviceBrake(car, pedal, hb, ctl.both);
+  const driftCar = car.kind === 'silvia' || car.kind === 'rx7';
+  const assist = driftCar && !tracked && !car.ai && !car.proxy && ctl.freeBrake == null;
+  if (car._drift && !assist) resetDrift(car);
+  if (driftCar && !car._drift) car.driftPower = 0;
+  const pull = assist && pedal > .25 && Math.abs(steer) > .14;
+  // Only an unattended car gets the grade term. The suspension has already
+  // chosen its road deck and rejected drops beyond the end of a bridge.
+  const grade = ctl.freeBrake == null ? 0 : -G * Math.sin(car._gp ?? 0);
   car._serviceBrake = foot;
   car.espActive = false;
   car._espBrake = false;
   // Cut power only. Even a wreck, a dry tank or an unwired car can stop.
-  const gas = foot || hb || car.hotwire || car.damage >= 1 || car.ignition === 'off' || car.ignition === 'cranking' ? 0
+  const gas = foot || (hb && !pull) || car.hotwire || car.damage >= 1 || car.ignition === 'off' || car.ignition === 'cranking' ? 0
     : ctl.throttle ? ctl.throttle(car, pedal) : pedal;
   car.impactV = 0; car.impactCos = 0; car.impactWith = null;
   // ---- …and the collisions on theirs ----
@@ -2104,6 +2165,18 @@ export function driveStep(car, ctl, dt, world, others) {
   for (let c = 0; c < nCol; c++) {
     const driveGas = gas * (1 - enginePowerLoss(car));
     for (let i = 0; i < nSub; i++) {
+      if (tracked && !car.air) {
+        trackStep(car,driveGas,steer,hb ? 1 : foot,sdt,grade,weatherGrip(climate));
+        continue;
+      }
+      if (assist && (lever || car._drift)) {
+        const drift = driftStep(car, K, driveGas, steer, lever, sdt, weatherGrip(climate));
+        hb = drift ? drift.locked : lever;
+        if (drift) {
+          tyreStep(car, K, drift.gas, hb, sdt, foot, grade, drift);
+          continue;
+        }
+      }
       // Wind the wheel on the tyre clock so a long frame cannot start a
       // bend at full lock. Lock uses km/h, response uses m/s. Unwind fast.
       const speed = Math.abs(car.speed);
@@ -2111,10 +2184,12 @@ export function driveStep(car, ctl, dt, world, others) {
       const target = steer * CAR.steerMax / (1 + CAR.steerSpeedK * speed * 3.6);
       const winding = Math.abs(target) > Math.abs(car.steer) && target * car.steer >= 0;
       const rate = winding ? STEER_ON / (1 + speed * STEER_SLOW) : STEER_BACK;
-      car.steer += (target - car.steer) * rate * sdt;
-      tyreStep(car, K, driveGas, hb, sdt, foot);
+      // Hold the takeoff angle. Airborne input must not wind up steering
+      // for the first grounded step, even if released just before landing.
+      if (!car.air) car.steer += (target - car.steer) * rate * sdt;
+      tyreStep(car, K, driveGas, hb, sdt, foot, grade);
     }
-    if (car.flats && !car.air) flatDrag(car,car.flats,cdt);
+    if (!tracked && car.flats && !car.air) flatDrag(car,car.flats,cdt);
     if (others) carCarPass(car, others, world);
     polePass(car, world);
     const flex=fencePass(car,world,K);
@@ -2123,6 +2198,7 @@ export function driveStep(car, ctl, dt, world, others) {
     _wallOpts.ignoreVehicle=null;
     _pairs.clear();
     finishContacts(car,cdt);
+    if (car._drift && car.impactV > 4) resetDrift(car);
   }
   bodyStep(car, dt, world, car.mass ?? K.mass);
   if ((car._chipCd ?? 0) > 0) car._chipCd -= dt;
@@ -2207,7 +2283,7 @@ export function driveStep(car, ctl, dt, world, others) {
       const drag = (0.3 + v * v * 0.0054) * k + (.78 + .038 * v) * sink;
       car.speed -= Math.sign(car.speed) * Math.min(v, drag * dt);
     }
-    endCarTerrain(car, world, K, K.driveRear ?? DRIVE_REAR, gas, hb, foot, dt);
+    endCarTerrain(car, world, K, K.driveRear ?? DRIVE_REAR, hb ? 0 : gas, hb, foot, dt);
   } else {
     suspension(car, world.heightAt(car.x, car.z), dt, world);
   }
@@ -2232,6 +2308,8 @@ const PASS_CD = 5;           // s between one car's own pass-bys
 // seat by writing itself into the slot — see player.boardVehicle() and the
 // registry comment beside main.js's E-handler.
 export function seatAnchor(car, i = 0) {
+  if (car.armourKind === 'tank') return { x:i ? .88 : -.88, y:.92, z:-1.84 };
+  if (car.armourKind) return { x:i ? .66 : -.66, y:1.04, z:-.16 };
   const K = kindOf(car.kind);
   const wid = car.wid ?? K.wid;
   const g = K.green, sts = K.hull.sts;
@@ -2450,7 +2528,7 @@ function cabinSpec(kind) {
     rake: g ? 0.38 : 1.02,
     dashZ: Math.max(wheelZ - 0.223, cowlZ + 0.098),  // the fascia facing the driver
     sw: Math.min(0.50, ((g ? g.baseW * half : hullHalfAt(K, seat.z, beltY)) - CAB_TRIM) * 0.62),
-    nSeats: K === picasso ? 7 : g && !g.capEnd && kind !== 'roadster' ? 4 : 2,     // the van's bulkhead ends its cab
+    nSeats: K === picasso ? 7 : g && !g.capEnd && kind !== 'roadster' && K !== rx7 ? 4 : 2,
     bulkhead: !g || !!g.capEnd || kind === 'roadster',
   };
 }
@@ -2605,7 +2683,7 @@ function buildCabin(kind, wheelType = 0) {
 
   // ---- rear of the cabin ---------------------------------------------------
   const trimEnd = d.trim.length;
-  if (s.nSeats > 2) {
+  if (s.nSeats > 2 || s.K === rx7) {
     if (s.K !== picasso) B(d.trim, iwR * 1.92, 0.03, 0.40, 0, beltY + 0.03, backZ - 0.10);   // parcel shelf
     B(d.trim, iwR * 1.92, Math.max(0.10, beltY - floorY), 0.05,
       0, (floorY + beltY) / 2, backZ - 0.02);
@@ -2665,21 +2743,29 @@ export function attachCabin(car) {
   return g;
 }
 
-// The street view shares the solids and wheel, without creating live
-// instruments or taking ownership of the door / first-person graft.
-export function makeCabinShell(car, instruments = false) {
+// Build just the shared geometry during loading. No live panel, seals,
+// driver or meshes until the door opens or a street view needs them.
+export function warmCabin(car) {
   const kind = ALIAS[car.kind] ?? car.kind;
   const geo = geomFor(kind);
   // which wheel and which upholstery: a function of the kind and the paint
   const v = cabinVariant(kind, car.color ?? 0);
   const cabs = geo.cabins ?? (geo.cabins = []);
   const cab = cabs[v.wheel] ?? (cabs[v.wheel] = buildCabin(KIND[kind] ? kind : 'octavia', v.wheel));
+  return { cab, geo, v };
+}
+
+// The street view shares the solids and wheel, without creating live
+// instruments or taking ownership of the door / first-person graft.
+export function makeCabinShell(car, instruments = false) {
+  const { cab, geo, v } = warmCabin(car);
   const g = new THREE.Group();
   for (const [key, mat0] of CABIN_MATS) {
     const part = !instruments && key in cab.street ? cab.street[key] : cab[key];
     if (!part) continue;
     const mat = key === 'seat' ? seatMatFor(v.seat) : mat0;
     const m = new THREE.Mesh(part, mat);
+    if (key === 'seat') m.finishSource = car.mesh?.userData.carState?.body;
     // never casts (it would shadow itself into a black box and leak stripes
     // out through the glass) and never receives (the car's own shadow falls
     // straight across the dash otherwise)
@@ -2701,7 +2787,9 @@ export function makeCabinShell(car, instruments = false) {
   g.userData.fixedHub = cab.fixedHub;
   g.userData.spec = cab.spec;
   g.userData.steering = steering;
-  g.add(new THREE.Mesh(cab.fascia, dashboardMaterial), steering);
+  const fascia = new THREE.Mesh(cab.fascia, dashboardMaterial);
+  if (car.kind === 'roadster') fascia.finishSource = car.mesh?.userData.carState?.body;
+  g.add(fascia, steering);
   if (instruments) {
     g.userData.panel = makeInstruments(cab.instruments, car);
     g.add(g.userData.panel.mesh);

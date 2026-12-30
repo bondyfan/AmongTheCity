@@ -78,6 +78,15 @@ html.mobile body :is(input, select, textarea):focus { font-size: max(16px, 1em);
   grid-column: 2; background: linear-gradient(150deg,#ffdaa1,#f3a05d); border-color: #ffe2b7; color: #251a12;
 }
 .touch-controls [data-control="KeyE"].pressed { background: #fff6de; }
+.touch-controls:is([data-mode="foot"],[data-mode="armed"]) .touch-actions [data-control="KeyF"],
+.touch-actions [data-control="KeyU"] { position: absolute; right: calc(100% + 10px); top: 0; }
+.touch-actions button[hidden] { display: none; }
+@media (orientation: landscape) {
+  /* At a pump the restart hint shares the price card. */
+  .mobile #hud:has(.touch-controls[data-mode="car"]):has(#action-hint:not(.hidden) br) #speedo {
+    bottom: calc(var(--edge-b) + 86px);
+  }
+}
 .touch-tools { position: absolute; top: calc(var(--edge-t) + 45px); right: var(--edge-r); display: grid; gap: 6px; }
 .touch-tools button { width: 42px; height: 42px; border-radius: 14px; }
 .touch-tools span { display: none; }

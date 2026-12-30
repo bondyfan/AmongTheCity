@@ -25,8 +25,7 @@ export class SpikeStrips {
     const p = this.active;
     if (!p) return;
     this.active = null;
-    // A car change can retire the strip in the middle of a spoken warning.
-    // Let that sentence finish unless the whole operation is being reset.
+    p.tracks.clear();
     if (reset) p.stopWarning?.();
     this.model.group.removeFromParent();
     this.police.traffic.setSiren(p.car,false);
@@ -54,7 +53,7 @@ export class SpikeStrips {
     const pol = this.police, wanted = pol.wanted;
     const stars = ctx.tier?.stars ?? 0;
     const car = ctx.pcar;
-    if (stars < 2 || ctx.down || ctx.lying || !pol.scene || !wanted?.searchId) {
+    if (!stars || ctx.down || ctx.detained || !pol.scene || !wanted?.searchId) {
       if (this.search !== undefined) this.reset();
       return;
     }
@@ -66,26 +65,11 @@ export class SpikeStrips {
     this.cooldown = Math.max(0,this.cooldown-dt);
     this.due = false;
     if (this.target !== car) {
-      this.remove();
       this.target = car;
       this.chase = this.blind = 0;
     }
-    const p = this.active;
-    if (p) {
-      p.age += dt;
-      const along = (car.x-p.x)*p.dx + (car.z-p.z)*p.dz;
-      if (p.age > p.life || along > 70 || p.dead || p.car.damage >= 1) return this.remove();
-      if (p.sweep) p.sweep(dt);
-      else {
-        // A relocation during setup must never arm the strip under a car.
-        if (along > -car.len/2-5) return this.remove();
-        const f = Math.max(0,Math.min(1,(p.age-.65)/1.25));
-        this.model.extend(.04+.96*f*f*(3-2*f));
-        if (f === 1) p.sweep = wheelSweep(p,car);
-      }
-      return;
-    }
-    if (!this.contact(car) || !(car.speed >= 10) || car.air) {
+    if (this.active) return this.stepSite(this.active,dt,car);
+    if (ctx.lying || !this.contact(car) || !(car.speed >= 10) || car.air) {
       if ((this.blind += dt) > 3) this.chase = 0;
       return;
     }
@@ -97,6 +81,31 @@ export class SpikeStrips {
     // Muting speech must not change police tactics. With voice enabled,
     // PoliceRadio grants a clear frequency before a site can be committed.
     if (!this.audible) this.deploy(car);
+  }
+
+  // A deployed site belongs to the case. Its local collision tracks are
+  // never used to update recognition, the search position or the radio.
+  stepSite(p,dt,car) {
+    p.age += dt;
+    if (p.age > p.life || p.dead || p.car.damage >= 1) return this.remove();
+    if (car?.wheels?.length === 4 && !p.tracks.has(car)) p.tracks.set(car,null);
+    const fleet = this.police.vehicles.cars;
+    const unfolding = !p.armed;
+    if (unfolding) {
+      const f = Math.max(0,Math.min(1,(p.age-.65)/1.25));
+      this.model.extend(.04+.96*f*f*(3-2*f));
+      p.armed = f === 1;
+    }
+    for (const [body,sweep] of p.tracks) {
+      if (fleet && !fleet.has(body)) { p.tracks.delete(body); continue; }
+      if (sweep) { sweep(dt); continue; }
+      const x = body.x-p.x, z = body.z-p.z;
+      // Never finish unfolding underneath a relocated or rolling car.
+      if (unfolding && Math.abs(body.y-p.y)<1 &&
+          Math.abs(x*p.dx+z*p.dz)<body.len/2+1 &&
+          Math.abs(z*p.dx-x*p.dz)<(p.width+body.wid)/2) return this.remove();
+      if (p.armed) p.tracks.set(body,wheelSweep(p,body));
+    }
   }
 
   deploy(car) {
@@ -121,7 +130,9 @@ export class SpikeStrips {
     pol.traffic.setSiren(patrol,true);
     p.blocker = {x,y,z,hull:patrol,half:patrol.len/2+.35};
     p.age = 0;
-    p.life = Math.hypot(car.x-p.x,car.z-p.z)/car.speed + 12;
+    p.life = Math.hypot(car.x-p.x,car.z-p.z)/car.speed + 42;
+    p.tracks = new Map([[car,null]]);
+    p.armed = false;
     this.active = p;
     this.model ??= makeStrip();
     this.model.place(p);

@@ -21,14 +21,28 @@ export function createLawHud(doc = globalThis.document) {
   const num = sign?.firstElementChild ?? null;
   const speedo = doc?.getElementById('speedo');
   const model = doc?.getElementById('car-model');
-  let lim = -1, tier = -1, name = null;
+  const suspicion = doc?.getElementById('vehicle-suspicion');
+  let lim = -1, tier = -1, name = null, shown = null;
 
   /**
    * car: the car you drive or null; limit: km/h or 0; label: its model name;
    * threshold: km/h the police take a star above (roadLaw.threshold), the
    * general table for this limit when not given.
    */
-  return function update(car, limit, label, threshold) {
+  return function update(car, limit, label, threshold, progress = null) {
+    const risk = car ? progress : null;
+    if (suspicion && risk !== shown) {
+      shown = risk;
+      suspicion.classList.toggle('hidden', risk === null);
+      if (risk !== null) {
+        const listed = risk === 100;
+        suspicion.firstElementChild.textContent = listed ? 'Hledaný vůz' : 'Nápadnost';
+        suspicion.lastElementChild.textContent = listed ? '' : risk + ' %';
+        suspicion.classList.toggle('high', risk >= 75);
+        suspicion.setAttribute('aria-valuenow', String(risk));
+        suspicion.style.setProperty('--level', risk + '%');
+      }
+    }
     const l = car && limit > 0 ? limit : 0;
     if (l !== lim) {
       lim = l;

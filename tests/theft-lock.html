@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="cs">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ATC · Zámek dveří</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/touch.css">
+<script src="/viewport.js"></script>
+<style>
+  body { display: grid; place-items: center; background: #394550 url(/assets/menu/trida-miru.jpg) center/cover; }
+  main { padding: 14px; max-width: 100%; color: white; border-radius: 12px; background: #10191cee; }
+  main button { width: 48px; height: 48px; font-size: 19px; margin-block: 12px; }
+  body[data-panel-open] main { visibility: hidden; }
+</style>
+<main>
+  <h2>Zvol třídu zámku</h2>
+  <nav></nav>
+  <output>Táhni nebo použij šipky a mezerník.</output>
+</main>
+<script type="module">
+  import {openLockGame} from '../js/theft/lock/index.js';
+  import {initAudio, setVolume} from '../js/audio.js';
+  if (matchMedia('(pointer:coarse)').matches) document.documentElement.classList.add('mobile');
+  window.start = (tier, fail = false, seed = 42) => {
+    const carName = ['Fabia', 'Golf IV', 'Octavia Combi', 'Mercedes-Benz', 'Roadster'][tier - 1];
+    const tool = tier === 5 ? 'decoder' : tier >= 3 ? 'pro' : 'pick';
+    window.log = { mistakes: [], results: [] };
+    window.game = openLockGame({
+      tier, skill: 0, seed, tool, carName,
+      onMistake({severity}) { log.mistakes.push(severity); return !fail; },
+      onFinish(result) {
+        log.results.push(result);
+        log.clean = !document.querySelector('.atc-lock') && !document.body.dataset.panelOpen;
+        const text = {success:'Odemčeno', fail:'Neúspěch', cancel:'Zrušeno'}[result];
+        document.querySelector('output').textContent = text + ' · počet chyb ' + log.mistakes.length;
+      },
+    });
+  };
+  for (let i = 1; i <= 5; i++) {
+    const b = document.createElement('button');
+    b.textContent = i;
+    b.onclick = () => {
+      setVolume(.35);
+      initAudio();
+      start(i);
+    };
+    document.querySelector('nav').append(b);
+  }
+</script>
+</html>

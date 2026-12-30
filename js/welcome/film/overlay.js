@@ -1,4 +1,4 @@
-import { captions, ease, filmEnd } from './cut.js';
+import { captions, freeCaptions, ease, filmEnd } from './cut.js';
 
 export function titles(skip, pause, reduced) {
   const root = document.createElement('div');
@@ -24,6 +24,7 @@ export function titles(skip, pause, reduced) {
   };
   const visibility = () => { if (document.hidden) pause(); };
   document.addEventListener('visibilitychange', visibility);
+  document.addEventListener('atc:orientation', visibility);
   document.body.append(root);
   function insert(shot, video) {
     if (root.dataset.shot === shot) return;
@@ -35,7 +36,7 @@ export function titles(skip, pause, reduced) {
     title.hidden = fade.hidden = true;
     caption.textContent = '';
   }
-  function show(t, shot) {
+  function show(t, shot, extended = false) {
     if (root.dataset.shot !== shot) {
       root.dataset.shot = shot;
       matte.hidden = title.hidden = fade.hidden = false;
@@ -52,7 +53,7 @@ export function titles(skip, pause, reduced) {
         if (!reduced) title.style.transform = 'translateY(' + 9 * (1 - k) + 'px)';
       }
     }
-    const text = captions.find(([from, to]) => from <= t && t < to)?.[2] ?? '';
+    const text = (extended ? freeCaptions : captions).find(([from, to]) => from <= t && t < to)?.[2] ?? '';
     if (caption.textContent !== text) caption.textContent = text;
     if (t > filmEnd - 1.8) {
       const k = ease(t, filmEnd - 1.8, filmEnd - .08);
@@ -64,6 +65,10 @@ export function titles(skip, pause, reduced) {
   }
   return {
     show, insert,
+    cheer(elapsed) {
+      const text = elapsed >= .45 && elapsed < 2.35 ? 'Jo! Jo! Góóól!' : '';
+      if (caption.textContent !== text) caption.textContent = text;
+    },
     videoVisible() {
       // The decoded movie starts transparent. Wait for its actual fade,
       // including after a decoder restart, before releasing the artwork.
@@ -72,6 +77,7 @@ export function titles(skip, pause, reduced) {
     },
     dispose() {
       document.removeEventListener('visibilitychange', visibility);
+      document.removeEventListener('atc:orientation', visibility);
       button.onclick = null;
       root.remove();
     },

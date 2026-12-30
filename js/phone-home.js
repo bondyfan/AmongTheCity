@@ -4,6 +4,7 @@ import { onChange } from './wallet.js';
 import { FARE } from './welcome/kuba/route.js';
 import { FIRST_WIN } from './welcome/return.js';
 import { icon } from './welcome/premium/icons.js';
+import { appTile, groupNames } from './premium/personal/launcher.js';
 import '../css/phone-home.css';
 
 const missions = [
@@ -29,7 +30,7 @@ function button(label, cls, click) {
   return b;
 }
 
-function campaignScreen(title, campaign, draw) {
+function campaignScreen(title, campaign, draw, extra = () => null) {
   let body, previous;
   return {
     title,
@@ -37,8 +38,9 @@ function campaignScreen(title, campaign, draw) {
     refresh() {
       const current = campaign();
       // Keep the focused button and scroll position stable between phone ticks.
-      const key = current && [current.stage, current.message, current.reboard, current.replaying, current.paid, current.prizePaid,
-        current.won, !!current.cancel].join('|');
+      const message = extra();
+      const key = [current?.stage, current?.message, current?.reboard, current?.replaying,
+        current?.paid, current?.won, !!current?.cancel, message?.text].join('|');
       if (key === previous && body.childElementCount) return;
       previous = key;
       body.replaceChildren();
@@ -48,7 +50,7 @@ function campaignScreen(title, campaign, draw) {
         const latest = campaign();
         if (latest?.stage === current?.stage) latest?.[name]?.();
       };
-      draw(body, current, run);
+      draw(body, current, run, message);
     },
   };
 }
@@ -85,9 +87,17 @@ function showMissions(body, state, run) {
   else if (state.stage !== 'race') body.append(button('Navigovat k pořadateli', 'ph-secondary', run('organizer')));
 }
 
-function showMessages(body, state, run) {
+function showMessages(body, state, run, offer) {
+  if (offer) {
+    const chat = el('div','ph-chat');
+    const contact = el('div','ph-person');
+    contact.append(el('span','ph-avatar','P'),el('strong','','Překupník'));
+    chat.append(contact,el('p','',offer.text),button('Zobrazit zakázky','ph-primary',offer.open));
+    body.append(chat);
+    offer.unread = false;
+  }
   if (!state || state.stage === 'offer') {
-    body.append(el('p', 'atc-pn-empty', 'Zatím nemáš žádné zprávy.'));
+    if (!offer) body.append(el('p', 'atc-pn-empty', 'Zatím nemáš žádné zprávy.'));
     return;
   }
   const messages = {
@@ -150,7 +160,8 @@ function bankScreen(balance) {
 
 export function makePhoneHome({ phone, map, contacts, tickets, campaign, balance }) {
   const missionsApp = campaignScreen('Kampaně', campaign, showMissions);
-  const messages = campaignScreen('Zprávy', campaign, showMessages);
+  let offer;
+  const messages = campaignScreen('Zprávy', campaign, showMessages, () => offer);
   const bank = bankScreen(balance);
   const apps = [
     ['Mapy', 'route', map, 'M'],
@@ -160,12 +171,79 @@ export function makePhoneHome({ phone, map, contacts, tickets, campaign, balance
     ['Jízdenky', 'tickets', () => phone.show(tickets()), 'L'],
     ['Banka', 'bank', () => phone.show(bank)],
   ];
+  const registered = new Map(), groups = new Map();
+  let desktop, body, grid, previousScroll = 0;
   let notification, subject, detail, messagesIcon, stage;
+  function addApp([title, name, launch, shortcut], extra) {
+    const app = button('', 'ph-app', launch);
+    app.dataset.app = name;
+    const tile = el('span', 'ph-icon ph-' + name);
+    tile.setAttribute('aria-hidden', 'true');
+    app.append(tile, el('span', 'ph-label', title));
+    if (extra) {
+      const { label, color, path, order } = appTile(name);
+      tile.style.setProperty('--tile', color);
+      if (path) tile.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+      else tile.textContent = Array.from(title)[0].toLocaleUpperCase('cs');
+      const group = groups.get(label);
+      group.hidden = false;
+      const next = Array.from(group.children).find(child => child.dataset.app && appTile(child.dataset.app).order > order);
+      group.insertBefore(app, next || null);
+      extra.app = app;
+      extra.tile = tile;
+      return;
+    }
+    if (name === 'story' || name === 'route') tile.innerHTML = icon(name);
+    else tile.append(el('i'));
+    if (shortcut) {
+      tile.append(el('kbd', '', shortcut));
+      app.setAttribute('aria-keyshortcuts', shortcut);
+    }
+    if (name === 'messages') messagesIcon = tile;
+    grid.append(app);
+  }
+  function updateBadge(extra) {
+    if (!extra.badge || !extra.tile) return;
+    try {
+      extra.tile.classList.toggle('ph-missed', !!extra.badge());
+    } catch (error) {
+      // One unavailable app must not freeze the launcher or mission updates.
+      extra.tile.classList.remove('ph-missed');
+      extra.badge = null;
+      console.warn('[phone]', extra.app.dataset.app, error);
+    }
+  }
   const home = {
     title: 'Mobil',
     missions: missionsApp,
-    build(body) {
-      const desktop = el('div', 'ph-desktop');
+    brokerMessage(message) { offer = message; },
+    registerApp({ id, title, open, badge }) {
+      if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(id) || typeof title !== 'string' ||
+          !title.trim() || typeof open !== 'function' || apps.some(app => app[1] === id)) return () => {};
+      const entry = [title.trim(), id, open];
+      const extra = { badge: typeof badge === 'function' ? badge : null };
+      registered.set(id, extra);
+      apps.push(entry);
+      if (desktop) {
+        addApp(entry, extra);
+        if (phone.isOpen && phone.screen === home) updateBadge(extra);
+      }
+      return () => {
+        const index = apps.indexOf(entry);
+        if (index < 0) return;
+        apps.splice(index, 1);
+        registered.delete(id);
+        if (!extra.app) return;
+        const group = extra.app.parentElement;
+        if (document.activeElement === extra.app) phone.panel.card.focus({ preventScroll: true });
+        extra.app.remove();
+        group.hidden = group.childElementCount === 1;
+      };
+    },
+    leave() { previousScroll = phone.isOpen ? body.scrollTop : 0; },
+    build(root) {
+      body = root;
+      desktop = el('div', 'ph-desktop');
       notification = button('', 'ph-notice', () => phone.show(stage === 'missed' ? messages : missionsApp));
       notification.hidden = true;
       stage = null;
@@ -175,29 +253,27 @@ export function makePhoneHome({ phone, map, contacts, tickets, campaign, balance
       copy.append(subject, detail);
       notification.append(el('span', 'ph-avatar', 'K'), copy);
       notification.insertAdjacentHTML('beforeend', icon('more'));
-      const grid = el('div', 'ph-apps');
-      for (const [title, name, launch, shortcut] of apps) {
-        const app = button('', 'ph-app', launch);
-        const tile = el('span', 'ph-icon ph-' + name);
-        tile.setAttribute('aria-hidden', 'true');
-        if (name === 'story' || name === 'route') tile.innerHTML = icon(name);
-        else tile.append(el('i'));
-        if (shortcut) {
-          tile.append(el('kbd', '', shortcut));
-          app.setAttribute('aria-keyshortcuts', shortcut);
-        }
-        if (name === 'messages') messagesIcon = tile;
-        app.append(tile, el('span', '', title));
-        grid.append(app);
-      }
+      grid = el('div', 'ph-apps');
       desktop.append(notification, grid);
+      for (const label of groupNames) {
+        const group = el('section', 'ph-apps ph-group');
+        group.hidden = true;
+        group.setAttribute('aria-label', label);
+        group.append(el('h3', '', label));
+        groups.set(label, group);
+        desktop.append(group);
+      }
+      for (const entry of apps) addApp(entry, registered.get(entry[1]));
       body.append(desktop);
     },
     refresh() {
-      const current = campaign()?.stage;
+      if (previousScroll) { body.scrollTop = previousScroll; previousScroll = 0; }
+      for (const entry of registered.values()) updateBadge(entry);
+      const card = campaign();
+      const current = card?.stage;
+      messagesIcon.classList.toggle('ph-missed', current === 'missed' || !!offer?.unread);
       if (stage === current) return;
       stage = current;
-      messagesIcon.classList.toggle('ph-missed', stage === 'missed');
       notification.hidden = !stage || stage === 'offer' || stage === 'done';
       if (notification.hidden) return;
       const step = steps[stage];

@@ -398,7 +398,7 @@ function _fuelGauge(dt, car) {
 
   // fuel.js is forgiving about an unknown kind, but normalise anyway: this
   // value indexes two tables and a bad key must land on petrol, not undefined.
-  const t0 = fuelTypeOf(car.kind);
+  const t0 = fuelTypeOf(car);
   const type = t0 === 'nafta' || t0 === 'elektro' ? t0 : 'benzin';
   // Each of these is asked ONCE per step and passed down. Four readouts that
   // each called frac() and dry() for themselves would be eight calls into

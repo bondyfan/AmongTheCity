@@ -459,7 +459,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
     const pw = L / n;
     // where the street door sits along THIS edge, in metres from a
     const primaryDoor = (ent && ent.i === ei && fi === 0)
-      ? { c: L * ent.t, w: ent.w, h: fy-plan.y0+I.entryH } : null;
+      ? { c: L * ent.t, w: ent.w, h: fy-plan.y0+I.entryH+(plan.entryRise??0) } : null;
     const secondary = primaryDoor && plan.block?.entrances.slice(1).map(e => ({ ...primaryDoor, c:L*e.t }));
     // Limit trim per elevation and floor. All pieces join the existing
     // batch and are weak so they never support a damaged building.
@@ -519,7 +519,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
               thick / 2, yaw, col, leaf, false, 0.92, 1.0);
             p.leaf = leaf;
             if (anchors) anchors[i] ??= p;
-            if (leaf === 'ext') p.pin = true;
+            if (leaf === 'ext') p.pin = p.frontAnchor = true;
           }
           continue;
         }
@@ -558,6 +558,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
           const p = push(out, cx2, (y0 + y1) / 2, cz2, (u1f - u0f) * pw / 2,
             (y1 - y0) / 2, thick / 2, yaw, c2, 'ext', false, lo, hi);
           p.leaf = 'ext';
+          if (isDoor) p.frontAnchor = true;
           if (anchors) anchors[i] ??= p;
           // `pin`: outer wall with no atlas cell of its own. destructible.js
           // draws it with the facade material on the plain plaster texel, so it
@@ -692,7 +693,12 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
         // is, or you get a painted window next to a real one.
         const cell = row.uv;
         const cw = (cell[2] - cell[0]) / BAYS;
-        // Beside the entrance use a blank bay, never half a painted pane.
+        // Church windows straddle a pair of bays. Clear both halves even
+        // if the masonry cut itself only reaches one of them.
+        const paired = rows.family==='church' && primaryDoor &&
+          Math.abs((2*Math.floor(i/2)+1)*pw-primaryDoor.c)<pw+primaryDoor.w/2;
+        const loneHalf=rows.family==='church' && i===n-1 && n%2;
+        const plainDoor=(isDoor || paired || loneHalf) && !rows.joinery;
         const cu = cell[0] + (isDoor && rows.joinery ? rows.blank.indexOf(1) : i % BAYS) * cw;
         const cv0 = cell[1], cvH = cell[3] - cell[1];
         const uvOf = (fu0, fu1, fv0, fv1) =>
@@ -715,6 +721,16 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
           // a flag only the chunk builder read was a switch you could not see
           // working. Without a uv rect the piece falls into the plain solid
           // batch, which is what facades-off means: flat painted panels.
+          if (isDoor) p.frontAnchor = true;
+          if (plainDoor && (rows.family==='church' || rows.family==='tenement') && !row.store) {
+            // Sample only plaster between panes. Retain the course, base
+            // and cornice at their original heights on both reveals.
+            const u=cell[0]+cw*(rows.family==='church' ? .35 : .078);
+            uv=[u,uv[1],u+cw*.046,uv[3]];
+          } else if (plainDoor) { p.pin=true; uv=null; }
+          // The outside of a positive ring is the box's back. Its reversed
+          // U would paint both halves of a paired arch on opposite edges.
+          else if (rows.family==='church' && sgn>0) uv=[uv[2],uv[1],uv[0],uv[3]];
           p.uv = plan.facades === false ? null : uv;
           return p;
         };

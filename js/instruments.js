@@ -7,6 +7,8 @@ import { classicCabin, classicGauges, gaugeDrive } from './classic-gauges.js';
 
 const TAU = 2 * Math.PI;
 const themes = {
+  silvia: ['SILVIA   Spec-R', '#72f1ed'],
+  rx7: ['RX-7   13B', '#ffa34f'],
   picasso: ['C4 PICASSO', '#b9f4ed'],
   bmw: ['BMW    3', '#ff7047'],
   mercedes: ['E-KLASSE', '#72caff'], tesla: ['MODEL  3', '#58baff'],
@@ -37,12 +39,13 @@ function dial(g, x, fraction, colour, max) {
   };
   arc(76, 1, 4, '#466477');
   arc(75, f, 7, colour);
-  for (let j = 0; j <= 32; j++) {
-    const a = start + span * j / 32, c = Math.cos(a), s = Math.sin(a);
+  const ticks = max === 5 || max === 10 ? max * 4 : 32;
+  for (let j = 0; j <= ticks; j++) {
+    const a = start + span * j / ticks, c = Math.cos(a), s = Math.sin(a);
     const long = !(j % 4), r = long ? 56 : 63;
     g.beginPath(); g.moveTo(x + c*r, 109 + s*r); g.lineTo(x + c*69, 109 + s*69);
     g.strokeStyle = long ? '#e5f4ff' : '#89a2b8'; g.lineWidth = long ? 3 : 1.6; g.stroke();
-    if (long) g.fillText(String(j * max / 32), x + c*44, 109 + s*44);
+    if (long) g.fillText(String(j * max / ticks), x + c*44, 109 + s*44);
   }
   const angle = start + span*f;
   g.beginPath(); g.moveTo(x, 109); g.lineTo(x + Math.cos(angle)*68, 109 + Math.sin(angle)*68);
@@ -125,7 +128,8 @@ export function makeInstruments(geometry, car) {
       // The needle wakes up before the first combustion cycle.
       const rpm = car.ignition === 'off' ? 0 : car.ignition === 'cranking' ? 225 : drive?.rpm;
       if (rpm != null) {
-        dial(g, 418, rpm / 8000, accent, 8);
+        const scale = car.kind === 'rx7' ? 10 : 8;
+        dial(g, 418, rpm / (1000*scale), car.kind === 'rx7' && rpm > 8000 ? '#ff4539' : accent, scale);
         label('× 1000', 418, 169, 16, '#ddeeff');
       } else {
         const heading = (Math.round(-(car.heading || 0) * 180 / Math.PI) % 360 + 360) % 360;

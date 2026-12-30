@@ -6,7 +6,7 @@ import { soundtrack } from '../js/welcome/film/sound.js';
 import { byName, filmEnd, freeShots, inserts, openingLength } from '../js/welcome/film/cut.js';
 
 // Deterministic transport test. The browser check uses actual decoders.
-const files = { 'mezi-mesty.mp3':91.2, 'mesto.mp3':40.5, 'akce.mp3':36.4 };
+const files = { 'mezi-mesty.mp3':91.2, 'mesto.mp3':40.5, 'akce.mp3':36.4, 'hokej.mp3':6.4, 'vecere.mp3':3 };
 const requests = [], starts = [];
 const score = () => starts.filter(s => s.loop);
 const fx = () => starts.filter(s => s.buffer.duration === 36.4);
@@ -193,6 +193,96 @@ test('a missing effects file cannot suppress music, dialogue or the next scene',
   assert.equal(starts.at(-1).offset,byName.terminal.start);
 });
 
+test('the shortened crane and drill clips stop at the free edit before the hockey window', async () => {
+  film = soundtrack(true);
+  await setImmediate();
+  film.sync(13.4);
+  assert.equal(starts.at(-1).stopTime, 14.625-13.4);
+  ctx.currentTime += 14.625-13.4;
+  film.sync(16.64);
+  const drill = starts.at(-1);
+  assert.equal(drill.offset, byName.mason.start + .79);
+  assert.ok(Math.abs(drill.stopTime-ctx.currentTime-1.85)<1e-6);
+  ctx.currentTime += 1.85;
+  film.pause();
+  await setImmediate();
+  film.syncInsert('hockey', 0);
+  assert.equal(starts.at(-1).buffer.duration, files['hokej.mp3']);
+});
+
+test('hockey follows presented frames, resumes after a pause and yields to the three-second dinner dialogue', async () => {
+  film = soundtrack(true);
+  film.startScore();
+  await setImmediate();
+  film.sync(freeShots.find(s=>s.name==='mason').start);
+  await setImmediate();
+  film.pause();
+  film.syncInsert('hockey', .03);
+  const first = starts.at(-1);
+  assert.equal(first.buffer.duration, files['hokej.mp3']);
+  assert.equal(first.offset, .03);
+  assert.equal(first.bus.bus, filmOutput);
+  ctx.currentTime = 1.5;
+  film.syncInsert('hockey', 1.2);
+  assert.equal(starts.at(-1), first);
+  assert.equal(score()[0].bus.gain.events.at(-1)[0], .47);
+  film.pause();
+  assert.equal(first.stopTime, 0);
+  ctx.currentTime += 14;
+  film.syncInsert('hockey', 1.24);
+  const second = starts.at(-1);
+  assert.ok(second.offset >= 1.53);
+  assert.equal(second.offset + second.duration, 3);
+  film.sync(byName.kitchen.start);
+  assert.equal(second.stopTime, 0);
+  assert.equal(starts.at(-1).offset, 0);
+  assert.equal(starts.at(-1).buffer.duration, files['vecere.mp3']);
+  assert.ok(Math.abs(starts.at(-1).stopTime - ctx.currentTime - 3) < 1e-8);
+  film.pause();
+  film.sync(byName.kitchen.start + 1.5);
+  assert.equal(starts.at(-1).offset, 1.5);
+  assert.equal(requests.filter(r => r.name === 'vecere.mp3').length, 1);
+  assert.equal(requests.filter(r => r.name === 'hokej.mp3').length, 1);
+  assert.equal(score().length, 1);
+});
+
+test('missing hockey audio never substitutes the pursuit or silences the family', async () => {
+  const fetchTrack = globalThis.fetch;
+  globalThis.fetch = (url,options) => url.pathname.endsWith('/hokej.mp3')
+    ? Promise.resolve({ok:false}) : fetchTrack(url,options);
+  film = soundtrack(true);
+  await setImmediate();
+  film.sync(freeShots.find(s=>s.name==='mason').start);
+  film.pause();
+  await setImmediate();
+  film.syncInsert('hockey', .15);
+  assert.equal(starts.length, 1);
+  film.sync(byName.kitchen.start);
+  assert.equal(starts.at(-1).offset, 0);
+  assert.equal(starts.at(-1).buffer.duration, files['vecere.mp3']);
+  film.pause();
+  film.syncInsert('window', .05);
+  assert.equal(fx().at(-1).offset, 20.05);
+});
+
+test('a missing dinner take keeps the call inside the three-second window', async () => {
+  const fetchTrack = globalThis.fetch;
+  globalThis.fetch = (url,options) => url.pathname.endsWith('/vecere.mp3')
+    ? Promise.resolve({ok:false}) : fetchTrack(url,options);
+  film = soundtrack(true);
+  await setImmediate();
+  film.syncInsert('hockey', .25);
+  await setImmediate();
+  film.sync(byName.kitchen.start);
+  const call = starts.at(-1);
+  assert.equal(call.buffer.duration, files['mesto.mp3']);
+  assert.ok(call.offset < 8.18 && call.offset + 3 > 9.91 && call.offset + 3 < 10.2);
+  assert.equal(call.stopTime, 3);
+  film.pause();
+  film.syncInsert('window', 0);
+  assert.ok(Math.abs(fx().at(-1).duration - 2.4) < 1e-8);
+});
+
 test('the original short film keeps its one local dialogue file', async () => {
   film = soundtrack();
   await setImmediate();
@@ -219,7 +309,7 @@ test('mobile downloads all tracks but expands dialogue and live effects in separ
   film.startScore();
   film.sync(.1);
   await setImmediate();
-  assert.deepEqual(decoded, ['mezi-mesty.mp3', 'mesto.mp3', 'akce.mp3']);
+  assert.deepEqual(decoded.slice(2).sort(), ['akce.mp3', 'hokej.mp3', 'vecere.mp3']);
   film.syncInsert('island', .12);
   assert.equal(fx().at(-1).offset, 32.62);
   film.dispose();
@@ -227,5 +317,5 @@ test('mobile downloads all tracks but expands dialogue and live effects in separ
   await setImmediate();
   skipped.dispose();
   await setImmediate();
-  assert.deepEqual(decoded.slice(3), ['mezi-mesty.mp3']);
+  assert.deepEqual(decoded.slice(5), ['mezi-mesty.mp3']);
 });

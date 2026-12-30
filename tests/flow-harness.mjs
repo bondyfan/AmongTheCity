@@ -67,9 +67,10 @@ const mesh = () => ({ position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; t
   rotation: { x: 0, y: 0, z: 0, set() {} }, userData: {}, add() {}, remove() {}, visible: true, traverse() {} });
 export function stubVehicles() {
   return { scene: { add() {}, remove() {} }, cars: new Set(),
-    add(kind, x, z, heading) {
-      const big = kind === 'bus' ? [11, 2.5] : kind === 'truck' ? [8, 2.4] : kind === 'van' ? [5.4, 2] : [4.6, 1.8];
-      const car = { mesh: mesh(), wheels: [], x, z, heading, speed: 0, steer: 0, kind,
+    add(kind, x, z, heading, color, look) {
+      const big = kind === 'semi' ? [16.5, 2.55] : kind === 'bus' ? [11, 2.5] :
+        kind === 'truck' ? [8, 2.4] : kind === 'van' ? [5.4, 2] : [4.6, 1.8];
+      const car = { mesh: mesh(), wheels: [], x, z, heading, speed: 0, steer: 0, kind, color, look,
         len: big[0], wid: big[1], ai: null, y: 0, _rammedT: 0 };
       this.cars.add(car); return car;
     },

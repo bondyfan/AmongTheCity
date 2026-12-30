@@ -4,6 +4,7 @@ import { createServer } from 'vite';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { enterFront } from './open-front.mjs';
 
 const dir=process.argv[2];
 if (!process.env.ATC_HEAVY_SLOT || !dir) throw Error('Run inside atc-heavy and supply an output directory');
@@ -211,6 +212,7 @@ try {
     const id=await page.evaluate(()=>{probe.m=probe.find(); probe.entry(-1.48); return probe.m.f._id});
     await wait(()=>probe.active() && __atc.interiors.visit.rooms?.model===probe.find() && probe.find()?.interiorBuilt);
     await page.evaluate(()=>{probe.m=probe.find()});
+    await enterFront(page,id);
     const home=await page.evaluate(()=>{
       const {m}=probe, r=__atc.interiors.visit.rooms;
       const pieces=probe.signature(), materials=Object.fromEntries(Object.entries(r.batch.meshes).map(([k,v])=>[k,v.count]));
@@ -229,6 +231,7 @@ try {
       await wait(()=>__atc.interiors.visit.rooms?.model!==probe.m);
       await page.evaluate(()=>probe.entry(-1.48));
       await wait(()=>__atc.interiors.visit.rooms?.model===probe.m);
+      await enterFront(page,id);
       home.reentry=await page.evaluate(()=>probe.walk(true));
       assert.ok(home.reentry.inside && home.reentry.to>1.3);
       assert.deepEqual(await page.evaluate(()=>probe.signature()),home.pieces);

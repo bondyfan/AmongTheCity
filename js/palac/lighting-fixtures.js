@@ -65,6 +65,7 @@ export class Fixtures {
     this.closed=true;
     this.unsubscribe?.();
     this.cells.clear();
+    this.stagedCells=null;
     this.items.clear();
     this.waiting.clear();
   }
@@ -88,6 +89,7 @@ export class Fixtures {
   }
   // Segment positions in plan space, heights relative to the ground floor.
   box(item,u,v,y,w,d,h,angle=0){
+    const cells=this.stagedCells??this.cells;
     const box={...worldAt(u,v),y:BASE+y+h*.5,hx:w*.5,hy:h*.5,hz:d*.5,
       yaw:yaw+angle,kind:'light',item};
     const c=Math.abs(Math.cos(angle)),s=Math.abs(Math.sin(angle));
@@ -95,8 +97,8 @@ export class Fixtures {
     for(let i=Math.floor((u-a)/6);i<=Math.floor((u+a)/6);i++)
       for(let j=Math.floor((v-b)/6);j<=Math.floor((v+b)/6);j++){
         const key=cell(i,j);
-        if(!this.cells.has(key))this.cells.set(key,[]);
-        this.cells.get(key).push(box);
+        if(!cells.has(key))cells.set(key,[]);
+        cells.get(key).push(box);
       }
   }
   segment(item,[u,v,y],[x,z],d,h){

@@ -29,6 +29,12 @@ export function fabric(av, clothes) {
   const dyes = { teeDye: color(tee), coatDye: color(coat), legDye: color(legs), complexion: color(null) };
   // WebGPU uses the same cut and linear colours as the fitting mirror.
   style.toArray(rows, 4);
+  if (tee?.print) {
+    rows[4] = { peak:5, arc:6, grid:7, tide:8 }[tee.print];
+    // The alpha slot of the shirt dye flags a separate HG cloth surface.
+    rows[19] = av.meta?.hg ? 1 : 0;
+  }
+  if (legs?.edition && legs.bit === 32) rows[5] = 33;
   Object.values(dyes).forEach((value,i) => value.toArray(rows, 16 + 4*i));
   m.userData.garment = rows;
   m.customProgramCacheKey = () => 'atc-fabric-1';

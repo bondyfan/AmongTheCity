@@ -133,7 +133,7 @@ export function dress(items,b,c,floor) {
     case 'monitor': {
       // Dual screens share the desk seed. Their centres are 588 mm apart.
       const screen=Math.round((b.x*cs-b.z*sn)/.588)&1;
-      return display(put,n+screen,w,h,d/2);
+      return display(put,n+screen+(b.working && (n+screen)%7===0?1:0),w,h,d/2);
     }
     case 'table': return meeting(put,w,h,d,c,n);
     case 'counter': return kitchen(put,w,h,d,c);

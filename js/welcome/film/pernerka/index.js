@@ -1,11 +1,14 @@
 import { CRANES } from '../../../pernerka/plan.js';
+import { byName, freeShots } from '../cut.js';
 import { bore, locate } from '../mason/wall.js';
 
-const duration = 2.45;
+const freeCut = freeShots.find(shot => shot.name === 'pernerka');
 const mast = CRANES.find(c => c.number === 6);
 const openingX = (mast.x + CRANES.find(c => c.number === 2).x) / 2;
 
-export function createShot({ctx, root, mobile, reduced, ground}) {
+export function createShot({ctx, root, mobile, reduced, ground, extended}) {
+  const cut = extended && !reduced ? freeCut : byName.pernerka;
+  const duration = cut.end - cut.start;
   // Use the same streamed slab and west face as the next close-up. The
   // director's empty group holds just the survey point, never a second yard.
   let site = ctx.world?.pernerka?.root;

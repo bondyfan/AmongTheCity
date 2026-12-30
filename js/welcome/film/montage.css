@@ -3,6 +3,7 @@
   position: fixed;
   inset: 0;
   z-index: 144;
+  overflow: hidden;
   pointer-events: none;
   background: #080b10;
 }
@@ -10,5 +11,58 @@
   width: 100%;
   height: 100%;
   display: block;
-  object-fit: contain;
+  object-fit: cover;
+}
+/* Render lettering at the display resolution, outside the video crop. */
+.wf-montage-title {
+  position: absolute;
+  will-change: opacity, transform;
+  left: max(5.6%, calc(env(safe-area-inset-left) + 16px));
+  bottom: max(21%, calc(env(safe-area-inset-bottom) + 12px));
+  color: #fff9ee;
+  font: 900 min(8.5vh, 11vw)/1 "Arial Black", system-ui, sans-serif;
+  text-shadow: 0 2px 6px #030a13bd;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.wf-montage-title b {
+  display: block;
+  font-weight: inherit;
+  letter-spacing: -.05em;
+  transform: skewX(-10deg);
+}
+.wf-montage-title small {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  margin: .55em 0 0 .12em;
+  font: 700 max(11px, .245em)/1 Arial, sans-serif;
+  letter-spacing: .2em;
+}
+.wf-montage-title small::before {
+  content: '';
+  width: 2.6em;
+  border-top: .2em solid #ff9549;
+}
+.wf-montage[data-chapter="2"] .wf-montage-title {
+  inset: 0;
+  margin: auto;
+  width: max-content;
+  height: max-content;
+  font-size: min(14vh, 13vw);
+  line-height: .83;
+  text-align: center;
+}
+.wf-montage-title b + b { color: #ff9549 }
+@media (max-aspect-ratio: 4/3) {
+  .wf-montage-title { bottom: max(9%, calc(env(safe-area-inset-bottom) + 12px)) }
+}
+@media (max-aspect-ratio: 5/2) {
+  .wf-montage video { --road-travel: .35 }
+}
+@media (min-aspect-ratio: 2/1) {
+  /* Keep the highway signs and the patrol car clear of the wordmark. */
+  .wf-montage[data-chapter="2"] .wf-montage-title {
+    margin-left: max(5.6%, calc(env(safe-area-inset-left) + 16px));
+  }
 }

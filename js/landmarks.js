@@ -94,6 +94,8 @@ export const LANDMARKS = [
   // no name in OSM: the only 7 400 m2 footprint on the forecourt
   { id: 'nadrazi', at: [6.8, -74.2], area: 7444, r: 20, top: 7.3, reach: 8, build: buildNadrazi, solids: nadraziSolids, grounds: pernerSquare },
   { id: 'nadrazi-striska', at: [42.56,-90.45], ownerAt: [-14.4,-93], area: 149, r: 1.5, tol: .07, kind: 'roof', lifted: true, hide: true },
+  // The mapped L-shaped roof belongs to the Lidl shell. Keep its underside open.
+  { id: 'lidl-dubina-striska', at: [3440.35,-1415.29], area: 143.07, r: 1, tol: .04, kind: 'roof', hide: true },
   { id: 'radnice', name: 'Magistrát města Pardubic', at: [1621.8, -800.6], area: 1882, r: 12, top: 15.2, build: buildRadnice, solids: radniceSolids },
   { id: 'bartolomej', name: 'Svatý Bartoloměj', at: [1521.7, -790.5], area: 702, top: 14.5, build: buildBartolomej },
   { id: 'zvonice', at: [1541.7, -751.8], area: 100, r: 5, top: 20, build: buildZvonice },

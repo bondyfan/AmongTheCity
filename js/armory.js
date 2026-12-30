@@ -140,7 +140,7 @@ export class Armory {
     return true;
   }
 
-  step(dt, { aim, held, pressed, blocked }) {
+  step(dt, { aim, held, pressed, blocked, coverShot }) {
     if (blocked || !this.slot) { this.cancel(held); return; }
     this.draw = Math.max(0, this.draw-dt);
     this.zoom += ((aim && !(this.gun.scope && (this.reload || this.draw)) ? 1 : 0)-this.zoom) * (1-Math.exp(-14*dt));
@@ -167,9 +167,11 @@ export class Armory {
       this.ammo.reserve -= n;
       return 'loaded';
     }
-    this.pending = edge ? Math.max(this.draw+.05,.14) : this.pending-dt;
+    // A tap can finish before the walker reaches cover and raises the gun.
+    this.pending = edge ? Math.max(this.draw+.05,coverShot ? .48 : .14) : this.pending-dt;
     if (this.draw || this.cooldown > 0 || this.waitRelease) return;
     if (!(this.pending > 0 || (held && this.gun.auto))) return;
+    if (this.ammo.rounds && coverShot && !coverShot()) return;
     this.pending = 0;
     if (!this.ammo.rounds) {
       this.waitRelease = true;

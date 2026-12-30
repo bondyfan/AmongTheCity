@@ -1,8 +1,11 @@
 import { mergeCracks } from './room-changes.js';
+import { parkMotion } from './carcontrol.js';
 import { normalizeKind, detachCabin } from './vehicles.js';
 import { setDoor, shutDoors } from './cardoor.js';
 import { budgetColor } from './netvehicles.js';
 import { unlock } from './carlocks.js';
+import { tierOf } from './theft/access.js';
+import { isStationCarId, spawnStationCar } from './police-station/parking.js';
 import { restoreParts } from './shot-car.js';
 import { nowMs } from './worldclock.js';
 import { aircraft, spawnKinds } from './spawn-space.js';
@@ -13,13 +16,22 @@ const trafficId=/^t:(-?\d+,-?\d+\/-?\d+|bus:\d+:-?\d+)#g(-?\d+)$/;
 const validId=id=>typeof id==='string' && id.length<=84 &&
   (spawnId(id) || trafficId.test(id) || /^(p:\d{1,6}|[kl]:-?\d+,-?\d+|u:[\w:-]{1,60})$/.test(id));
 const round=v=>Math.round(v*100)/100;
+// Keep ordinary off/running and the timed-spawn array layout intact.
+// Public parking can pass on a hot engine, never the right to sell it.
+const OPEN=2, HOT=3, HOT_OFF=4, SOLD=5;
+const streetId=id=>/^[pklu]:/.test(id);
+function motor(c) {
+  const live=c.ignition==='running';
+  if (!c.theftAccess) return live ? 1 : 0;
+  return c.theftAccess==='open' || c.theftAccess==='starting' ? OPEN : live ? HOT : HOT_OFF;
+}
 const scalar=(v,max)=>Number.isFinite(v) && Math.abs(v)<=max;
 const mask=(v,max)=>Number.isInteger(v) && v>=0 && v<=max;
 const kind=k=>typeof k==='string' && /^[a-zA-Z0-9_]{1,32}$/.test(k) && normalizeKind(k)===k && !Object.hasOwn(Object.prototype,k);
 const xyz=v=>Array.isArray(v) && v.length===3 && v.every(x=>scalar(x,25));
 
 export function carId(c) {
-  if (!c || c.owned || c.story || c.rescue) return;
+  if (!c || c.owned || c.securityCopy || c.story || c.rescue) return;
   if (Number.isInteger(c.parkIdx)) return 'p:'+c.parkIdx;
   return c.cid || (c.ai?.trip ? 't:'+c.ai.trip : undefined);
 }
@@ -30,6 +42,7 @@ export class RoomCars {
     this.changes=changes;
     this.moved=new Set();
     this.active=new Map();
+    this.rolling=new Set();
     this.swings=new Map();
     this.dirty=true;
     this.painted=new WeakMap();
@@ -51,7 +64,7 @@ export class RoomCars {
     }
     changes.register('park',(id,a)=>validId(id) && (a.length===0 ||
       (spawnId(id) ? a.length===9 && validLife(a[8]) && spawnKinds.includes(a[0]) && !bikeKinds.includes(a[0]) && mask(a[7],1)
-        : (a.length===7 || a.length===8 && mask(a[7],1)) && kind(a[0])) &&
+        : (a.length===7 || a.length===8 && mask(a[7],streetId(id) && tierOf({kind:a[0]}) ? SOLD : 1)) && kind(a[0])) &&
       mask(a[1],0xffffff) && mask(a[2],255) && a.slice(3,7).every(x=>scalar(x,1e6)) &&
       scalar(a[4],5000) && scalar(a[6],4)),id=>{this.reserve(id);this.dirty=true;});
     changes.register('parts',(id,[k,d,t,l])=>validId(id) && kind(k) && mask(d,1200) &&
@@ -101,10 +114,10 @@ export class RoomCars {
   reserve(id) {
     const m=trafficId.exec(id);
     if (m) this.traffic.claimSlot(m[1],+m[2]);
-    if (/^[kl]:/.test(id)) this.moved.add(id);
+    if (/^[kl]:/.test(id) || isStationCarId(id)) this.moved.add(id);
   }
   start(c) {
-    if (c.owned || c.story || c.rescue) {
+    if (c.owned || c.securityCopy || c.story || c.rescue) {
       // Private vehicles never create public parking entries. Only this
       // ride can be hit, even if the driver changes to an identical car.
       c.wreckKey='ride:'+crypto.getRandomValues(new Uint32Array(3)).join('-');
@@ -116,10 +129,65 @@ export class RoomCars {
     c.cid=carId(c) || 'u:'+crypto.getRandomValues(new Uint32Array(3)).join('-');
     this.reserve(c.cid);
   }
+  taken(c) {
+    const id=carId(c);
+    if (!id) return false;
+    for (const active of this.active.values()) if (id===active) return true;
+    const row=this.changes.rows.get('park|'+id);
+    return !!row && row[3]!==this.changes.net.uid;
+  }
+  // Two durable positions (release and rest). Between them only the
+  // releasing peer simulates the vehicle. Tie samples to the release row
+  // so an old packet cannot move a parked or newly occupied car.
+  coastPose() {
+    if (!this.driverless?.active.size) return;
+    const out=[];
+    for (const c of this.driverless.active.keys()) {
+      const id=carId(c), row=c.parkRecord;
+      if (!id || !row || row[3]!==this.changes.net.uid || this.changes.rows.get('park|'+id)!==row) continue;
+      out.push([id,row[2],round(c.x),round(c.y),round(c.z),round(Math.atan2(Math.sin(c.heading),Math.cos(c.heading))),
+        round(c.speed),round(c._lat??0)]);
+      if (out.length===4) break;
+    }
+    return out.length ? out : undefined;
+  }
+  followCoasts(dt) {
+    const now=performance.now();
+    for (const [uid,r] of this.changes.net.remotes??[]) {
+      const poses=r.state?.coast, age=(now-r.lastSeen)/1000;
+      if (!Array.isArray(poses) || poses.length>4 || !(age>=0 && age<.6)) continue;
+      for (const a of poses) {
+        if (!Array.isArray(a) || a.length!==8) continue;
+        const [id,n,x,y,z,h,v,l]=a;
+        if (!validId(id) || !scalar(x,1e6) || !scalar(z,1e6) || !scalar(y,5000) ||
+            !scalar(h,4) || !scalar(v,105) || !scalar(l,65)) continue;
+        const row=this.changes.rows.get('park|'+id);
+        if (!row || row[3]!==uid || row[2]!==n || !row[4].length) continue;
+        const c=this.parked.find(c=>carId(c)===id);
+        if (!c || c.parkRecord!==row || c.ai || c.proxy || c.seats?.[0] || c.rocketWreck || c.sinking ||
+            c===this.game.car || c===this.player.boarding?.veh || this.driverless?.active.has(c)) continue;
+        const t=Math.min(.14,age), s=Math.sin(h), b=Math.cos(h);
+        const w=1-Math.exp(-22*dt);
+        c.x+=(x+(l*b-v*s)*t-c.x)*w;
+        c.z+=(z-(v*b+l*s)*t-c.z)*w;
+        c.y+=(y-c.y)*w;
+        c.heading+=Math.atan2(Math.sin(h-c.heading),Math.cos(h-c.heading))*w;
+        c.speed=v; c._lat=l; c.vGround=Math.hypot(v,l);
+        c.remoteCoast=r.lastSeen;
+        this.rolling.add(c);
+      }
+    }
+    for (const c of this.rolling) {
+      if (c.remoteCoast!=null && now-c.remoteCoast<650) continue;
+      this.rolling.delete(c);
+      if (c.remoteCoast!=null && c!==this.game.car && !c.ai) parkMotion(c);
+      c.remoteCoast=null;
+    }
+  }
   spawn(c) {
     // A dev car exists before anyone takes the wheel. Publish its actual
     // paint, trim and ground position through the normal parked-car record.
-    if (c.owned || c.story || c.rescue || c.parkIdx!=null) return;
+    if (c.owned || c.securityCopy || c.story || c.rescue || c.parkIdx!=null) return;
     c.cid='s:'+crypto.getRandomValues(new Uint32Array(3)).join('-');
     c.spawnLife=newLife();
     this.park(c);
@@ -149,6 +217,12 @@ export class RoomCars {
     }
     this.dirty=true;
   }
+  sell(c) {
+    const id=carId(c), row=this.changes.rows.get('park|'+id);
+    if (!id || !streetId(id) || c.theftAccess!=='started' || this.taken(c) ||
+        row?.[4][0]!==c.kind || ![HOT,HOT_OFF].includes(row[4][7])) return false;
+    return this.changes.put('park',id,[...row[4].slice(0,7),SOLD]);
+  }
   park(c) {
     const id=carId(c);
     if (!id) return;
@@ -159,9 +233,10 @@ export class RoomCars {
     }
     this.reserve(id);
     const data=[c.spawnKind??c.kind,c.color&0xffffff,c.look??0,round(c.x),round(c.y),round(c.z),
-      round(Math.atan2(Math.sin(c.heading),Math.cos(c.heading))),c.ignition==='running' ? 1 : 0];
+      round(Math.atan2(Math.sin(c.heading),Math.cos(c.heading))),motor(c)];
     if (c.spawnLife) data.push(c.spawnLife);
-    if (this.changes.put('park',id,data) && c.rocketWreck) c.parkRecord=this.changes.rows.get('park|'+id);
+    if (this.changes.put('park',id,data) && (c.rocketWreck || this.driverless?.active.has(c)))
+      c.parkRecord=this.changes.rows.get('park|'+id);
     this.damage(c);
   }
   impact(c) {
@@ -171,7 +246,7 @@ export class RoomCars {
     this.damage(c);
     if (c.ai) this.changes.net.net.sendEvent({type:'shunt',id,x:round(c.x),z:round(c.z),
       h:round(c.heading),speed:round(c.speed)});
-    else if (!c.pursuit) this.park(c);
+    else if (c!==this.game.car && !c.pursuit && c.remoteCoast==null && !this.driverless?.active.has(c)) this.park(c);
   }
   shunt({id,x,z,h,speed},peer) {
     if (!peer || !validId(id) || !trafficId.test(id) || !scalar(x,1e6) || !scalar(z,1e6) ||
@@ -193,6 +268,7 @@ export class RoomCars {
     }
   }
   tick(dt, now=nowMs()) {
+    this.followCoasts(dt);
     this.timer=(this.timer??0)-dt;
     if (!this.dirty && this.timer>0 && now<this.nextSweep) return;
     this.nextSweep=now+250;
@@ -210,7 +286,7 @@ export class RoomCars {
       const c=this.parked[i];
       if (c.spawnLife && c.owned) this.adopt(c);
       if (c.roomCopy && !c.owned) {
-        if (c!==mine && c!==this.player.boarding?.veh && c!==this.player.inCar &&
+        if (c!==mine && c!==this.player.boarding?.veh && c!==this.player.inCar && !this.driverless?.active.has(c) &&
             Math.hypot(c.x-this.player.pos.x,c.z-this.player.pos.z)>(c.spawnLife?1100:500)) {
           this.vehicles.remove(c);
           this.parked.splice(i,1);
@@ -240,7 +316,7 @@ export class RoomCars {
         }
         continue;
       }
-      if (boarding.has(id) || c?.seats?.some(Boolean) && life) continue;
+      if (boarding.has(id) || c?.seats?.some(Boolean) && life || this.driverless?.active.has(c)) continue;
       if (life && expired(life,c??{x,z},this.player,this.changes.net.remotes,now)) {
         this.changes.put('park',id,[]);
         if (c && !c.proxy) removeSpawn(this,c);
@@ -248,6 +324,15 @@ export class RoomCars {
         continue;
       }
       if (c?.proxy || c?.sinking || c?.parkRecord===row) continue;
+      if (running===SOLD) {
+        if (c?.kind===k && !c.ai && !c.seats?.some(Boolean) && this.parked.includes(c)) {
+          this.parked.splice(this.parked.indexOf(c),1);
+          if (this.parkedFleet?.[c.parkIdx]===c) this.parkedFleet[c.parkIdx]=null;
+          this.vehicles.remove(c);
+          cars.delete(id);
+        }
+        continue;
+      }
       if (!row[4].length) {
         if (c?.spawnKind) removeSpawn(this,c);
         else if (c && !c.ai && !id.startsWith('p:') && this.parked.includes(c)) {
@@ -262,7 +347,10 @@ export class RoomCars {
         copies++;
         if (aircraft(k)) c=addAircraft(this,k,x,z,h);
         else {
-          c=this.vehicles.add(k,x,z,h,budgetColor(k,color),look);
+          if (isStationCarId(id)) {
+            c=spawnStationCar(this.traffic,id,x,z,h);
+            if (c.kind!==k) { this.vehicles.remove(c); continue; }
+          } else c=this.vehicles.add(k,x,z,h,budgetColor(k,color),look);
           this.parked.push(c);
         }
         c.cid=id; c.roomCopy=true;
@@ -270,10 +358,19 @@ export class RoomCars {
       }
       if ((c.spawnKind??c.kind)!==k || c.ai) continue;
       if (life) c.spawnLife=life;
-      Object.assign(c,{x,y,z,heading:h,speed:0,parkRecord:row,ignition:running ? 'running' : 'off'});
+      if (!aircraft(k)) {
+        parkMotion(c);
+        this.rolling.delete(c);
+        c.remoteCoast=null;
+      }
+      const localStart=row[3]===this.changes.net.uid && c.theftAccess==='started';
+      if (running===OPEN) c.theftAccess='open';
+      else if (running===HOT || running===HOT_OFF) c.theftAccess=localStart ? 'started' : 'shared';
+      Object.assign(c,{x,y,z,heading:h,speed:0,parkRecord:row,ignition:running===1 || running===HOT ? 'running' : 'off'});
       c.mesh.position.set(x,y,z);
       c.mesh.rotation.y=h;
-      if (!c.spawnKind) unlock(c);
+      // An impact can publish a cold, locked station car with no driver.
+      if (!c.spawnKind && (!c.stationPatrol || running)) unlock(c);
     }
     for (const row of this.changes.rows.values()) {
       const [type,key,,,a]=row;

@@ -116,6 +116,13 @@ body { font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; user-sele
   color: #ffb27a; font-size: 17px; letter-spacing: 3px; font-weight: 700;
   text-shadow: 0 2px 8px rgba(0,0,0,0.9);
 }
+#pod.tank-load {
+  right: auto; bottom: auto; top: max(24px, 5vh); left: 50%; transform: translateX(-50%);
+  font: 650 14px/1.5 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  white-space: nowrap; letter-spacing: .03em;
+  border: 1px solid #ffc79170; border-radius: 6px; background: #101914e6; padding: 4px 12px;
+}
+.mobile #pod.tank-load { top: calc(var(--edge-t) + 52px); font-size: 12px; }
 /* Flight reticle. NOT pinned to the middle of the screen: main.js projects the
    rocket's own predicted impact point and drops the sight there, so it hangs
    over the helicopter in level flight and slides onto the target as you nose
@@ -904,6 +911,19 @@ html, body { overscroll-behavior: none; touch-action: none; }
   background: rgba(6, 9, 14, 0.5);
 }
 .atc-pn-back.atc-open { display: flex; }
+/* Leave the street and police warnings visible over the tools. */
+.car-puzzle #hud :is(#action-hint,#radio,#speedo,#car-name,#car-model,#fuel) { visibility: hidden; }
+.car-puzzle #toasts {
+  right: auto; left: 50%; transform: translateX(-50%);
+  top: max(8px, env(safe-area-inset-top)); align-items: center;
+}
+.car-puzzle .atc-toast:not(.warn) { display: none; }
+@media (min-width: 740px) {
+  .car-puzzle .atc-pn-back.atc-lock { justify-content: flex-end; }
+}
+@media (max-width: 680px) {
+  .car-puzzle #toasts { top: max(90px, env(safe-area-inset-top)); }
+}
 .atc-pn {
   width: min(600px, 100%); max-height: min(84vh, 100%); display: flex; flex-direction: column;
   color: #e8ecf4; font-family: "Trebuchet MS", "Segoe UI", sans-serif;

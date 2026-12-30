@@ -1,7 +1,7 @@
 import { laneAt, laneFoot } from './ailane.js';
 import { sameLevel } from './levelsep.js';
 import { laneSide } from './regions.js';
-import { bodyGap, forwardGap } from './traffic-clearance.js';
+import { bodyGap, forwardGap, canBackOut } from './traffic-clearance.js';
 import { rejoinSpeed, PASS_SPEED as SPEED } from './traffic-rejoin.js';
 
 const SIDE = laneSide();
@@ -190,8 +190,28 @@ function clear(sys,p,m,d,indicating=false) {
           : overlaps(a[i],a[i+1],a[i+3],a[i+2],1.5)) return false;
   }
   for (const group of [sys.people,sys.walkers]) if (group)
-    for (const w of group) if (overlaps(w.x,w.z,w.y,1,0.8)) return false;
+    for (const w of group) if (overlaps(w.x,w.z,w.gy ?? w.y,1,0.8)) return false;
   return true;
+}
+
+// A fist can reach a bonnet much closer than a car can steer around a
+// person. Only back up on a straight, with a clear escape AND a clear rear.
+function makeRunUp(sys,p,w,near,first) {
+  const b=p.body, fx=-Math.sin(p.sh), fz=-Math.cos(p.sh);
+  const ahead=(w.x-p.sx)*fx+(w.z-p.sz)*fz;
+  const distance=Math.ceil((b.len/2+5.9-ahead)*5)/5;
+  if (distance<.2 || distance>7 || b.len>5.5 || p.reverse || p.gaveWay ||
+      p.s-p.edge.cum[p.seg]<distance+b.len/2+2 || p.edge.road.br) return;
+  const backed={...p,sx:p.sx-fx*distance,sz:p.sz-fz*distance,bArc:p.bArc-distance};
+  for (const side of [first,-first]) {
+    const m=plan(sys,backed,w,side);
+    if (!m || m.fx*fx+m.fz*fz<.998 || !clear(sys,p,m,0)) continue;
+    if (canBackOut(sys,p,near,fx,fz,distance+.6)) {
+      w.reverse=distance;
+      p.car.provoked.backed=true;
+    }
+    return;
+  }
 }
 
 export function passSpeed(sys,p,index,allowed,dt,near) {
@@ -213,19 +233,25 @@ export function passSpeed(sys,p,index,allowed,dt,near) {
       return 0;
     }
     w.time+=dt;
+    const strike=p.car.provoked;
+    const flee=strike && !strike.stop && !p.gunfire && w.id===strike.target;
+    if (!allowed || !flee) w.reverse=0;
     if (!allowed) { p.pass=null; return Infinity; }
-    if (w.time<w.wait) return 0;
+    if (w.reverse || w.time<(flee ? .45 : w.wait)) return 0;
     if (!m) {
       if ((w.retry=(w.retry??0)-dt)>0) return 0;
       w.retry=0.4;
       // When both routes fit, prefer the side away from the gun. Each
       // candidate still has to clear the kerbs, people and oncoming lane.
-      const first=p.gunfire?.away || -SIDE;
+      const first=p.gunfire?.away || (flee && strike.away) || -SIDE;
       for (const side of [first,-first]) {
         const candidate=plan(sys,p,w,side);
         if (candidate && clear(sys,p,candidate,0,true)) { m=p.pass=candidate; break; }
       }
-      if (!m) return 0;
+      if (!m) {
+        if (flee && !strike.backed) makeRunUp(sys,p,w,near,first);
+        return 0;
+      }
     } else if (!clear(sys,p,m,0,true)) { p.pass=null; return 0; }
     m.signal+=dt;
     if (m.signal<INDICATE || !clear(sys,p,m,0)) return 0;

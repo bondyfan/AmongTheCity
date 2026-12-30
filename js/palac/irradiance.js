@@ -53,6 +53,12 @@ export function relight(data,lamps,changed,items){
   }
 }
 
+// A wall can point to a damage handler, its parent and live mesh buffers.
+// Send only the numeric footprint and type read by bake, in the same order.
+export function lightWalls(boxes) {
+  return Array.from(boxes,({u,v,y,w,d,top,kind,du,dv})=>({u,v,y,w,d,top,kind,du,dv}));
+}
+
 export function bake(boxes,lamps) {
   const data=new Uint8Array(width*height*4);
   const paint=painter(data);

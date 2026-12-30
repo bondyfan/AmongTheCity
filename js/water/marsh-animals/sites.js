@@ -1,4 +1,5 @@
 import { jitter } from '../brook.js';
+import { shoreFrogs } from './pond.js';
 
 const tau=Math.PI*2;
 const bin=(x,z)=>Math.floor(x)*1048576+Math.floor(z);
@@ -25,7 +26,7 @@ function* clearance(layer,eye,radius) {
       add(a[i+12],a[i+14],kind==='pad'?.31*Math.hypot(a[i],a[i+2]):.32);
     }
   }
-  for(const b of marsh.nearby(eye.x,eye.z,radius+4)) {
+  for(const b of marsh?.nearby(eye.x,eye.z,radius+4)??[]) {
     // Short rushes are batched after the height lattice in the bed.
     // Their paired root vertices have zero longitudinal UV.
     const a=b.group?.children[0]?.geometry.attributes;
@@ -79,7 +80,7 @@ function landing(marsh,x,z,wet) {
   const height=(u,v)=>marsh.at(x+u,z+v)?.[surface];
   const sx=(height(.05,0)-height(-.05,0))*10;
   const sz=(height(0,.05)-height(0,-.05))*10;
-  if(!(sx*sx+sz*sz<.043)) return;
+  if(!(sx*sx+sz*sz<(marsh.shore?.25:.043))) return;
   return {x,z,sx,sz,y:p[surface]-(wet?.029:0)};
 }
 
@@ -88,8 +89,11 @@ function landing(marsh,x,z,wet) {
 function bank(marsh,clear,x,z,dx,dz,seed) {
   const start=landing(marsh,x,z,false);
   if(!start) return;
-  const side=(seed-.5)*.51;
-  const home=landing(marsh,x-.43*dx+side*dz,z-.43*dz-side*dx,false);
+  // Follow the contour on a pond bank. The marsh is flatter, with
+  // enough room to hop straight down the exposed silt.
+  const side=marsh.shore?(seed<.5?-.37:.37):(seed-.5)*.51;
+  const back=marsh.shore?.14:.43;
+  const home=landing(marsh,x-back*dx+side*dz,z-back*dz-side*dx,false);
   const water=landing(marsh,x+.74*dx,z+.74*dz,true);
   if(!home || !water) return;
   const path=[home,start,water];
@@ -108,10 +112,10 @@ function bank(marsh,clear,x,z,dx,dz,seed) {
 
 // Visit stable world-space stations, near to far. Keep occupied routes
 // across plant refreshes and chunk additions whenever they are still safe.
-export function* survey(layer,eye,radius,limit,previous={}) {
+export function* survey(layer,eye,radius,limit,previous={},play) {
   const {marsh}=layer;
   const clear=yield* clearance(layer,eye,radius);
-  let pond=previous.pond;
+  let pond=marsh?.cells.size?previous.pond:null;
   if(pond && (distance(pond,eye)>radius || !swimmable(marsh,clear,pond))) pond=null;
   const frogs=[];
   const frogRange=radius*.48;
@@ -124,10 +128,11 @@ export function* survey(layer,eye,radius,limit,previous={}) {
     frogs.push(old && old.path.every((a,k)=>a.y===p.path[k].y)?old:p);
   }
   for(const f of previous.frogs??[]) {
+    if(f.pool || !marsh?.cells.size) continue;
     const w=f.path[2];
     addBank(f.x,f.z,(w.x-f.x)/.74,(w.z-f.z)/.74,f.seed);
   }
-  for(let r=0;r<=radius+1;r++) {
+  for(let r=0;marsh?.cells.size && r<=radius+1;r++) {
     if(pond && frogs.length===limit) break;
     if(pond && r>frogRange+1) break;
     for(let i=-r;i<=r;i++) for(let j=-r;j<=r;j+=Math.abs(i)===r?1:2*r) {
@@ -151,5 +156,7 @@ export function* survey(layer,eye,radius,limit,previous={}) {
     }
     yield;
   }
+  if(play?.pond.sites && frogs.length<limit)
+    yield* shoreFrogs(play,eye,frogRange,frogs,limit,clear,bank,previous.frogs);
   return {pond,frogs};
 }

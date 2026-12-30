@@ -69,6 +69,7 @@ import { SURF, surfaceMaterial } from './surfaces.js';
 import { trackFinish, trackSection, trackEnd, trackCap } from './forest-track.js';
 import { ROAD_FINISH, pragueStreet, streetQuad, streetCoordinates, utilityCut } from './prague-streets.js';
 import { furnitureInto } from './furniture.js';
+import { streetFloor } from './street-details/ground.js';
 import { lampGeoms } from './streetlamps.js';
 import { mastKind, mastsAlong } from './mastlamps.js';
 import { DecoSink, drum as kitDrum, post as kitPost, bar as kitBar, box as shopBox } from './propkit.js';
@@ -90,6 +91,7 @@ import { pavingBed } from './paving-bed.js';
 import { lawnBed } from './lawn-bed.js';
 import { sealedRects, sealedGrid } from './sealed.js';
 import { streetPlan, entranceOf, brandOf, signBrandOf, classify, storeyPlan } from './interiors.js';
+import { ordinaryDoor } from './front-door-kit.js';
 import { INTERIOR } from './config.js';
 import { ATLAS_N, BAYS, WIN_W, cellRect, PIN_U, PIN_V, typologyOf, roofOf, facadeRows,
   edgeRoles, rowFor, trimRect, TYPO_WALLS, PARTY_ROLE, litOf, litRow, litStart, LIT_N, signBand,
@@ -3881,14 +3883,29 @@ function ringFacade(sink, ring, isHole, P, edgeBase = 0) {
       // into a solid lintel with no pane, so those bays carry no light here.
       const c = ent.t * cols, hw = ent.w / 2 / L * cols;
       const d0 = Math.max(0, c - hw), d1 = Math.min(cols, c + hw);
-      const z0 = Math.min(d0, Math.max(0, Math.floor(c - hw - 1 + 1e-9) + 1));
-      const z1 = Math.max(d1, Math.min(cols, Math.ceil(c + hw - 1e-9)));
+      const step=P.rows.family==='church' ? 2 : 1;
+      const z0 = Math.min(d0, Math.max(0, Math.floor((c-hw+1e-9)/step)*step));
+      const z1 = Math.max(d1, Math.min(cols, Math.ceil((c+hw-1e-9)/step)*step));
       const cutDoor = door && P.sH > INTERIOR.entryH + 0.35;
       if (!cutDoor) {
         run(0, z0, yB, yT, row.uv, 0, 1, s, row.store, dk);
-        if (P.rows.joinery && !dk && !row.store && ent.w>0 && z1>z0) {
-          // One unlit atlas face for the actual entrance, even at altitude.
-          // Keep the doorway centred when it straddles a four-bay boundary.
+        if (P.ordinaryDoor && d1>d0) {
+          // Crop the full painted casing (56 by 60 texels) to the same
+          // footprint as the fitted leaf. Preserve adjacent masonry courses.
+          const h=Math.min(INTERIOR.entryH+INTERIOR.groundLift,P.sH), head=yB+h;
+          const oak=P.rows.joinery?.oak ?? (['tenement','house','church'].includes(P.rows.typ)?0x804728:0x345751);
+          const uv=houseDoorUV(ent.w/2,ent.w/2,3,ent.w*40/56,oak);
+          const kB=ao(yB), kT=ao(head);
+          sink.wallLit(ax+ex*d0*bayT,az+ez*d0*bayT,ax+ex*d1*bayT,az+ez*d1*bayT,
+            yB,head,fx,fz,uv[0],uv[1],uv[2],uv[3],
+            P.wr*kB,P.wg*kB,P.wb*kB,P.wr*kT,P.wg*kT,P.wb*kT,LIT_PIN,LIT_PIN,LIT_PIN);
+          const offset=P.rows.family==='church' ? .35 : P.rows.family==='tenement' ? .078 : null;
+          const u=row.uv[0]+(row.uv[2]-row.uv[0])/BAYS*offset;
+          const plaster=offset==null || row.store ? PLAIN_UV : [u,row.uv[1],u,row.uv[3]];
+          run(z0,d0,yB,yT,plaster,0,1,s,false,true);
+          run(d1,z1,yB,yT,plaster,0,1,s,false,true);
+          if (head<yT) run(d0,d1,head,yT,plaster,h/P.sH,1,s,false,true);
+        } else if (P.rows.joinery && !dk && !row.store && ent.w>0 && z1>z0) {
           const pitch=L*bayT, kB=ao(yB), kT=ao(yT);
           const uv=houseDoorUV((c-z0)*pitch,(z1-c)*pitch,P.sH,ent.w,P.rows.joinery.oak);
           sink.wallLit(ax+ex*z0*bayT,az+ez*z0*bayT,ax+ex*z1*bayT,az+ez*z1*bayT,
@@ -4392,18 +4409,12 @@ function buildingInto(f, geos, sink, facades, cell, trim, sign, marks, terrain, 
     // only a building that can have a shell has a doorway to agree with.
     const ent = (f.y ?? 0) < 0.5 && area >= 14
       ? entranceOf(f, cell?.roads, cell?.buildings) : null;
+    const fitted=ordinaryDoor({use,entrance:ent,sign:brand},f);
     const P = {
       y0, top, sH, storeys: sp.storeys, gridTop: y0 + sH * sp.storeys, wr, wg, wb,
       rows, id: f._id, lit: litOf(f, typ), trimUV: trimRect(rows.trim), parapet, ent,
-      // v5: every building that has an inside gets a front door in its facade.
-      // entranceOf caches its answer on the feature, so the hole never moves
-      // between rebuilds and always matches the gap pieces.js leaves in the
-      // interior lining.
-      // (NOTE: `y0 < 0.5` has been false on every real building since the
-      // terrain arrived, y0 being metres above sea level, so the far mesh cuts
-      // no doors today. Left exactly as found: the near shell has no canopy or
-      // sign board to match, so switching it back on would add a tier pop.)
-      door: y0 < 0.5 && ent ? ent : null,
+      ordinaryDoor:fitted,
+      door: y0 < 0.5 && ent && !fitted ? ent : null,
     };
     // shopfront, blank gable or garage doors, per edge
     P.roles = edgeRoles(f.o, rows, ent?.i);
@@ -5636,13 +5647,15 @@ function barrierInto(sink, f, grid, city, terrain = grid, metal = null) {
     if (L < 0.2 || L > 400) continue;       // a broken vertex is not a fence
     const n = metal ? Math.ceil(L/2) : Math.max(1, Math.min(60, Math.ceil(L / 2)));
     const ux = (bx - ax) / L, uz = (bz - az) / L;
-    const gaps = metal && metalOpenings(metal,f,ax,az,ux,uz,L);
+    const gaps = metal ? metalOpenings(metal,f,ax,az,ux,uz,L) : f._burialCuts?.[i];
     const px2 = -uz * thin, pz2 = ux * thin;
     for (let k = 0; k < n; k++) {
       let t0 = k / n, t1 = (k + 1) / n, terminal = k===n-1 && i===f.p.length-2;
       if (metal) {
         const x=ax+(bx-ax)*(k+.5)/n, z=az+(bz-az)*(k+.5)/n;
         if (x<metal.x || x>=metal.x+CHUNK || z<metal.z || z>=metal.z+CHUNK) continue;
+      }
+      if (gaps) {
         for (const [lo,hi] of gaps) {
           if (hi<=t0*L || lo>t1*L) continue;
           if (lo>t0*L) { t1=lo/L; terminal=true; break; }
@@ -5697,6 +5710,7 @@ function barrierInto(sink, f, grid, city, terrain = grid, metal = null) {
       const np = Math.min(40, Math.floor(L / spec.step));
       for (let k2 = 0; k2 <= np; k2++) {
         const t = np ? k2 / np : 0;
+        if (gaps?.some(([lo,hi])=>t*L>=lo && t*L<=hi)) continue;
         const x2 = ax + (bx - ax) * t, z2 = az + (bz - az) * t;
         if (spans?.size && bridgeParapet(spans, x2, z2, ux, uz)) continue;
         const gy = base(x2, z2, ux, uz) - 0.1;
@@ -6536,6 +6550,10 @@ function scatterBushes(f, x0, z0, x1, z1, waters, out) {
       const z = (gj + 0.5 + 0.34 * (rnd(seed, 2) - 0.5)) * BUSH_STEP;
       if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
       if (!pointInPolygon(x, z, ring)) continue;
+      if (f._burialHedge && !f.o.some(([a,b],i) => {
+        const [c,d] = f.o[(i+1)%f.o.length];
+        return distPointToSegment(x,z,a,b,c,d,null) < .96;
+      })) continue;
       let ok = true;
       for (const h of holes) if (pointInPolygon(x, z, h)) { ok = false; break; }
       if (ok && waters.length && inWater(x, z, waters)) ok = false;
@@ -7275,13 +7293,17 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       islandPlants(sink,trees,ground,corr,cell.buildings,cell,rnd,onPad);
       yield;
     }
-    if (!roadsOnly) furnitureInto(sink, cell, key, stand, hexRGB, rndAt, chunkKey, deco);
+    const floor = CZECH_YARD && !roadsOnly ? streetFloor(city,sink,flat,orthoGround) : null;
+    if (!roadsOnly) {
+      const seats=furnitureInto(sink, cell, key, stand, hexRGB, rndAt, chunkKey, deco, floor, mats.terrain);
+      if (seats) group.userData.benches=seats;
+    }
     // zahrádky: tables on the pavement outside every café the tiles name
     if (!roadsOnly && mats.terrain) terracesInto(terraces, cell, key, stand, hexRGB, rndAt,
       (x, z, margin) => onCarriageway(cell, null, x, z, margin) ||
-        (CZECH_YARD && inWater(x,z,wet) && cell.roads.some(pierTrim)), chunkKey);
+        (CZECH_YARD && inWater(x,z,wet) && cell.roads.some(pierTrim)), chunkKey, floor);
     // the square of soil every tree on paving stands in (js/treepits.js)
-    if (scatter) treePitsInto(sink, cell, trees, specOf, mats.terrain, plates);
+    if (scatter) treePitsInto(sink, cell, trees, specOf, mats.terrain, plates, CZECH_YARD ? hexRGB : null);
     // fences, walls, noise barriers — the lines that divide one plot from the
     // next, and the reason a town stops looking like houses dropped in a field
     let streets;

@@ -24,8 +24,10 @@
 // police, your bullets. Math.random is allowed here; a test injects `rnd`.
 // ==========================================================================
 
-import { trace } from './foot-trace.js';
+import { trace, pointAt } from './foot-trace.js';
+import { fenceHit } from './fence-ray.js';
 import { coverHit } from './police-cover.js';
+import { openCover } from './cover-pose.js';
 import * as THREE from 'three';
 import {
   aimSigma, gauss, FOOT_R, FOOT_H, FOOT_CY, CAR_CY, CAR_H,
@@ -139,9 +141,23 @@ export class Gunfire {
     const foot = !!tgt.foot;
     const car = foot ? null : tgt.car;
     if (!foot && !car) return 'miss';
-    const cx = foot ? tgt.x : car.x, cz = foot ? tgt.z : car.z;
+    let cx = foot ? tgt.x : car.x, cz = foot ? tgt.z : car.z;
     const by = foot ? tgt.y : (car.y ?? 0);
-    const cy = by + (foot ? FOOT_CY : CAR_CY);
+    let cy = by + (foot ? FOOT_CY : CAR_CY);
+    let top = FOOT_H, lean = 0;
+    // Keep pursuit and arrest at the feet. Only the shot follows the
+    // crouch or exposed shoulder, with real geometry still deciding cover.
+    const pose = foot && this.player?.cover;
+    if (pose) {
+      const k = openCover(pose), w = pose.blend;
+      const h = (this.player._cit?.headTop ?? 1.76) * (this.player.mesh?.scale.y ?? 1);
+      lean = pose.side * .5 * k * w;
+      cx += pose.nz * lean;
+      cz -= pose.nx * lean;
+      const raised = pose.low ? h - .1 : h * .69;
+      cy += w * (.65 + (raised - .65)*k - FOOT_CY);
+      top += w * (h - (pose.low ? .5 : .41)*(1-k) - (pose.low ? 0 : .21*k) - FOOT_H);
+    }
     let dx = cx - sx, dy = cy - sy, dz = cz - sz;
     const d = Math.hypot(dx, dy, dz);
     if (!(d > 1e-6)) return 'blocked';
@@ -152,7 +168,7 @@ export class Gunfire {
     const aim = { x:dx/d, y:dy/d, z:dz/d };
     // A close wall or door can be between the officer and the muzzle.
     const lane = shoulder ? d + Math.hypot(sx-shoulder.x, sy-shoulder.y, sz-shoulder.z) : d;
-    if (this._obstacle(shoulder ?? origin, aim, lane, cars)?.distance < lane) return 'blocked';
+    if (this._obstacle(shoulder ?? origin, aim, lane, cars, pose && lane)?.distance < lane) return 'blocked';
     // the aim, thrown off by the Gaussian angle on both axes
     const spread = aimSigma(moving, tgt.speed ?? 0, acc);
     const sig = cannon || gunship ? spread : Math.max(spread,Math.min(.13,(foot ? .21 : .7)/d));
@@ -166,13 +182,17 @@ export class Gunfire {
     const traceCar = car?.mesh?.userData?.traceCar;
     const part = traceCar?.(car,origin,direction,tMax,origin);
     // A ray through two open windows must not hit an invisible metal box.
-    const t = foot
-      ? rayCylinder(sx, sy, sz, dx, dy, dz, cx, cz, FOOT_R, by, by + FOOT_H, tMax)
+    let t = foot
+      ? rayCylinder(sx, sy, sz, dx, dy, dz, cx, cz, FOOT_R, by + (lean ? .65 : 0), by + top, tMax)
       : traceCar ? part?.distance ?? -1 : rayCarBox(sx, sy, sz, dx, dy, dz, car, by, tMax);
+    if (lean) {
+      const legs = rayCylinder(sx, sy, sz, dx, dy, dz, tgt.x, tgt.z, FOOT_R, by, by + .82, tMax);
+      if (legs >= 0 && (t < 0 || legs < t)) t = legs;
+    }
     let kind = t >= 0 ? (foot ? 'foot' : 'car') : 'miss';
     let end = t >= 0 ? t : tMax;
     let hit = kind === 'car' ? {kind:'car',object:car,material:'metal',anchor:car.mesh,...part} : null;
-    const w = this._obstacle(origin,direction,end,cars);
+    const w = this._obstacle(origin,direction,end,cars,pose && d);
     if (w?.distance < end) { kind = 'wall'; end = w.distance; hit = w; }
     if (cover) {
       const stop = coverHit(cover,origin,direction,end);
@@ -186,6 +206,7 @@ export class Gunfire {
     const st = this.stats;
     st.shots++;
     const ex = sx + dx * end, ey = sy + dy * end, ez = sz + dz * end;
+    this.onReport?.(sx,sy,sz,ex,ey,ez);
     if (cannon) this.sounds.cannon(sx,sy,sz);
     else this.audio.report(origin,gunship);
     // Decide penetration once, before queuing a delayed surface sound.
@@ -216,7 +237,7 @@ export class Gunfire {
         if (hit.paneStage===3) hit.glass ??= shardStrip(hit);
       }
       const pass = kind === 'wall' || kind === 'miss'
-        ? nearPass(origin,direction,end,cx,by+(foot ? 1.48 : 1.13),cz) : null;
+        ? nearPass(origin,direction,end,cx,by+(foot ? top - .32 : 1.13),cz) : null;
       // Glass has its own fracture or shatter, including when the same
       // round reaches the driver. Keep suppressing duplicate panel sounds.
       this.fx.fire(origin,direction,end,cabin && !hit?.paneStage ? null : hit,pass,gunship,cannon,muzzle);
@@ -251,13 +272,23 @@ export class Gunfire {
     takeShot(v, n, this.feedback, 'police', source, point, car);
   }
 
-  _obstacle(origin, dir, limit, cars) {
+  _obstacle(origin, dir, limit, cars, coverAt) {
     const city = this.city;
     if (!city && !cars.length) return null;
     try {
       // The same query used by player weapons, including doors, barriers,
       // glass, passing cars, terrain and bridge decks. Never apply damage.
       const hit = trace(city ?? {}, origin, dir, limit, cars);
+      // Check the actual fence near the crouching player. An open gate
+      // leaves the grid immediately, even during an existing peek.
+      if (coverAt) {
+        const start = Math.max(0,coverAt-2);
+        const stop = Math.min(hit?.distance ?? limit,coverAt);
+        if (start < stop) {
+          const t = fenceHit(city,pointAt(origin,dir,start),dir,stop-start);
+          if (t != null) return {distance:start+t,kind:'wall',material:'wood'};
+        }
+      }
       if (hit) return hit;
       if (city?.buildingAt && !city.buildingHitAt) {
         const n = Math.min(WALL_MAX, Math.ceil(limit/WALL_STEP));

@@ -5,6 +5,7 @@ import { getSettings } from './settings.js';
 import { WORLD } from './worldsettings.js';
 import { peopleReady } from './characters/avatars.js';
 import { PavementIndex } from './pedestrian-walks.js';
+import { planPause } from './outdoor-pauses.js';
 
 const TRIP = 900;
 const RANGE = 205;
@@ -16,11 +17,11 @@ const mod = (n, d) => n - d * Math.floor(n / d);
 // A shared phase distributes parties around both directions of a walk.
 // Different strides and companions, one pace per strip so faster groups
 // cannot spend minutes overtaking slower ones on the same walking line.
-function parties(route) {
+function parties(route, sys, trail) {
   const { span, path, id } = route;
   const speed = 1.15 + random(id, 4) * 0.42;
   const n = Math.floor(span / route.gap + random(id, 11));
-  const groups = [];
+  const groups = [], taken = [];
   const start = random(id, 3);
   const steps = [{ r: path, off: 0, dir: 1, base: 0, len: span }];
   // On a narrow walk leave a lane for the oncoming group. Stagger the
@@ -51,23 +52,38 @@ function parties(route) {
         speed,
       });
     }
+    if (!trail && count === 1) members[0].pause = planPause(sys, members[0], taken);
     groups.push({ members, threshold: random(seed, 10), turnover: random(seed, 13) * TRIP, rank: random(seed, 14) });
   }
   return groups;
 }
 
-// This timetable has no road crossings or dwells. A folded line can be
-// evaluated without constructing a single per-turn keyframe.
+// One flat interval in a solo walk's folded line. Subtract the time spent
+// stopped from the stride clock, even across a negative-time wrap.
 export function groupArc(s, wt, out) {
   const f = s.flow ?? s;
-  const walked = f.phase + wt * f.speed;
-  const t = mod(walked, f.span * 2);
+  let walked = f.phase + wt * f.speed;
+  let t = mod(walked, f.span * 2);
+  out.kind = DW.WALK;
+  out.i = out.tIn = out.tOut = 0;
+  if (f.pause) {
+    const {at,duration} = f.pause;
+    const hold = duration*f.speed, period = f.span*2+hold;
+    const turn = Math.floor(walked/period);
+    const u = walked - turn*period;
+    t = u - Math.max(0,Math.min(hold,u-at));
+    walked = turn*f.span*2 + t;
+    if (u >= at && u < at+hold) {
+      out.kind = DW.PAUSE;
+      out.i = turn;
+      out.tIn = (u-at)/f.speed;
+      out.tOut = duration-out.tIn;
+    }
+  }
   out.arc = t < f.span ? t : f.span * 2 - t;
   out.sign = t < f.span ? 1 : -1;
   out.walked = walked;
-  out.kind = DW.WALK;
-  out.v = 1;
-  out.i = out.tIn = out.tOut = 0;
+  out.v = out.kind === DW.WALK ? 1 : 0;
   out.ref = -1;
   return out;
 }
@@ -151,7 +167,7 @@ export class WalkingGroups {
         const share = day * knob;
         const trail = sys.forest.uses(route.path, 0, route.span);
         const localShare = trail ? sys.forest.share : sys.villages.groupShare(sys, route);
-        for (const g of (route.groups ??= parties(route))) {
+        for (const g of (route.groups ??= parties(route, sys, trail))) {
           const a = groupArc(g.members[0], wt, pose);
           groupPose(g.members[0], a.arc, a.sign, pose);
           const d2 = (pose.x - fx) ** 2 + (pose.z - fz) ** 2;

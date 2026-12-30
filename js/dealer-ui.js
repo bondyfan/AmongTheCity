@@ -3,6 +3,7 @@ import { ARMS } from './armory.js';
 import { el, makePanel } from './panel.js';
 import { kc } from './prices.js';
 import { distance } from './dealer-place.js';
+import { MOBILE } from './mobile.js';
 
 function button(label, fn, cls = '') {
   const b = el('button',cls,label);
@@ -27,7 +28,7 @@ function ring() {
 }
 
 export function contacts(dealer, phone, tickets) {
-  let body, call, stop, timer, error, meters, talking;
+  let body, call, stop, timer, error, meters, talking, broker;
   function leave() {
     clearTimeout(timer);
     stop?.();
@@ -48,15 +49,21 @@ export function contacts(dealer, phone, tickets) {
     const p = dealer.place;
     const screen = el('div','atc-contacts');
     const status = timer ? 'Vytáčím…' : talking ? 'Hovor spojen' : p ? 'Domluvená schůzka' : 'Oblíbený kontakt';
+    broker = !timer && !talking && dealer.trade?.contact();
+    if (broker) {
+      screen.classList.add('dc-trade');
+      screen.append(broker);
+    }
     screen.append(el('small','',status),el('div','dc-monogram','R'),
-      el('strong','','Roman'),el('span','','Prodejce zbraní · ✱404'));
+      el('strong','','Roman'),el('span','',broker ? 'Zbraně a nářadí · ✱404' : 'Prodejce zbraní · ✱404'));
     meters = call = null;
     if (p) {
       const note = el('div','dc-note');
       meters = el('b');
+      const open = MOBILE ? 'otevři kufr' : 'stiskni E';
       note.append(meters,el('div','',talking
-        ? '„Poslal jsem ti polohu. Hledej petrolejovou dodávku. Přijď pěšky k zadním dveřím a zmáčkni E.“'
-        : 'Petrolejová dodávka. U zadních dveří stiskni E.'));
+        ? '„Poslal jsem ti polohu. Hledej petrolejovou dodávku. Přijď pěšky k zadním dveřím a '+open+'.“'
+        : 'Petrolejová dodávka. U zadních dveří '+open+'.'));
       screen.append(note);
       if (talking) screen.append(button('Zavěsit',() => phone.close(),'dc-end'));
       else screen.append(button('Ukázat trasu',() => { dealer.pin(); phone.close(); },'dc-dial'));
@@ -78,13 +85,17 @@ export function contacts(dealer, phone, tickets) {
   return {
     title:'Kontakty', build(node) { body=node; render(); },
     enter:render, leave, refresh,
-    key(n) { if (n===1 && call) { call.click(); return true; } },
+    key(n) {
+      if (n===1 && call) { call.click(); return true; }
+      if (n===2 && broker) { broker.click(); return true; }
+    },
   };
 }
 
 export function trunkPanel(dealer) {
   const panel = makePanel({ title:'Romanův kufr', onClose() {
     document.body.classList.remove('atc-at-van');
+    tools?.reset();
     dealer.close();
   }});
   panel.root.classList.add('atc-trunk');
@@ -119,8 +130,9 @@ export function trunkPanel(dealer) {
   controls.append(info,confirm);
   panel.body.append(nav,choices,controls);
   panel.card.append(models);
-  let last;
+  let last, tools;
   function refresh() {
+    tools?.refresh();
     const {selection, ready, arms, balance} = dealer;
     const first=1+2*Math.floor((selection-1)/2);
     const key = [selection,ready,balance,arms.owns(first),arms.owns(first+1)].join('/');
@@ -148,8 +160,10 @@ export function trunkPanel(dealer) {
   }
   return {
     panel, refresh,
+    installTools(mount) { tools = mount(panel); },
     open() {
       document.body.classList.add('atc-at-van');
+      tools?.reset();
       panel.open();
       last=null;
       refresh();

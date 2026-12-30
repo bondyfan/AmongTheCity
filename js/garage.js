@@ -89,11 +89,11 @@ export class Garage {
     // a car still on a showroom's premises is sold new, at the showroom's price (js/stores/showroom.js);
     // one that was driven off them is stolen goods and is priced, or refused, like any other car
     const show = !mine && car._show && !car._show.gone ? showroomOffer(car.kind, damage) : null;
-    const offer = mine || car.rescue || car.story ? null : show ?? carOffer(car.kind, this.seedOf(car), damage);
+    const offer = mine || car.rescue || car.stationPatrol || car.story || car.armourKind || car.securityCopy || car.theftAccess ? null : show ?? carOffer(car.kind, this.seedOf(car), damage);
     const stopped = Math.abs(car.speed ?? 0) < 0.5;
     return {
       car, mine, damage, offer,
-      name: offer?.name ?? carLabel(car.kind),
+      name: car.armourDrive?.name ?? offer?.name ?? carLabel(car.kind),
       tradeIn: !mine && this.car ? this.tradeInValue() : 0,
       fuelPct: fuel.frac(car),
       repair: mine ? repairCost(car.damage ?? 0) : 0,
@@ -219,6 +219,7 @@ export class Garage {
     for (let i = h.parked.length - 1; i >= 0; i--) {
       const c = h.parked[i];
       if (!c._lot && !c._kerb && !c._show) continue;
+      if (c.owned || c.seats?.some(Boolean) || Math.abs(c.y - s.y) > 2.5) continue;
       if (!standsIn(s.x, s.z, c.x, c.z, c.heading, s.h)) continue;
       h.parked.splice(i, 1);
       h.vehicles.remove(c);

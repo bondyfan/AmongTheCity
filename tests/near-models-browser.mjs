@@ -23,7 +23,7 @@ async function check(label, expected, capture = false) {
   const state = await page.evaluate(() => probe.read());
   console.log(label, JSON.stringify(state));
   assert.equal(state.api, 'webgpu');
-  if (state.actor === 'octavia') {
+  if (state.actor === 'golf4') {
     assert.equal(state.wheels, 4);
     assert.equal(state.tris, run.checks[0]?.tris ?? state.tris);
   } else assert.equal(state.enabled, expected);
@@ -133,7 +133,7 @@ try {
     await key('Escape');
   }
   await wait(() => __atc.career.welcome()?.phase === 'explore' && !document.body.classList.contains('story-cinema') &&
-    __atc.parked.some(c => c.kind === 'octavia' && Math.hypot(c.x-__atc.player.pos.x,c.z-__atc.player.pos.z)<3.4));
+    __atc.parked.some(c => c.parkOrigin === 'loan' && Math.hypot(c.x-__atc.player.pos.x,c.z-__atc.player.pos.z)<3.4));
   run.env = await page.evaluate(async () => {
     const {WorldRenderer} = await import('/js/webgpu/renderer.js');
     const {STRIDE} = await import('/js/webgpu/scene.js');
@@ -141,7 +141,7 @@ try {
     const {Clock} = await import('/libs/three.module.js');
     const a=__atc, camera=a.camera;
     if (isDevMode() || location.search || window.__p12AB) throw Error('Unexpected development mode');
-    const car = a.parked.find(c => c.kind === 'octavia' && Math.hypot(c.x-a.player.pos.x,c.z-a.player.pos.z)<3.4);
+    const car = a.parked.find(c => c.parkOrigin === 'loan' && Math.hypot(c.x-a.player.pos.x,c.z-a.player.pos.z)<3.4);
     const stock = car.mesh.userData.carState.body.geometry, wheels=car.wheels.map(w=>w.geometry);
     const p = window.probe={car,frame:0,baseline:false,doorOpened:false};
     const present = WorldRenderer.prototype.render;
@@ -190,7 +190,7 @@ try {
       const draw=g=>g && opaque.find(d=>d.buffers?.attributes?.[0]===g.attributes.position);
       let rendered,enabled,tris,wheelCount;
       if (a.game.car) {
-        // Other Octavias in view share the same buffers. Match the actual
+        // Other Golfs in view share the same buffers. Match the actual
         // instance at the driver's position, including each pooled wheel.
         const submitted=(node,g)=>node.geometry===g && opaque.some(d=>{
           if (d.buffers?.attributes?.[0]!==g.attributes.position || d.buffers.index!==g.index) return false;
@@ -223,7 +223,7 @@ try {
   console.log('Ready',run.env);
   await settle(6);
   await key('e');
-  await wait(() => __atc.game.car?.kind==='octavia' && !__atc.player.boarding && !__atc.player.doorAnim);
+  await wait(() => __atc.game.car?.kind==='golf4' && !__atc.player.boarding && !__atc.player.doorAnim);
   assert.ok(await page.evaluate(()=>probe.doorOpened && __atc.game.car===probe.car && __atc.player.seat===0));
   await check('car-medium');
   for (const name of ['high','ultra']) {

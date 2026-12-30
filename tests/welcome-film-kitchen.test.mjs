@@ -26,7 +26,7 @@ const slot=1+manifest.tiles.findIndex(t=>t.tx===tile.tx && t.tz===tile.tz);
 const cell={buildings:tile.buildings.filter(f=>Math.hypot(f.o[0][0]-356,f.o[0][1]+277)<100),
   roads:tile.roads.filter(r=>r.p?.some(([x,z])=>Math.hypot(x-356,z+277)<100))};
 stampPartyWalls(cell.buildings);
-function fixture(aspect=16/9,reduced=false) {
+function fixture(aspect=16/9,reduced=false,extended=false) {
   const scene=new T.Scene(), root=new T.Group();
   scene.add(root);
   const camera=new T.PerspectiveCamera(51,aspect,.5,1400);
@@ -47,7 +47,7 @@ function fixture(aspect=16/9,reduced=false) {
   const house=m.house=new PanelHouse(m,visit.ledger);
   sim.models.set(f._id,m);
   const ctx={scene,camera,world:{interiors:sim}};
-  const input={ctx,root,reduced,mobile:aspect<1,ground(){throw Error('Use actual floor');}};
+  const input={ctx,root,reduced,extended,mobile:aspect<1,ground(){throw Error('Use actual floor');}};
   const shot=createShot(input);
   const close=()=>{shot.dispose();visit.dispose();m.dispose();};
   return {ctx,root,shot,close,sim,house,m,p,visit,input};
@@ -264,15 +264,16 @@ for(const [aspect,reduced] of [[16/9,false],[.46,false],[.46,true]]) {
   });
 }
 
-test('The flight leaves the real flat on the same mark and continues its dolly and pan',()=>{
-  const {shot,root,ctx,close}=fixture();
+for(const extended of [false,true]) test('Flight continues the dolly and pan, extended='+extended,()=>{
+  const {shot,root,ctx,close}=fixture(16/9,false,extended);
   const flights=createFlights({ctx,root,ground:()=>220.22,mobile:false,reduced:false});
   try {
     const dt=.005;
-    const before=shot.sample(6.8-dt), last=shot.sample(6.8);
+    const end=extended?3:6.8;
+    const before=shot.sample(end-dt), last=shot.sample(end);
     const sample=u=>flights.sample('window',u,last,null);
     assert.deepEqual(sample(0),last);
-    const next=sample(dt/3.8);
+    const next=sample(dt/(extended?2.4:3.8));
     const vec=a=>new T.Vector3(...a);
     const aim=v=>vec(v.target).sub(vec(v.eye)).normalize();
     const velocity=(a,b)=>vec(b.eye).sub(vec(a.eye)).divideScalar(dt);
@@ -283,4 +284,175 @@ test('The flight leaves the real flat on the same mark and continues its dolly a
     assert.ok(Math.abs(next.fov-last.fov)<.05);
   } finally { flights.dispose(); close(); }
   assert.equal(kitchenWindow(ctx),undefined);
+});
+
+for(const aspect of [21/9,16/9,.46]) test('Courtyard passes the fan, blind and corner at the same height '+aspect,()=>{
+  const {shot,root,ctx,close}=fixture(aspect,false,true);
+  try {
+    const start=shot.sample(-3);
+    const access=kitchenWindow(ctx),stage=access.stage,pane=access.open();
+    const local=a=>stage.worldToLocal(new T.Vector3(...a));
+    const centre=name=>local(root.getObjectByName(name).getWorldPosition(new T.Vector3()).toArray());
+    const fan=centre('Hockey window'),blind=centre('Drawn blind');
+    assert.ok(blind.z>fan.z && blind.z<pane.z && Math.abs(fan.x-blind.x)<.001);
+    assert.ok(root.getObjectByName('Television'));
+    let last;
+    for(let i=0;i<=120;i++){
+      const t=i*.05-3,view=shot.sample(t);
+      const eye=local(view.eye),target=local(view.target);
+      assert.ok(view.tracking && !view.interior && view.far===14);
+      assert.ok(Math.abs(eye.y-pane.y+.034)<.0001 && eye.x>fan.x && eye.z<pane.z);
+      if(last) {
+        assert.ok(eye.distanceTo(last)<.33);
+        assert.ok(eye.x>=last.x);
+      }
+      if(t<=-1.25 || Math.abs(t+.75)<.06) {
+        const opening=t<=-1.25?fan:blind;
+        const hit=eye.clone().lerp(target,(opening.x-eye.x)/(target.x-eye.x));
+        assert.ok(Math.abs(hit.z-opening.z)<1.12 && Math.abs(hit.y-opening.y)<.89);
+      }
+      if(t>=0) {
+        const hit=eye.clone().lerp(target,(pane.z-eye.z)/(target.z-eye.z));
+        assert.ok(Math.abs(hit.x-pane.x)<pane.w/2 && Math.abs(hit.y-pane.y)<pane.h/2);
+      }
+      last=eye;
+    }
+    assert.deepEqual(shot.sample(-3),start);
+    assert.deepEqual(ctx.camera.position.toArray(),[1,2,3]);
+  } finally { close(); }
+  assert.equal(root.getObjectByName('Hockey window'),undefined);
+});
+
+test('Leaving dinner continues forward and down to the cat without panning back to the fan',()=>{
+  const {shot,root,ctx,close}=fixture(16/9,false,true);
+  const flights=createFlights({ctx,root,ground:()=>219.9,mobile:false,reduced:false});
+  try {
+    const last=shot.sample(3);
+    const {stage}=kitchenWindow(ctx);
+    const local=a=>stage.worldToLocal(new T.Vector3(...a));
+    let prev=local(last.eye), pan=-Infinity;
+    for(let i=0;i<=144;i++){
+      const view=flights.sample('window',i/144,last,null);
+      const eye=local(view.eye), dir=local(view.target).sub(eye).normalize();
+      const angle=Math.atan2(dir.x,dir.z);
+      assert.ok(angle>=pan && angle>0 && angle<Math.PI);
+      if(i) assert.ok(eye.x>prev.x && eye.z<prev.z && eye.y<prev.y);
+      if(i===144){
+        const cat=root.getObjectByName('Street tabby');
+        const aim=local(cat.position.toArray()).add(new T.Vector3(0,.29,0)).sub(eye);
+        assert.ok(aim.length()<1.4 && aim.normalize().dot(dir)>.995);
+      }
+      prev=eye;
+      pan=angle;
+    }
+  } finally { flights.dispose(); close(); }
+});
+
+test('The lens closes in on the tabby eyes and clears on a cut or skip',()=>{
+  const {shot,root,ctx,close}=fixture(16/9,false,true);
+  const flights=createFlights({ctx,root,ground:()=>219.9,mobile:false,reduced:false});
+  const data=ctx.camera.userData;
+  try {
+    const last=shot.sample(3);
+    const sample=u=>flights.sample('window',u,last,null);
+    sample(.5);
+    assert.equal(data.pursuitFocus,undefined);
+    let stop=Infinity;
+    for (const step of [.56,.65,.8,.88,.95,1]) {
+      const {eye,target}=sample(step);
+      const origin=new T.Vector3(...eye);
+      const axis=new T.Vector3(...target).sub(origin).normalize();
+      const head=root.getObjectByName('Cat gaze');
+      const focus=data.pursuitFocus;
+      assert.ok(focus.stop<=stop && focus.stop>=2.8);
+      stop=focus.stop;
+      for (const x of [-.0305,.0305]) {
+        const cornea=head.localToWorld(new T.Vector3(x,.006,.064));
+        assert.ok(Math.abs(cornea.sub(origin).dot(axis)-focus.distance)<.031);
+      }
+    }
+    assert.ok(data.pursuitFocus.distance>.95 && data.pursuitFocus.distance<1.15);
+    assert.ok(data.pursuitFocus.mm>34 && data.pursuitFocus.mm<35);
+    flights.endWindow();
+    assert.equal(data.pursuitFocus,undefined);
+    assert.equal(root.getObjectByName('Street tabby').visible,false);
+    sample(.95);
+    assert.ok(data.pursuitFocus);
+  } finally { flights.dispose(); close(); }
+  assert.equal(data.pursuitFocus,undefined);
+});
+
+test('mobile releases the courtyard and its camera focus after the window flight',()=>{
+  const {shot,root,ctx,close}=fixture(.55,false,true);
+  const flights=createFlights({ctx,root,ground:()=>219.9,mobile:true,reduced:false});
+  try {
+    const before = [...root.children];
+    assert.ok(flights.sample('window',.95,shot.sample(3),null));
+    assert.ok(root.getObjectByName('Street tabby'));
+    assert.ok(ctx.camera.userData.pursuitFocus);
+    flights.endWindow();
+    flights.endWindow();
+    assert.equal(ctx.camera.userData.pursuitFocus,undefined);
+    assert.deepEqual(root.children,before);
+    assert.ok(flights.prepare('station'));
+  } finally { flights.dispose(); close(); }
+});
+
+test('Family sightlines clear the French balcony and its original panel returns on skip or exit',()=>{
+  for(const skip of [true,false]){
+    const {ctx,shot,close,m}=fixture(16/9,false,true);
+    try {
+      const first=shot.sample(-3);
+      assert.ok(first.tracking);
+      const {stage}=kitchenWindow(ctx);
+      const ray=new T.Raycaster();
+      function blocked(view,local){
+        ctx.scene.updateMatrixWorld(true);
+        const to=new T.Vector3(...local).applyMatrix4(stage.matrix);
+        const eye=new T.Vector3(...view.eye);
+        ray.set(eye,to.sub(eye).normalize());
+        ray.far=3.45;
+        return ray.intersectObject(m._shell,false).length>0;
+      }
+      const gran=[1.87,1.56,-.75],boy=[.69,1.18,-2.221],girl=[1.84,1.12,-1.7];
+      const dinner=shot.sample(.45);
+      assert.equal(blocked(dinner,gran),false);
+      if(!skip){
+        for(const t of [1.45,1.9,2.4,2.93]){
+          const view=shot.sample(t);
+          assert.equal(blocked(view,boy),false);
+          assert.equal(blocked(view,girl),false);
+        }
+        shot.sample(3);
+        kitchenWindow(ctx).restore();
+        assert.equal(blocked(dinner,gran),true);
+      }
+      shot.dispose();
+      assert.equal(blocked(dinner,gran),true);
+    } finally { close(); }
+  }
+});
+
+test('both soup plates clear the sofa from outside and the sofa returns with the sash',()=>{
+  const {ctx,root,shot,close,house}=fixture(16/9,false,true);
+  try {
+    const view=shot.sample(2.4);
+    ctx.scene.updateMatrixWorld(true);
+    const bowls=[];
+    root.traverse(o=>{if(o.name==='Soup plate') bowls.push(o);});
+    assert.equal(bowls.length,2);
+    const fabric=house.fixed.meshes.fabric;
+    const eye=new T.Vector3(...view.eye);
+    function clear(bowl) {
+      const direction=bowl.localToWorld(new T.Vector3(0,.04,0)).sub(eye);
+      const far=direction.length();
+      const ray=new T.Raycaster(eye,direction.normalize(),0,far);
+      return !ray.intersectObject(fabric,false).length;
+    }
+    assert.ok(bowls.every(clear));
+    kitchenWindow(ctx).restore();
+    assert.ok(bowls.every(b=>!clear(b)));
+    shot.sample(2.4);
+    assert.ok(bowls.every(clear));
+  } finally { close(); }
 });

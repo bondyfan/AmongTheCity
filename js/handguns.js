@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SLOT } from './characters/skeletonmap.js';
+import { CoverPose, coverOrigin, tuckGun } from './cover-pose.js';
 
 import { makeGun, animateGun } from './gun-models.js';
 export { makeGun, animateGun };
@@ -9,6 +10,8 @@ const elbow = new THREE.Vector3(), fore = new THREE.Vector3(), to = new THREE.Ve
 const upperQ = new THREE.Quaternion(), lowerQ = new THREE.Quaternion(), gripQ = new THREE.Quaternion();
 const tilt = new THREE.Euler(), target = new THREE.Vector3();
 const handQ = new THREE.Quaternion();
+const sight = new THREE.Vector3(), grip = new THREE.Vector3(), support = new THREE.Vector3();
+const braced = new THREE.Quaternion();
 
 // Each avatar was bound with a different roll of the palm. Map the line
 // from little finger to index to the top of the grip, fingers forward.
@@ -61,13 +64,16 @@ function reach(arm, joint, sign, grip, rotation) {
 export class Hands {
   models = [];
   saved = [];
+  coverPose(player,dt,armed) {
+    (this.cover ??= new CoverPose()).apply(player,dt,armed);
+  }
   restore() {
     if (this.seated) {
       for (const {bone,q} of this.seated) bone.quaternion.copy(q);
       this.seated=null;
     }
-    if (!this.posed) return;
-    for (const {bone,q} of this.saved) bone.quaternion.copy(q);
+    if (this.posed) for (const {bone,q} of this.saved) bone.quaternion.copy(q);
+    this.cover?.restore();
     this.posed = false;
   }
   hide() {
@@ -109,6 +115,7 @@ export class Hands {
       o.material?.dispose();
     });
     this.models.length=this.saved.length=0;
+    this.cover=null;
     this.body=null;
   }
 
@@ -135,8 +142,9 @@ export class Hands {
     if (body.human) body.state.kind = 'proc';
     body.fist?.(.78);
     const angle = pitch - .12*(1-weapon.zoom) - draw*.88 - dip*.43 + recoil*.08;
-    j.head.rotation.set(pitch*.56,-.055,-.055*weapon.zoom);
-    j.chest.rotation.y *= .15;
+    const cover = player.cover, tuck = tuckGun(cover);
+    j.head.rotation.set(THREE.MathUtils.lerp(pitch*.56,.31,tuck),-.055-.32*tuck,-.055*weapon.zoom);
+    if (!cover) j.chest.rotation.y *= .15;
     gripQ.setFromEuler(tilt.set(angle,0,dip*.52,'YXZ'));
     const scale = (body.headTop ?? 1.77)/1.77;
     // Bring a telescopic sight up to the face with both wrists. Keep
@@ -146,10 +154,25 @@ export class Hands {
     const depth = (long ? .26-.037*cheek : .44)*scale-dip*.09-recoil*.04;
     const x = long ? .14-.055*cheek : .088;
     tilt.set(angle,0,0);
-    target.set(x,.04+raise,-depth).applyEuler(tilt);
-    reach(j.armR,j.elbowR,1,target,handQ.multiplyQuaternions(gripQ,this.right));
-    target.set(x-.058-dip*.05,(long ? .026+raise : .013)-dip*.23,-depth-(long ? Math.min(.205,model.grip-.07) : .034)).applyEuler(tilt);
-    reach(j.armL,j.elbowL,-1,target,handQ.multiplyQuaternions(gripQ,this.left));
+    const spacing = long ? Math.min(.205,model.grip-.07) : .034;
+    grip.set(x,.04+raise,-depth).applyEuler(tilt);
+    support.set(x-.058-dip*.05,(long ? .026+raise : .013)-dip*.23,-depth-spacing).applyEuler(tilt);
+    if (cover) {
+      // Stow across the chest. As the torso rolls out, compensate in both
+      // wrists so the sights stay level and clear the same edge as the ray.
+      const up = cover.blend-tuck;
+      braced.multiplyQuaternions(j.body.quaternion,j.torso.quaternion).multiply(j.chest.quaternion).invert()
+        .multiply(handQ.setFromEuler(tilt.set(pitch-draw*.88-dip*.43+recoil*.08,0,dip*.52)));
+      j.chest.worldToLocal(sight.copy(coverOrigin(player)));
+      sight.y -= j.armR.parent.position.y;
+      target.set(.018,-model.y,-depth+.04).applyQuaternion(braced).add(sight);
+      grip.lerp(target,up).lerp(target.set(.13,-.086-.07*dip,-.21),tuck);
+      gripQ.slerp(braced,up).slerp(handQ.setFromEuler(tilt.set(-.32-dip*.25,1.14,-.16)),tuck);
+      target.set(-.058-dip*.05,-.023-dip*.23,-spacing).applyQuaternion(gripQ).add(grip);
+      support.lerp(target,cover.blend);
+    }
+    reach(j.armR,j.elbowR,1,grip,handQ.multiplyQuaternions(gripQ,this.right));
+    reach(j.armL,j.elbowL,-1,support,handQ.multiplyQuaternions(gripQ,this.left));
     if (this.current !== model) { this.hide(); this.current = model; }
     const {root} = model;
     if (root.parent !== hand) {

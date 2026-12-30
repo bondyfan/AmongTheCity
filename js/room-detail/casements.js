@@ -72,7 +72,7 @@ export class Casements {
       tag(model,b,(w.bit===2?-4:-2)-(w.angle>0?1:0));
       if (w.angle>0) {
         // Keep the collision piece acyclic for damage snapshots.
-        b.casement??={c:w.c,s:w.s,hinge:w.hinge,middle:w.middle,height:w.height};
+        b.casement??={c:w.c,s:w.s,hinge:w.hinge,middle:w.middle,height:w.height,bit:w.bit};
         (model.openCasements??=[]).push(w);
       } else if (b.casement) delete b.casement;
       moveCracks(w);
@@ -119,7 +119,24 @@ export class Casements {
       w.state.open=!w.state.open;
       if (w.state.open) w.state.drop=0;
     }
+    // Keep only coordinates and the address across a visit or a stream-out.
+    w.state.opening=w.state.open ? {id:this.model.f._id,fi:this.fi,x:w.x,z:w.z,
+      floor:this.model.plan.floors[this.fi].y} : null;
     this.positions.set(w.key,w.state);
+  }
+
+  streetOpening(player,sim) {
+    let best=4*4, nearest;
+    for (const {opening} of this.positions.values()) {
+      if (!opening || Math.abs(player.y-opening.floor)>1.6) continue;
+      const d=(player.pos.x-opening.x)**2+(player.pos.z-opening.z)**2;
+      if (d>=best) continue;
+      const m=sim.models.get(opening.id);
+      if (!m?.interiorBuilt || !m.plan.floors[opening.fi]) continue;
+      best=d;
+      nearest=opening;
+    }
+    return nearest;
   }
 
   clear() {

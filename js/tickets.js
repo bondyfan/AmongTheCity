@@ -4,7 +4,7 @@
 //
 // THE RULE. A ticket is a SINGLE RIDE on one train, however far: bought on the
 // phone (js/phone.js, key L) at any time, kept in the phone until it is used.
-// Nobody is stopped at the door. A few seconds after the train has left the
+// By default nobody is stopped at the door. A few seconds after the train has left the
 // platform the conductor comes round (and at the latest as it stops at the
 // next station): a ticket in the phone is marked and is good on that train
 // until he gets off it, and for getting back on the same train. Two kinds:
@@ -47,6 +47,7 @@ export class Tickets {
   constructor(opts = {}) {
     this.pay = opts.pay ?? wallet.pay;
     this.say = opts.say ?? null;
+    this.rail = null;       // bound to this world by premium/rail/install.js
     this.held = { os: 0, r: 0 };
     this.ride = null;        // { id, kind, state: 'open' | 'valid' | 'off', left, moved }
     this.validOn = null;     // id of the train the last marked ticket is good on
@@ -64,10 +65,27 @@ export class Tickets {
   /** Would a check on a train of this kind find a ticket? */
   has(kind) { return this.held[kind] > 0 || (kind === 'os' && this.held.r > 0); }
 
-  /** Buy one. { ok, reason: null | 'money' | 'full' | 'kind' | 'free' } */
+  // Stored fares survive a restriction, but cannot override it.
+  fareMode() {
+    const mode = this.baseRailMode?.() ?? this.rail?.mode() ?? 'tickets';
+    return mode === 'tickets' && relaxed ? 'free' : mode;
+  }
+  marked(train) { return this.validOn != null && this.validOn === train?.id; }
+  canBoard(train, mode = this.fareMode()) {
+    return !!train && mode !== 'restricted';
+  }
+  // A mission may finish after boarding, before the conductor arrives.
+  outstandingFare() {
+    const r = this.ride;
+    return r?.state === 'open' && !this.has(r.kind) ? r.kind : null;
+  }
+
+  /** Buy one. { ok, reason: null | 'money' | 'full' | 'kind' | 'free' | 'restricted' } */
   buy(kind) {
     if (!KINDS.includes(kind)) return { ok: false, reason: 'kind' };
-    if (relaxed) return { ok: false, reason: 'free' };
+    const mode = this.fareMode();
+    if (mode === 'restricted' && this.outstandingFare() !== kind) return { ok: false, reason: 'restricted' };
+    if (mode === 'premium' || relaxed || this.ride?.pass) return { ok: false, reason: 'free' };
     if (this.held[kind] >= MAX_HELD) return { ok: false, reason: 'full' };
     if (!this.pay(fare(kind), 'jízdenka')) return { ok: false, reason: 'money' };
     this.held[kind]++;
@@ -89,13 +107,27 @@ export class Tickets {
   // ---- the ride ------------------------------------------------------------
   /** He stepped into a coach of `train` (Trains opts.onBoard). */
   board(train) {
-    if (!train) return;
+    const mode = this.fareMode();
+    if (!this.canBoard(train, mode)) return false;
+    const pass = mode === 'premium';
     this.ride = {
-      id: train.id, kind: kindOf(train),
-      state: relaxed || this.validOn === train.id ? 'valid' : 'open',
+      id: train.id, kind: kindOf(train), pass,
+      state: pass || relaxed || this.marked(train) ? 'valid' : 'open',
       left: CHECK_AFTER, moved: false,
     };
     this._changed();
+    return true;
+  }
+
+  // A pass activated before inspection also covers this ride. It ends on
+  // alighting, never mid-ride, and is never recorded as a stamped ticket.
+  coverRide() {
+    const r = this.ride;
+    if (!r || r.state === 'valid' || this.fareMode() !== 'premium') return false;
+    r.state = 'valid';
+    r.pass = true;
+    this._changed();
+    return true;
   }
 
   /** He stepped out, or was taken off it (Trains opts.onAlight). */
@@ -132,6 +164,7 @@ export class Tickets {
   }
 
   _inspect() {
+    if (this.coverRide()) return;
     const r = this.ride;
     const use = this.held[r.kind] > 0 ? r.kind : (r.kind === 'os' && this.held.r > 0 ? 'r' : null);
     if (use) {
@@ -156,15 +189,19 @@ export class Tickets {
   // ---- for the HUD ---------------------------------------------------------
   /** Beside a standing train: what the hint says about the ticket (HTML). */
   hintNear(train) {
+    const mode = this.fareMode();
+    if (mode === 'premium') return 'Premium · bez jízdenky' + (train?.family ? ' i v 1. třídě' : '');
+    if (!this.canBoard(train, mode)) return 'Bez Premium jen v kampani · <kbd>L</kbd> mobil';
     if (relaxed) return 'jízda zdarma';
     const kind = kindOf(train);
-    if (this.validOn === train?.id || this.has(kind)) return 'jízdenku máš';
+    if (this.marked(train) || this.has(kind)) return 'jízdenku máš';
     return 'jízdenka ' + kc(fare(kind)) + ' · <kbd>L</kbd> mobil';
   }
 
   /** Aboard: the same (HTML), '' once the ticket has been marked. */
   hintAboard() {
     const r = this.ride;
+    if (r?.pass) return 'Premium · bez jízdenky';
     if (!r || r.state === 'valid') return '';
     if (r.state === 'off') return '<b>v další stanici vystupuješ</b>';
     return this.has(r.kind) ? 'jízdenku máš' : '<b>bez jízdenky</b> · <kbd>L</kbd> mobil';

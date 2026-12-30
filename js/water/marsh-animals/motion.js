@@ -71,9 +71,10 @@ export function hop(actor,marsh,site,t,dt,activity,player) {
     actor.splash=10;
     actor.yaw=heading(site.path[0],site.path[1]);
   }
+  const alarm=site.alertUntil>t || player && distance(player,site)<1.9;
+  if(alarm && actor.step===3 && !actor.air) rest(actor,site,1);
   const {step}=actor,n=step===3?1:step,next=step===3?0:step===2?1:n+1;
   const a=site.path[n],b=site.path[next];
-  const alarm=player && distance(player,site)<1.9;
   actor.splash+=dt;
   actor.age+=dt*activity;
   if(step===2 && alarm && !actor.air) actor.age=Math.min(actor.age,.42);

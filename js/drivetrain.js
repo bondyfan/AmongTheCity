@@ -27,13 +27,50 @@ export const BOX_DEFAULTS = {
   idleLoad: 0.14,          // throttle it takes to idle
 };
 
-export function makeDrivetrain(box = {}) {
+export function makeDrivetrain(box = {}, kind) {
   const B = { ...BOX_DEFAULTS, ...box };
   return {
     B, ratio: B.kph.map((k) => 3600 / k),      // rpm per m/s, per gear
+    drift: kind === 'rx7' || kind === 'silvia'
+      ? { rotary: kind === 'rx7', cutLeft: 0, cycle: 0, release: 0, exitGear: 0 } : null,
     rpm: B.idle, load: B.idleLoad, cut: 0, gear: 0,
     shiftT: 0, shiftDir: 0, sinceShift: 9, limT: 0, th: 0, fresh: 1, vPrev: 0, dec: 0, lift: 9,
   };
+}
+
+// Rear wheel speed is decoupled from forward speed at high sideslip. Use
+// the measured slide and pedal to wind up the free engine. The cut is a
+// combustion event for the voice only, never a request to reduce tyre force.
+function driftRevs(d, power, spin, th, dt) {
+  const { B, drift: s } = d;
+  const bite = 1 - spin;
+  const energy = power * (.86 + .14 * spin);
+  const ceiling = B.redline * (.68 + .34 * Math.min(1, energy * 1.24));
+  const rise = (s.rotary ? 18800 : 13900) * (.5 + .5 * energy);
+  const fall = (s.rotary ? 16100 : 12400) * (1 + .26 * bite);
+  // Integrate the burn and recovery separately even at a 30 Hz game tick.
+  // An uneven series of short misses changes the depth of the next swing.
+  while (dt > 1e-8) {
+    const h = Math.min(dt, .004);
+    if (s.cutLeft > 0) {
+      s.cutLeft -= h;
+      d.rpm -= fall * h;
+    } else {
+      d.rpm += clamp(ceiling - d.rpm, -fall * h, rise * h);
+      if (d.rpm >= ceiling && ceiling >= B.redline * .965) {
+        s.cycle++;
+        s.cutLeft = (s.rotary ? .047 : .061) + bite * .012
+          + .009 * Math.sin(s.cycle * 2.4) + .006 * Math.sin(s.cycle * .81);
+      }
+    }
+    dt -= h;
+  }
+  d.load = B.idleLoad + (1 - B.idleLoad) * th;
+  d.cut = s.cutLeft > 0 ? 1 : 0;
+  d.shiftT = d.limT = 0;
+  s.release = .32;
+  s.exitGear = 2;
+  return d;
 }
 
 /** The gear a driver would be in at this wheel speed and pedal. */
@@ -58,11 +95,14 @@ function wantGear(d, vw, th, g, braking = false) {
  *             turning faster than the road is what lets a slide hit the limiter
  * Leaves rpm, load (what the voice should burn), cut (limiter) and gear on d.
  */
-export function drivetrainStep(d, v, throttle, dt, slip = 0) {
+export function drivetrainStep(d, v, throttle, dt, slip = 0, driftPower = 0) {
   const B = d.B, R = d.ratio;
   if (!(dt > 0)) return d;
   if (dt > 0.1) dt = 0.1;
-  const th = clamp(throttle || 0, 0, 1);
+  // driveLoad is traction-limited while the wheels spin. The pedal cue
+  // still carries the driver's demand. Zero drive always wins on lift.
+  const power = d.drift && throttle > 0 ? clamp(driftPower || 0, 0, 1) : 0;
+  const th = clamp(Math.max(throttle || 0, power), 0, 1);
   // the pedal itself is not instant: a foot takes a moment, and so does a turbo
   d.th += (th - d.th) * (1 - Math.exp(-dt / 0.06));
   const road = v > 0 ? v : 0;
@@ -87,12 +127,27 @@ export function drivetrainStep(d, v, throttle, dt, slip = 0) {
     d.rpm = Math.max(B.idle, Math.min(B.redline, vw * R[d.gear]));
   }
 
+  const s = d.drift;
+  if (s && power > .01 && th > .05) {
+    return driftRevs(d, power, spin, th, dt);
+  }
+  const recovering = s && s.release > 0;
+  if (s && s.exitGear > 0) s.exitGear -= dt;
+  if (recovering) {
+    s.release -= dt;
+    s.cutLeft = 0;
+  }
   // ---- the gearbox decides
-  if (d.shiftT <= 0 && d.sinceShift > 0.38) {
+  if (!recovering && d.shiftT <= 0 && d.sinceShift > 0.38) {
     let g = vw < 1.2 ? 0 : wantGear(d, vw, d.th, d.gear, braking);
     // nobody changes up in the middle of a slide: the gear is held and the
     // engine is left to find the limiter
-    if ((spin > 0.3 || settling) && g > d.gear) g = d.gear;
+    // As the tail comes back in, forward speed can double despite the
+    // car slowing down. Leave room for engine braking after the first
+    // upshift instead of chasing that transient through several gears.
+    const exiting = s && s.exitGear > 0 && vw * R[d.gear] < B.redline
+      && (d.sinceShift < 1.1 || th - d.th > .12);
+    if ((spin > 0.3 || settling || exiting) && g > d.gear) g = d.gear;
     if (g !== d.gear) {
       d.shiftDir = g > d.gear ? 1 : -1;
       d.gear = g; d.shiftT = B.shift; d.sinceShift = 0;
@@ -123,7 +178,7 @@ export function drivetrainStep(d, v, throttle, dt, slip = 0) {
     load = d.shiftDir > 0 ? 0 : 0.4;
   } else {
     // drive taken up: stiff, not rigid. The driveline winds up a little.
-    d.rpm += (target - d.rpm) * (1 - Math.exp(-dt / 0.055));
+    d.rpm += (target - d.rpm) * (1 - Math.exp(-dt / (recovering ? .185 : .055)));
     if (d.th > 0.03) load = B.idleLoad + (1 - B.idleLoad) * d.th;
     else {
       // foot off: fuel is cut while the wheels turn the engine, and comes back

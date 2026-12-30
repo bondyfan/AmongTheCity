@@ -4,9 +4,9 @@ import { furniture,print } from './materials.js';
 
 // Use the same coordinates as the interaction plan. x runs left to right
 // and depth increases away from the door. Bake the meshes once, on arrival.
-export function kitchenKit(site,layout,group,lighting) {
+export function kitchenKit(site,layout,group,lighting,art=null) {
   const {r}=layout.room,fl=site.floor+.03;
-  const {tiles,texture}=graphics(),ticket=tickets();
+  const {tiles,texture}=art ?? graphics(),ticket=art ? null : tickets();
   const solid={pos:[],idx:[],color:[],normal:[],finish:[]};
   const sheet={pos:[],idx:[],uv:[],finish:[]},status={pos:[],idx:[],uv:[]};
   const block=new T.BoxGeometry(),round=new T.CylinderGeometry(.5,.5,1,16);
@@ -54,7 +54,7 @@ export function kitchenKit(site,layout,group,lighting) {
   }
   function finish() {
     const meshes=[];
-    for(const [q,tex] of [[solid,null],[sheet,texture],[status,ticket.texture]]) {
+    for(const [q,tex] of [[solid,null],[sheet,texture],[status,ticket?.texture]]) {
       if(!q.idx.length)continue;
       const geo=new T.BufferGeometry();
       for(const [key,arr,n] of [['position',q.pos,3],['normal',q.normal,3],['color',q.color,3],['finish',q.finish,1],['uv',q.uv,2]])
@@ -62,15 +62,15 @@ export function kitchenKit(site,layout,group,lighting) {
       geo.setIndex(q.idx);
       const mat=tex?print(tex,lighting.uniforms):furniture(lighting.uniforms);
       const mesh=new T.Mesh(geo,mat);
-      mesh.name='McDonald’s '+(q===solid?'interiér':q===sheet?'menu':'výdej');
+      mesh.name=(art?.label ?? 'McDonald’s')+' '+(q===solid?'interiér':q===sheet?'menu':'výdej');
       group.add(mesh);meshes.push(mesh);
     }
     for(const g of [block,round,...shapes.values()])g.dispose();
     return {
-      updateOrder(order,now){ticket.show(order,site.key,now);},
+      updateOrder(order,now){ticket?.show(order,site.key,now);},
       dispose(){
         for(const m of meshes){m.removeFromParent();m.geometry.dispose();m.material.dispose();}
-        ticket.texture.dispose();
+        ticket?.texture.dispose();
       }
     };
   }

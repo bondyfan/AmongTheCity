@@ -61,7 +61,7 @@ const RED_V = 2;              // m/s: rolling through, not creeping onto the lin
 // (traffic.js sigStop) is a couple of metres short of the painted line, so a
 // player who stops with the bumper on the paint is not charged; 3 m past it
 // the car's middle is over the line and its nose in the crossing.
-const RED_PAST = 3;
+export const SIGNAL_BUFFER = 3;
 const MARGIN = .5;            // m beyond a road's edge where enforcement ends
 const LAW_CD = 8;             // s between two charges of the same offence
 export const STAR_CAP = 30;   // heat a traffic offence tops up to: one star
@@ -226,6 +226,7 @@ export class RoadLaw {
     this._cand = 0; this._candT = 0;
     this._overT = 0; this._eyesAt = 0;
     this._watch = null;
+    this._passed = null;
     this._car = null;
     this._enforce = false;
     this._cd = { rychlost: -1e9, cervena: -1e9 };
@@ -237,12 +238,16 @@ export class RoadLaw {
     const step = dt > 0 ? dt : 0;
     this._t += step;
     if (this._car !== car || !car || !this.traffic?.edgesNear) {
-      this._set(0, false); this._watch = null; this._overT = 0;
+      this._set(0, false); this._watch = this._passed = null; this._overT = 0;
       this._car = car; this._laneAt = 0; this._enforce = false;
       if (!car || !this.traffic?.edgesNear) return;
     }
     const fx = -Math.sin(car.heading ?? 0), fz = -Math.cos(car.heading ?? 0);
     const terrain = this.traffic.world?.terrain;
+    // Permission to clear a junction lasts until the car leaves its approaches,
+    // even after a turn or a phase change. A different controller is independent.
+    const passed = this._passed;
+    if (passed && (car.x-passed.x)**2 + (car.z-passed.z)**2 > passed.radius**2) this._passed = null;
     const sample = this._t >= this._laneAt;
     if (sample) {
       this._laneAt = this._t + LANE_DT;
@@ -253,7 +258,8 @@ export class RoadLaw {
         this._sign(limitKmh(lane.e), lane.e.road?.t === 'motorway');
         const e = lane.e;
         this._enforce = !this._cand && inRoad(e,lane.d);
-        if (lane.aligned && inRoad(e,lane.d) && e.sig && lane.s < e.sigStop) this._watch = e;
+        if (lane.aligned && inRoad(e,lane.d) && e.sig && e.sig !== this._passed &&
+            lane.s < e.sigStop + SIGNAL_BUFFER) this._watch = e;
       } else {
         this._cand = 0;
         if (this._t - this._laneT > LIMIT_KEEP) this._set(0, false);
@@ -266,10 +272,11 @@ export class RoadLaw {
       projectEdge(e, car.x, car.z, _p);
       const forward = fx*_p.dx + fz*_p.dz;
       if (!e.sig || !inRoad(e,_p.d) || forward < ALIGN) this._watch = null;
-      else if (_p.s >= e.sigStop + RED_PAST) {
+      else if (_p.s >= e.sigStop + SIGNAL_BUFFER) {
         // Consume the crossing even on green, at a crawl or without a witness.
         // A red that begins while waiting inside the junction is too late.
         this._watch = null;
+        if (e.sig.radius > 0) this._passed = e.sig;
         if (car.speed*forward > RED_V && this.traffic.lightOf?.(e) === 2 &&
             onLevel(e,_p.s,car.y,terrain,car.x,car.z)) this._offence('cervena', car);
       }

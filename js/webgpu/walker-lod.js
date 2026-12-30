@@ -41,21 +41,21 @@ export function distantBatch(instances, stride, first, count, focal, wasFar) {
   return true;
 }
 
-export function walkerLod(device, draw, mesh, camera, instances, stride) {
+export function walkerLod(device, draw, mesh, camera, instances, stride, fittedIndex) {
   const url = mesh.hgWalkers, entry = draw.buffers;
   mesh.hgDistant = distantBatch(instances,stride,draw.first,draw.count,
     camera.projectionMatrix.elements[5],mesh.hgDistant);
   if (!mesh.hgDistant || !entry.index) return;
-  if (!banks.has(url)) {
+  if (!fittedIndex && !banks.has(url)) {
     banks.set(url,null);
     load(url).then(data=>banks.set(url,data),err=>console.warn('[people] keeping LOD2:',err.message));
     return;
   }
   const lists = banks.get(url);
-  if (!lists) return;
+  if (!lists && !fittedIndex) return;
   if (entry.crowd === undefined) {
-    const n = mesh.geometry.attributes.position.count;
-    const index = lists.get(crowdKey(entry.index.array,n));
+    const n = fittedIndex?.count ?? mesh.geometry.attributes.position.count;
+    const index = fittedIndex?.index ?? lists.get(crowdKey(entry.index.array,n));
     entry.crowd = null;
     if (!index || index.length>=draw.size || index.some(i=>i>=n)) return;
     // WebGPU writes whole words. Keep the unpadded triplet count for drawing.

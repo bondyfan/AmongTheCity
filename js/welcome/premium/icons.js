@@ -1,4 +1,4 @@
-// Shared mark for the menu row and the poster.
+// Shared mark for the menu and the pricing dialog.
 export const crest = `<svg aria-hidden="true" viewBox="0 0 42 24" fill="currentColor">
   <path d="M1 5h11l2.2 3H4zm5 5h9.5l2.1 3H9zm5 5h8l2 3h-7zM41 5H30l-2.2 3H38zm-5 5h-9.5l-2.1 3H33zm-5 5h-8l-2 3h7z"/>
   <path d="M21 1l6 7-6 10-6-10zm0 4-3 3 3 5 3-5z" fill-rule="evenodd"/>

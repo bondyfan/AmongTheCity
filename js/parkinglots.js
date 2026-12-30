@@ -28,6 +28,7 @@ import { forgetParts, rememberParts, recallParts } from './shot-car.js';
 import { strHash } from './identity.js';
 import { siteNear } from './d11services.js';
 import { storeChain } from './stores/chains.js';
+import { dubinaStalls } from './stores/lidl/parking.js';
 
 const KINDS = MAHE ? localCars : parkedKinds;
 const SCAN_DT = 2.5;          // s between lot sweeps
@@ -186,6 +187,8 @@ export const STALL = { across: PITCH_ACROSS, deep: 4.9 };
 function stallsFor(lot) {
   const have = _stallsOf.get(lotKey(lot));
   if (have) return have;
+  const lidl = dubinaStalls(lot, STALL.across, LOT_CAP);
+  if (lidl) { _stallsOf.set(lotKey(lot), lidl); return lidl; }
   const ring = lot.o;
   let bx = 0, bz = 0, bl = 0;
   for (let i = 0; i < ring.length; i++) {
@@ -395,6 +398,7 @@ export class ParkingLots {
           if (owned && standsIn(owned.x, owned.z, st.x, st.z, st.h, owned.heading)) { st.burned = true; continue; }
           const kind = lorry ? LORRY_KIND : KINDS[(rnd(st.x, st.z, 'k') * KINDS.length) | 0];
           const { len, wid } = kindOf(kind);
+          if (this.world?.stationParking?.blocks(st,len,wid)) continue;
           const y = parkingLevel(this.city, this.world, st, len, wid);
           if (y === null) continue;
           const color = lorry ? LORRY_COLORS[(rnd(st.x, st.z, 'c') * LORRY_COLORS.length) | 0]

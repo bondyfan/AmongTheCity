@@ -160,7 +160,8 @@ export class Splashes {
         if(!j && k>.21 && (a.wash=(a.wash??0)-dt)<=0) {
           this.sound.splash(.23*k);a.wash=.16;
         }
-      } else if(!j && swim) v.set(p.pos.x,p.pos.z,p.heading,-.24-.48*swim.effort);
+      } else if(!j && swim && !swim.fall && !swim.climb)
+        v.set(p.pos.x,p.pos.z,p.heading,-(.24+.48*swim.effort)*(.28+.72*swim.blend));
       else v.w=Math.abs(v.w)<.01 ? 0 : v.w*Math.exp(-dt*3);
     }
     for(const mat of this.materials) {

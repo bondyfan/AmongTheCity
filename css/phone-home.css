@@ -1,15 +1,36 @@
 .atc-pn.atc-phone {
   --ph-mint: #83f1cc;
   --ph-muted: #bdc9d5;
+  --ph-shell: #4d5966;
+  --ph-surface: #1d3043;
+  --ph-base: #0b141e;
+  --ph-pane: #101926c9;
+  --ph-wall: url('/assets/loading/naplavka.webp');
+  --ph-crop: 13%;
   position: relative;
   overflow: hidden;
   max-height: 100%;
   color: #f7f9ff;
   font: 500 14px/1.4 system-ui, sans-serif;
-  background: linear-gradient(155deg, #1d3043, #101c29 48%, #0b141e);
+  background: linear-gradient(155deg, var(--ph-surface), var(--ph-base) 78%);
   border-color: #121820;
-  box-shadow: 0 0 0 2px #4d5966, 0 12px 55px #0308118c;
+  box-shadow: 0 0 0 2px var(--ph-shell), 0 12px 55px #0308118c;
 }
+.atc-pn.atc-phone[data-theme="rose"] {
+  --ph-shell: #ba8f85; --ph-surface: #50303f; --ph-base: #211622;
+  --ph-mint: #ffc9b1; --ph-pane: #301823d9; --ph-muted: #e7cbd4;
+}
+.atc-pn.atc-phone[data-theme="iris"] {
+  --ph-shell: #9790d4; --ph-surface: #3a336a; --ph-base: #131531;
+  --ph-mint: #d3cbff; --ph-pane: #211e44d9; --ph-muted: #d5d4ee;
+}
+.atc-pn.atc-phone[data-theme="lagoon"] {
+  --ph-shell: #65b4c0; --ph-surface: #164b5e; --ph-base: #091c27;
+  --ph-mint: #90e7ff; --ph-pane: #092d3cd9; --ph-muted: #c4e6ed;
+}
+.atc-phone[data-wall="pardubice"] { --ph-wall: url('/assets/loading/pardubice.webp'); --ph-crop: 48%; }
+.atc-phone[data-wall="praha"] { --ph-wall: url('/assets/loading/mala-strana.webp'); --ph-crop: 60%; }
+.atc-phone[data-wall="kolin"] { --ph-wall: url('/assets/loading/kolin.webp'); --ph-crop: 50%; }
 .atc-phone .atc-phone-bar {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
@@ -42,14 +63,15 @@
 .atc-phone .atc-pn-body {
   padding: 15px 15px max(18px, env(safe-area-inset-bottom));
   min-height: 0;
+  overflow-y: auto;
   scrollbar-width: thin;
   overscroll-behavior: contain;
 }
 .atc-phone :is(.ph-back,.atc-pn-close) {
   border-radius: 50%;
   border: 0;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   color: inherit;
   background: #ffffff10;
   cursor: pointer;
@@ -78,12 +100,13 @@
 .atc-phone .ph-secondary:hover { background: #ffffff0d; }
 
 /* The launcher uses the game's own riverside illustration as its wallpaper. */
-.atc-phone.ph-launcher {
+.atc-pn.atc-phone.ph-launcher {
   background:
     linear-gradient(#10172abf, #15203c25 35%, transparent 46%, #111722de 84%),
-    #3b4658 url('/assets/loading/naplavka.webp') 13% center / cover;
+    #3b4658 var(--ph-wall) var(--ph-crop) center / cover;
 }
-.ph-launcher .atc-pn-head { border: 0; padding-bottom: 0; }
+.ph-launcher .atc-pn-head { border: 0; min-height: 84px; padding-bottom: 0; }
+.ph-launcher .atc-pn-body { touch-action: pan-y; scrollbar-color: #ffffff78 transparent; }
 .ph-launcher .atc-pn-head h2 { display: none; }
 .ph-launcher .atc-pn-close { background: #1015207a; }
 .ph-launcher .ph-time {
@@ -91,7 +114,7 @@
   top: 44px;
   left: 50%;
   transform: translateX(-50%);
-  font: 650 60px/1 system-ui, sans-serif;
+  font: 650 clamp(38px, 16vw, 60px)/1 system-ui, sans-serif;
   letter-spacing: -.065em;
   text-shadow: 0 3px 20px #211a2d70;
 }
@@ -99,33 +122,51 @@
   display: flex;
   min-height: 100%;
   flex-direction: column;
-  justify-content: flex-end;
-  gap: 16px;
+  gap: 12px;
+  overflow-wrap: anywhere;
 }
+.ph-desktop > * { flex: none; }
+.ph-desktop > :is(.ph-notice:not([hidden]),.ph-notice[hidden] + .ph-apps) { margin-top: auto; }
 .ph-apps {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 15px 4px;
-  padding: 17px 7px 14px;
-  border: 1px solid #ffffff36;
-  border-radius: 26px;
-  background: #101926b8;
-  backdrop-filter: blur(15px);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 4px;
+  padding: 16px 7px 13px;
+  border: 1px solid #ffffff30;
+  border-radius: 23px;
+  background: var(--ph-pane);
+  backdrop-filter: blur(10px);
+}
+.ph-group[hidden] { display: none; }
+.ph-group h3 {
+  grid-column: 1 / -1;
+  margin: 0 8px -2px;
+  color: var(--ph-mint);
+  font: 700 12px/1.35 system-ui, sans-serif;
+  letter-spacing: .06em;
+  text-transform: uppercase;
 }
 .atc-phone .ph-app {
   display: grid;
+  grid-template-columns: minmax(0,1fr);
+  align-content: start;
   justify-items: center;
   gap: 5px;
-  font-size: 13px;
+  padding: 2px;
+  border-radius: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   min-width: 0;
+  min-height: 44px;
 }
+.ph-label { max-width: 100%; line-height: 1.3; text-wrap: balance; }
 .ph-icon {
   display: grid;
   place-items: center;
   position: relative;
-  width: 56px;
-  height: 56px;
+  width: min(54px, 100%);
+  height: 54px;
+  font-size: 24px;
   border-radius: 17px;
   background: linear-gradient(145deg, #ffffff36, transparent 70%), var(--tile);
   box-shadow: inset 0 1px 1px #ffffff42, 0 4px 8px #0002;
@@ -242,6 +283,8 @@
 .ph-missions p, .ph-missions small, .ph-result { color: var(--ph-muted); margin-top: 3px; font-size: 13px; }
 .ph-missions small { display: block; color: #f4cd8a; }
 .ph-result { margin: 0 4px 14px; }
+.ph-replays { margin-top: 12px; }
+.ph-replays summary { cursor: pointer; color: var(--ph-mint); padding: 11px 4px; }
 .ph-chat { padding: 12px 3px; }
 .ph-person strong { font-size: 19px; }
 .ph-chat p { margin: 16px 0 24px; border-radius: 4px 22px 22px; padding: 16px; background: #263d52; font-size: 16px; line-height: 1.5; }
@@ -254,6 +297,7 @@
 
 @media (max-height: 540px) {
   .atc-phone .atc-phone-bar { padding-top: 6px; }
+  .ph-launcher .atc-pn-head { min-height: 48px; }
   .ph-launcher .ph-time { position: static; transform: none; font: inherit; letter-spacing: 0; }
   .atc-phone .atc-pn-head { padding-block: 2px; }
   .atc-phone .atc-pn-body { padding-block: 8px max(8px, env(safe-area-inset-bottom)); }
@@ -264,6 +308,9 @@
   .ph-missions { margin-block: 8px; }
   .ph-missions li { padding-block: 6px; }
   .atc-phone .ph-notice { padding: 6px 10px; }
+}
+@media (max-width: 280px) {
+  .ph-apps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .atc-pn.atc-phone { animation: none; }

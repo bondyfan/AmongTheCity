@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { Soup, makeShape, buildHull, drape, rect, rrect, ellipse } from './carbody.js';
 import { wheelGeo } from './carwheels.js';
 import { TRANSIT_BODY } from './transitbody.js';
+import { semiCab } from './semi-cab.js';
 import { cityBus } from './transit/urban.js';
 import { passengerLamp } from './carlights.js';
 import { bmwStyle, dressBMW } from './bmw.js';
@@ -326,7 +327,7 @@ function flanks(c, gh, p = {}) {
       pos.setZ(i, Math.min(.022*ms,pos.getZ(i)) + .29*t);
       pos.setY(i, pos.getY(i) + .09*t);
     }
-    c.paint.add(head.translate(cx,my,mz));
+    (p.mirrorMat ? c.detail : c.paint).add(head.translate(cx,my,mz),p.mirrorMat);
     if (!c.lod) {
       c.detail.add(box(.167*ms,.038*ms,.053*ms,sg*(mx+.004),my-.05*ms,mz-.035*ms,-sg*.28),M.dark);
       // A convex glass face in a rubber gasket. Its normals catch the
@@ -520,9 +521,8 @@ DRESS.truck = (c) => {
 };
 
 // Round 8: the tractor of an articulated lorry (js/semitrailer.js hangs the
-// trailer on its fifth wheel). The cab is the box truck's, taller roof
-// deflector up to the trailer's 4 m, and behind it bare chassis: rails, the
-// fifth-wheel plate, tanks, the drive axle's mudguards. The box truck's lamps
+// trailer on its fifth wheel). A high sleeper over the cab and an open
+// chassis behind it leave room for the coupling. The box truck's lamps
 // at the end of the frame would sit under the trailer; the trailer carries
 // the rear lamps.
 DRESS.semi = (c) => {
@@ -539,27 +539,8 @@ DRESS.semi = (c) => {
     c.d('front', rect(-0.99, 2.275, 0.99, 2.30), M.dark, { eps: 0.006, h: 0.1, hu: 0.25 });
     c.d('side', rect(z0 + 1.10, 0.95, z0 + 1.109, 2.32), M.gloss, { mirror: true, eps: 0.0025, h: 0.2 });
     c.d('side', rect(z0 + 0.10, 0.95, z0 + 0.109, 2.32), M.gloss, { mirror: true, eps: 0.0025, h: 0.2 });
-    c.d('side', rect(z0 + 0.14, 0.42, z0 + 0.34, 0.92), M.dark, { mirror: true, eps: 0.004, h: 0.12 });
   });
-  for (const sg of [1, -1]) {
-    c.detail.add(box(0.10, 0.44, 0.07, sg * (W + 0.20), 1.88, z0 + 0.14), M.dark);
-    if (!c.lod) {
-      c.detail.add(box(0.24, 0.025, 0.03, sg * (W + 0.09), 2.07, z0 + 0.14), M.dark);
-      c.detail.add(box(0.24, 0.025, 0.03, sg * (W + 0.09), 1.69, z0 + 0.14), M.dark);
-    }
-  }
-  // roof deflector up to the trailer's roof line, and the cab's back wall
-  const top = 3.86, bz = S.z1 + 0.25;
-  {
-    const s = c.paint, b = s.base(), zr = bz, zf = z0 + 0.9, yf = S.topAt(zf, 0) - 0.01, wf = W * 0.80, wr = W * 0.92;
-    const v = [[-wf, yf, zf], [wf, yf, zf], [wr, yf, zr], [-wr, yf, zr], [wr, top - 0.04, zr], [-wr, top - 0.04, zr]].map((q, k) => s.v(q[0], q[1], q[2], b + k));
-    s.quad(v[0], v[1], v[4], v[5], 0, 1, -0.6);
-    const v2 = [[wf, yf, zf], [wr, yf, zr], [wr, top - 0.04, zr], [-wf, yf, zf], [-wr, yf, zr], [-wr, top - 0.04, zr]].map((q) => s.v(q[0], q[1], q[2]));
-    s.tri(v2[0], v2[1], v2[2], 1, 0, 0); s.tri(v2[3], v2[4], v2[5], -1, 0, 0);
-    // (the back of the deflector, so a car overtaking does not look into it)
-    const v3 = [[-wr, yf, zr], [wr, yf, zr], [wr, top - 0.04, zr], [-wr, top - 0.04, zr]].map((q) => s.v(q[0], q[1], q[2]));
-    s.quad(v3[0], v3[1], v3[2], v3[3], 0, 0, 1);
-  }
+  semiCab(c, TOOLS);
   const D = c.detail, zEnd = S.z0 + K.len;
   D.add(box(1.0, 0.30, zEnd - S.z1, 0, 0.78, (zEnd + S.z1) / 2), M.dark);                      // rails
   D.add(box(2.0, 0.12, 1.4, 0, 1.06, K.axle - 0.45), M.dark);                                     // fifth-wheel plate
@@ -774,7 +755,7 @@ function assemble(kind, K, lod, cut) {
   c.detail.add(fl, M.liner);
   // wheels: the tyre's outer face sits a finger inside the arch lip, per axle
   const W = K.wheelW ?? (K.wheelR > 0.34 ? 0.25 : 0.225);
-  const wx = [-ax, ax].map((z) => S.halfAt(z, K.wheelR + S.R * 0.55) - 0.022 - W / 2);
+  const wx = [-ax, ax].map((z) => K.track ? K.track / 2 : S.halfAt(z, K.wheelR + S.R * 0.55) - 0.022 - W / 2);
   const design = K.cityBus ? 'transit' : st.wheel ?? 'five';
   if (lod) {
     for (let i = 0; i < 4; i++) {

@@ -1892,7 +1892,7 @@ export class WorldMap {
         if (sx > -20 && sx < W + 20 && sy > -20 && sy < H + 20) {
           if ((m.kind === 'fuel' || m.kind === 'club') && !this._claim(sx,sy,9*dpr,9*dpr)) continue;
           drawMark(g, m.kind, sx, sy, ms);
-          if (m.label) this._markLabel(g,m,sx+11*dpr,sy);
+          if (m.label && (m.kind !== 'fuel' || k >= .16*dpr)) this._markLabel(g,m,sx+11*dpr,sy);
         }
       }
     }

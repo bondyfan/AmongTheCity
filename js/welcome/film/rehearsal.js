@@ -1,4 +1,4 @@
-import { byName } from './cut.js';
+import { byName, hockey, supper } from './cut.js';
 import { validView } from './lens.js';
 
 // One real frame at a time, in the ordinary world pass behind the opaque
@@ -6,7 +6,7 @@ import { validView } from './lens.js';
 // Finish on the incoming view so the streamer and shadows have settled.
 const train = [['arrival', 3.32], ['arrival', 2.5], ['arrival', 0]];
 const plans = [
-  [['kitchen', 6.8, 'window'], ['mason', 0], ['pernerka', 0], ...train],
+  [['kitchen', supper.end - supper.start, 'window'], ['mason', 0], ['pernerka', 0], ...train],
   [['pursuit', 0], ['miru', 0], ['cigarette', 1.55], ['cigarette', 0], ['palac', 2.85], ['palac', 0]],
   // Spread the platform, square and horizon across distinct uploads
   // under the title. Do not request the whole station in a single draw.
@@ -126,7 +126,7 @@ export function rehearsal({ ctx, mobile, prepare, release, rig, sites, approach 
     const to = shot.feature && shot.to && prepare(byName[shot.to])?.actor.sample(0);
     const view = shot.feature ? set.actor.sample(offset, null, to ?? null) : set.actor.sample(offset);
     // The camera is outside the window. The subject selects the lit flat.
-    if (!validView(view) || (shot === kitchen && sites && !sites.interior(view.target))) {
+    if (!validView(view) || (shot === kitchen && sites && !sites.interior(view.room ?? view.target))) {
       release(shot);
       return;
     }
@@ -158,7 +158,7 @@ export function rehearsal({ ctx, mobile, prepare, release, rig, sites, approach 
       set.posed = true;
     }
     if (frame >= 2) {
-      pose(kitchen, [0, 2.12, 3.48][frame - 2]);
+      pose(kitchen, [-hockey.duration, .55, 2.36][frame - 2]);
       draw();
     }
     return ++frame < 5;

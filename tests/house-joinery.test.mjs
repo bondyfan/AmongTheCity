@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openFront } from './open-front.mjs';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -117,6 +118,7 @@ test('uphill headroom follows the approach without deleting a lintel or moving t
   t.after(()=>m.dispose());
   m.addShell();
   m.ensureInterior();
+  openFront(m);
   for(let offset=-.75;offset<=.75;offset+=.075) {
     const pos={x:e.x+offset*e.nx,z:e.z+offset*e.nz};
     assert.equal(m.pushOut(pos,WALK.radius,walk+INTERIOR.stepUp-.06,walk+INTERIOR.headroom),false);

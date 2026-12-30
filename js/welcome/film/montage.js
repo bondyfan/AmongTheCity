@@ -13,6 +13,38 @@ const QHD = [
 const HD = new URL('./montage/kratky/Strih-720.mp4', import.meta.url);
 const SD = new URL('./montage/kratky/Strih-480.mp4', import.meta.url);
 
+// Chapter-local frame numbers refer to the 60 fps edit, including on the
+// 30 fps compact reel. Move the crop only where a subject crosses the frame.
+// With cover only one axis is cropped. At 16:9 this never zooms the image.
+function framing(chapter, frame) {
+  if (chapter === 0) {
+    if (frame < 144) return '48% 31%'; // Týn towers
+    if (frame < 216) return '50% 50%';
+    if (frame < 288) return '44% 54%'; // boat
+    return frame < 432 ? '49% 58%' : '48% 57%';
+  }
+  if (chapter === 1) {
+    // Follow the hunter into the scope, then the terrace to the DupleX sign.
+    if (frame < 74) return (10 - 8 * ease(frame, 0, 28) + 48 * ease(frame, 28, 74)) + '% 54%';
+    if (frame < 144) return '50% 50%';
+    if (frame < 216) return '47% 54%';
+    if (frame < 289) return (19 + 40 * ease(frame, 216, 289)) + '% 42%';
+    return frame < 320 ? '50% 14%' : '50% 34%';
+  }
+  // On 32:9 the signs and the car are further apart than the visible
+  // height. Tilt from the signs down to the patrol as the logo arrives.
+  const tilt = 69 * ease(frame, 18, 68) - 15;
+  const pan = 41 + 14 * ease(frame, 0, 52);
+  return pan + '% calc(30% + var(--road-travel, 1) * ' + tilt + '%)';
+}
+
+const CARDS = [
+  [{ from:0, end:144, html:'<b>Praha</b><small>Staré Město</small>' },
+   { from:288, end:432, html:'<b>Pardubice</b><small>Třída Míru</small>' }],
+  [],
+  [{ from:36, end:144, html:'<b>Among</b><b>The City</b>' }],
+];
+
 function quality(mobile, reduced) {
   const net = globalThis.navigator?.connection;
   if (reduced || net?.saveData) return null;
@@ -40,7 +72,7 @@ export function createMontage({ mobile, reduced } = {}) {
   let compactUrl, loadingCompact = false;
   let paused = false, playing = false, attempt = 0, lastTime, stalled, stamp, firstTime;
 
-  let onPicture, frameHandle, shownTime;
+  let onPicture, frameHandle, shownTime, card, currentCard, lastCrop;
   function cancelFrame() {
     if (frameHandle != null) video?.cancelVideoFrameCallback?.(frameHandle);
     frameHandle = null;
@@ -147,17 +179,39 @@ export function createMontage({ mobile, reduced } = {}) {
           if (video.requestVideoFrameCallback) watchFrame();
           else sync(video.currentTime);
         };
-        layer.append(video);
+        card = document.createElement('div');
+        card.className = 'wf-montage-title';
+        layer.append(video, card);
       }
       cue();
     } catch { dispose(); }
+  }
+
+  // Drive the original titles from presented pictures, never a CSS clock.
+  // Pauses, seeks, dropped frames and compact chapter offsets stay in sync.
+  function compose(time, opacity) {
+    const frame = Math.round(time * 60);
+    const crop = framing(active, frame);
+    if (crop !== lastCrop) video.style.objectPosition = lastCrop = crop;
+    const next = CARDS[active].find(c => frame >= c.from && frame < c.end);
+    if (next !== currentCard) {
+      currentCard = next;
+      card.hidden = !next;
+      if (next) card.innerHTML = next.html;
+    }
+    if (!next) return;
+    const age = frame - next.from;
+    card.style.opacity = opacity * Math.min(1, age / 12, (next.end - 1 - frame) / 15);
+    card.style.transform = 'translateX(' + (-.36 * Math.max(0, 1 - age / 22) ** 2) + 'em)';
   }
 
   function sync(t) {
     const [start, end, soundIn, soundOut] = cuts[active];
     if (t <= start || t >= end || !layer.isConnected || document.hidden) return;
     const fade = active === 0 ? 1 : 1 - ease(t, end - .16, end);
-    video.style.opacity = ease(t, start, start + (active === 0 ? .16 : .12)) * fade;
+    const opacity = ease(t, start, start + (active === 0 ? .16 : .12)) * fade;
+    video.style.opacity = opacity;
+    compose(t - start, opacity);
     onPicture?.();
     const audioTime = soundIn + Math.max(0, t - start);
     if (audioTime < soundOut && mix.ready()) {
@@ -192,6 +246,11 @@ export function createMontage({ mobile, reduced } = {}) {
     onPicture = visible;
     layer.dataset.chapter = index;
     video.style.opacity = 0;
+    currentCard = undefined;
+    card.hidden = true;
+    // Lay out the first title and crop before the decoder starts. Only
+    // a presented picture can raise their opacity above zero.
+    compose(0, 0);
     document.body.append(layer);
     return resume();
   }
@@ -253,7 +312,7 @@ export function createMontage({ mobile, reduced } = {}) {
       layer.remove();
     }
     if (compactUrl) URL.revokeObjectURL(compactUrl);
-    video = layer = mix = null;
+    video = layer = card = mix = null;
   }
 
   return { prepare, play, update, pause, dispose };

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openFront } from './open-front.mjs';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { INTERIOR, WALK } from '../js/config.js';
@@ -43,6 +44,8 @@ test('Prague vestibule keeps a clear walk to the landing, a solid leaf on either
   const landing=(e.x-p.fr.cx)*p.fr.vx+(e.z-p.fr.cz)*p.fr.vz-p.floors[0].corridorV;
   visit.visitRooms(model,e,y);
   assert.equal(model.entryLeaves.length,2);
+  assert.ok(push(at(0,.13)));
+  openFront(model);
   assert.ok(visit.rooms.batch.meshes.aggregate.count>0);
   for (const dir of [-1,1]) {
     const pos=at(.8*dir,.6);
@@ -57,7 +60,7 @@ test('Prague vestibule keeps a clear walk to the landing, a solid leaf on either
     if (d>=.8) assert.ok(Math.abs(model.supportY(pos.x,pos.z,y+.55)-y)<.005);
   }
   const upper=finishRooms(model,1,e);
-  assert.equal(upper.leaves.length,0);
+  assert.ok(!upper.leaves);
   assert.ok(upper.lights.length>1);
   const run=p.core.run;
   for (const lamp of upper.lights) {
@@ -79,6 +82,8 @@ test('Pardubice home uses the existing floor, doors and two lights, and releases
   assert.ok(visit.lights.some(l=>l.intensity>0 && r.lights.some(b=>Math.hypot(l.position.x-b.x,l.position.z-b.z)<.001)));
   assert.ok(r.batch.meshes.parquet.count>0);
   for (const b of Object.values(r.batch.meshes)) assert.ok(b.instanceMatrix.array.every(Number.isFinite));
+  assert.ok(push(at(0,.13)));
+  openFront(model);
   for (let d=-1;d<=2.1;d+=.08) assert.equal(push(at(0,d)),false);
   const sofa=pieces.find(b=>b.propType==='sofa');
   assert.ok(sofa?.household && push({x:sofa.x,z:sofa.z}));
@@ -86,11 +91,11 @@ test('Pardubice home uses the existing floor, doors and two lights, and releases
   assert.equal(visit.rooms,r);
   visit.releaseRooms();
   assert.ok(visit.lights.every(l=>!l.intensity));
-  assert.equal(model.entryLeaves,null);
+  assert.equal(model.entryLeaves.length,2);
   assert.deepEqual(model.group.children,old);
   assert.deepEqual(model.pieces,pieces);
-  assert.equal(push(at(.80,.83)),false);
-  // No room material or collider survives a return to the shell.
+  assert.ok(push(at(.80,.83)));
+  // The door stays attached to the shell when the room finishes go away.
   assert.ok(!visit.rooms && !model.house);
 });
 

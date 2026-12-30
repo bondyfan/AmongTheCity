@@ -23,11 +23,12 @@ export class WeaponHud {
     this.mark = color ? .18 : 0;
     this.reticle.style.color = color || '#fff';
   }
-  update(dt, a, available, stance, driver) {
+  update(dt, a, available, stance, driver, cover) {
     this.life -= dt;
     this.mark -= dt;
     const gun = available && a.gun;
     const mode = !available ? 'off' : driver?.passenger ? (gun ? 'rider' : 'seat') : driver ? (gun ? 'driver' : 'wheel') :
+      cover ? (!gun ? 'cover' : cover.low ? 'over' : 'around') :
       gun ? (gun.scope ? 'scope' : 'gun') : stance ? 'fists' : 'walk';
     if (mode !== this.mode) {
       this.mode = mode;
@@ -36,11 +37,15 @@ export class WeaponHud {
         : mode === 'driver'
         ? '<b>Pravé</b> mířit · <b>Levé</b> střílet · <b>Q</b> přebít · <b>2–7</b> zbraně · <b>1</b> schovat · <b>Mezerník</b> ruční brzda · <b>C</b> kamera · <b>R</b> rádio'
         : mode === 'wheel' ? this.original + ' · <b>Mezerník</b> ruční brzda · <b>2–7</b> zbraně'
+        : available && cover
+        ? '<b>Q</b> opustit kryt · <b>WASD</b> podél krytu · <b>Shift + pohyb</b> utéct · ' +
+          (gun ? '<b>Pravé</b> vykouknout ' + (cover.low ? 'nad překážkou' : 'u rohu') +
+            ' · <b>Levé</b> střílet · <b>R</b> přebít · <b>1</b> schovat zbraň' : '<b>2–8</b> zbraně')
         : gun
-        ? '<b>Pravé</b> mířit · <b>Levé</b> střílet · <b>R</b> přebít · <b>2–8</b> přepínat zbraně · <b>1</b> schovat'
+        ? '<b>Q</b> do krytu · <b>Pravé</b> mířit · <b>Levé</b> střílet · <b>R</b> přebít · <b>2–8</b> přepínat zbraně · <b>1</b> schovat'
         : mode === 'fists'
-          ? '<b>Levé 3×</b> kombinace · <b>Q</b> hák · <b>V</b> kryt · <b>Shift</b> sprint · <b>2–8</b> zbraně'
-          : mode === 'walk' ? this.original + ' · <b>2–8</b> zbraně' : this.original;
+          ? '<b>Levé 3×</b> kombinace · <b>Q</b> do krytu, na volném místě hák · <b>Z</b> hák · <b>V</b> blok · <b>Shift</b> sprint · <b>2–8</b> zbraně'
+          : mode === 'walk' ? this.original + ' · <b>Q</b> do krytu / z krytu · <b>Z</b> hák · <b>2–8</b> zbraně' : this.original;
       this.panel.hidden = !gun;
       this.panel.classList.toggle('driving',mode==='driver'||mode==='rider');
     }

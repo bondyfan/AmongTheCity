@@ -32,7 +32,7 @@ export function rollingLoad(speed) {
   return smooth(.15, 2.8, speed) * (.38 + .62 * smooth(2, 15, speed));
 }
 
-export function tyreRelief(x, z, load) {
+export function tyreRelief(x, z, load, rutLoad = 0) {
   if (!load) return 0;
   const u = .8 * x + .6 * z, v = .8 * z - .6 * x;
   const patch = .23 + .95 * smooth(-.52, .47, field(x / 14, z / 14, 3));
@@ -42,5 +42,9 @@ export function tyreRelief(x, z, load) {
   // Only exceptional peaks and hollows give the tyre a sharp impulse.
   const hit = smooth(.52, .94, Math.abs(edge)) * Math.sign(edge);
   const metres = patch * load * (.039 * swell + .027 * rut + .057 * hit);
-  return Math.max(-.078, Math.min(.078, metres));
+  if (!rutLoad) return Math.max(-.078, Math.min(.078, metres));
+  // Four-wheel suspension picks up the taller lips of these same ruts.
+  // The tyre can bridge a dip more easily than it can swallow a crest.
+  const lip = .09 * smooth(.43, .92, rut) - .03 * smooth(.57, .95, -rut);
+  return Math.max(-.078, Math.min(.09, metres + patch * rutLoad * lip));
 }

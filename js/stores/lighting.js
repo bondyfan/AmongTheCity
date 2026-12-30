@@ -21,6 +21,11 @@ export function storeLighting(site,height,exposure) {
   };
   const arches=site.chain.id==='mcdonalds';
   if(arches) uniforms.restaurantGlassHeight=site.glassTop-ground;
+  if(site.chain.id==='lidl') {
+    uniforms.restaurantGlassHeight=Math.min(site.glassTop,site.hF-site.chain.arch.bandH-.25)-ground;
+    uniforms.lampTint.value.set(1,.97,.92);
+    uniforms.stoneTint.value.set(.39,.375,.35);
+  }
   const vehicles=site.chain.kind==='showroom';
   if(vehicles)uniforms.dealerCars={value:Array.from({length:5},()=>new T.Vector4(10000,10000,0,1))};
 

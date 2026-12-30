@@ -1,3 +1,4 @@
+import { lidlMark } from './lidl/identity.js';
 // ---- stores/logodraw.js: the chains' marks, drawn by hand in code ----
 // Canvas 2D only. These are the 'drawn' style of js/stores/signpaint.js: each
 // chain's mark rebuilt from plain shapes and type (a disc and a ring, a
@@ -41,21 +42,7 @@ const TILE = {
     mid(g); fitFont(g, 'Autosalon', 218, 44);
     g.fillText('Autosalon', 128, 208);
   },
-  lidl(g) {
-    g.fillStyle = '#0050aa'; g.fillRect(0, 0, 256, 256);
-    g.fillStyle = '#fff000'; g.beginPath(); g.arc(128, 128, 112, 0, 7); g.fill();
-    g.strokeStyle = '#e60a14'; g.lineWidth = 9; g.beginPath(); g.arc(128, 128, 104, 0, 7); g.stroke();
-    // L, a tilted i with a red dot and stem, D, L
-    g.fillStyle = '#0050aa'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
-    g.font = `bold 92px ${FONT}`;
-    g.fillText('L', 36, 160);
-    g.fillText('D', 116, 160);
-    g.fillText('L', 180, 160);
-    g.save(); g.translate(98, 160); g.rotate(-0.42);
-    g.fillStyle = '#e60a14'; g.fillRect(-9, -56, 18, 56);
-    g.beginPath(); g.arc(0, -72, 11, 0, 7); g.fill();
-    g.restore();
-  },
+  lidl: lidlMark,
   kaufland(g) {
     g.fillStyle = '#e10915'; g.fillRect(0, 0, 256, 256);
     // a K of plain wedges: the stem, and two arms that meet it

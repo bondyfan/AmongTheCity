@@ -100,7 +100,7 @@ export class CarRadio {
     this.retune();
   }
 
-  command(car, key) {
+  command(car, key, preset) {
     if (!car || this.hidden) return;
     if (key === 'up' || key === 'down') {
       this.volume = Math.min(100, Math.max(0, this.volume + (key === 'up' ? 5 : -5)));
@@ -118,7 +118,12 @@ export class CarRadio {
       this.stop();
       return;
     }
-    if (key === 'prev' || key === 'next') {
+    if (key === 'preset') {
+      const index = STATIONS.findIndex(station => station.name === preset);
+      if (index < 0 || this.local || this.ride) return;
+      if (this.car === car && this.index === index && ['live', 'loading'].includes(this.status)) return;
+      this.index = index;
+    } else if (key === 'prev' || key === 'next') {
       this.index = (this.index + (key === 'next' ? 1 : -1) + STATIONS.length) % STATIONS.length;
     }
     this.car = car;

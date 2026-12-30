@@ -51,6 +51,12 @@ export function advanceCycle(st, gaits, walkT, velocity, size, scale, runK, back
   const walk = Math.min(1, Math.max(0, (3.4 - v) / 1.5));
   const speed = v * (1 + st.style * walk);
   const g = pickGait(gaits, Math.max(speed, runK > .5 ? 3.2 : 0), size, st.gait);
+  // A short walker can already sample a jog at the normal street pace
+  // (up to 1.57 / .9 model m/s). Fade on travel speed, not the clip name.
+  if (st.posture?.feet) {
+    const u = backwards || runK > .5 ? 0 : Math.min(1, Math.max(0, (2.4 - v) / .65));
+    g.footWeight = u * u * (3 - 2 * u);
+  }
   // Below the slowest recording, slow its cadence. The pose still spans
   // the full distance, so shortening only its clock would drag the shoe.
   if (st.posture && g.a && g.a === gaits[0] && g.a === g.b) g.stride = g.a.stride * size;

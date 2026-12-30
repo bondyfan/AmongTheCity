@@ -100,6 +100,7 @@ export const kubaCampaign = () => meetSlot ? state.welcome : welcome();
 export const welcomeBag = () => welcomeOwner && welcomeOwner + '-bag';
 export const welcomeReady = () => applied && !pendingStand;
 export const isFreePlay = () => freeroam;
+export const ownedVehicle = () => garage?.car ?? null;
 let progress = null, onb = null, introBeacon = null, introPin = null, garage = null;
 let statsPanel = null, foodPanel = null, carPanel = null;
 let applied = false;           // the save has been put into the live game
@@ -823,6 +824,7 @@ function openCar() {
   const car = garage.carAt(p.pos.x, p.pos.z);
   if (car?.story) return;
   if (!car) { toast('Postav se k zaparkovanému autu', { icon: '🚗', sub: relaxed ? 'B · převzít nebo opravit auto zdarma' : 'B: koupit auto nebo opravit svoje' }); return; }
+  if (h.inspectCar?.(car)) return;
   carPanel.show(garage.view(car));
 }
 
@@ -855,10 +857,11 @@ export function footHint(el, car) {
   if (car) {
     // B deals in PARKED cars (garage.carAt). A car stopped in traffic can be
     // boarded but not bought from the pavement, so it keeps main.js's own hint.
-    if (!h.parked.includes(car) || car.story) return;   // (a car of the story is not for sale)
-    el.innerHTML = car === garage.car
+    if (!h.parked.includes(car) || car.story || car.armourKind) return;
+    el.innerHTML = car.theftAccess || car.securityCopy ? '<kbd>E</kbd> nastoupit'
+      : car === garage.car
       ? '<kbd>E</kbd> nastoupit · <kbd>B</kbd> tvoje auto'
-      : car === h.loanCar ? '<kbd>E</kbd> nastoupit · ' + (car.kind === 'miniHatch' ? 'Městský hatchback' : 'Škoda Octavia') + ' · odemčeno'
+      : car === h.loanCar ? '<kbd>E</kbd> nastoupit · ' + carLabel(car) + ' · odemčeno'
       : relaxed ? '<kbd>E</kbd> nastoupit · <kbd>B</kbd> převzít zdarma'
       : '<kbd>E</kbd> nastoupit · <kbd>B</kbd> koupit';
     return;
@@ -877,7 +880,7 @@ export function update(dt) {
   now += dt;
   played += dt;
   const p = h.player, g = h.game, car = g.car;
-  const onFoot = !car && !g.heli && !g.jet && !p.inCar && !h.trains?.riding;
+  const onFoot = !car && !g.heli && !g.jet && !p.inCar && !p.transitRide && !h.trains?.riding;
   const x = car ? car.x : p.pos.x, z = car ? car.z : p.pos.z;
 
   // metres, by what you were doing while you covered them
@@ -930,6 +933,15 @@ export function update(dt) {
 // feet on the ground or not (a mission's end has just stood you there).
 function markSafe(now) {
   const p = h.player, g = h.game, car = g.car;
+  if (p.transitRide && !car) {
+    const stop = p.transitRide.safe;
+    if (stop) {
+      lastSafe ??= {};
+      lastSafe.x = stop.x; lastSafe.z = stop.z; lastSafe.y = stop.y; lastSafe.h = stop.heading;
+      carStop.ok = false;
+    }
+    return;
+  }
   const onFoot = !car && !g.heli && !g.jet && !p.inCar && !h.trains?.riding;
   if (!((onFoot && (now || p.grounded !== false)) || car) || vitals.down()) return;
   const visit = clothingVisits.get(p);

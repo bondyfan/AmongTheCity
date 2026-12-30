@@ -91,6 +91,55 @@ fn hemBand(d:f32, w:f32, aa:f32) -> f32 {
 fn repeatHem(x:f32, pitch:f32) -> f32 {
   return (fract(x/pitch+.5)-.5)*pitch;
 }
+
+// The fitted shell replaces the original jacket and trousers. Measure the
+// seams before posing so they stay attached through a stride and LOD changes.
+fn activeFabric(p:vec3f, cut:vec4f, skin:vec3f, fit:vec4f, dye:mat4x4f, aa:f32, detail:f32) -> vec3f {
+  let x=abs(p.x);
+  if (x>.246) { return skin; }
+  let h=(p.y-fit.x)/(fit.y-fit.x);
+  let rear=smoothstep(-.044,.045,p.z);
+  let side=smoothstep(.096,.168,x);
+  let tape=dye[1].rgb;
+  let belt=.27-.035*(1.-side)*(1.-rear);
+  if (h>belt) {
+    let scoop=cut.x==13.;
+    let rib=x/max(.15,fit.z);
+    let front=mix(select(.67,.70,scoop),1.04,clamp(select(rib*2.,rib*rib*4.9,scoop),0.,1.));
+    let neck=mix(front,.81+.23*smoothstep(.02,.47,rib),rear);
+    let strap=mix(1.09,select(.70,.77,scoop),smoothstep(.59,.88,h));
+    let opening=min((neck-h)*(fit.y-fit.x),(strap-rib)*fit.z);
+    if (opening< -aa || h>1.08) { return skin; }
+    let edge=hemBand(opening-.005,.005,aa);
+    let band=1.-smoothstep(.345,.353,h);
+    let seam=hemBand((h-.35)*.5,.0013,aa)*detail;
+    let panel=smoothstep(.72,.89,rib-.055*sin(h*12.));
+    var jersey=mix(dye[0].rgb,dye[3].rgb,.34*panel);
+    jersey*=1.-.18*band-.15*seam;
+    jersey=mix(jersey,tape,.57*edge);
+    return mix(skin,jersey,smoothstep(-aa,aa,opening));
+  }
+  // A curved hem sits a little lower at the back. Both cuts have flatlock
+  // piping, a high waistband and a two-tone insert around the outer thigh.
+  let shorts=cut.y==8.;
+  let hem=select(.163,p.y-(h+.31+.048*rear-.079*side)*(fit.y-fit.x),shorts);
+  let rise=p.y-hem;
+  if (rise< -aa) {
+    let cuff=1.-smoothstep(.145,.153,p.y);
+    return mix(skin,vec3f(.7,.68,.64),cuff);
+  }
+  let spoke=abs(p.z+.009+.022*sin(4.*h))-.021-.014*smoothstep(-.47,.02,h);
+  let outside=smoothstep(.011,.05,x-fit.x*(.21-.098*p.y/fit.x));
+  let inset=(1.-smoothstep(-aa,aa,spoke))*outside;
+  let yoke=.103-.105*rear*(1.-side);
+  let waistband=smoothstep(yoke-.005,yoke+.005,h);
+  let seam=hemBand((h-yoke)*.49,.0018,aa);
+  let piping=hemBand(rise-.006,select(.002,.005,shorts),aa);
+  var lycra=mix(dye[2].rgb,dye[3].rgb,inset*(1.-waistband));
+  lycra*=1.-.19*waistband-.21*seam*detail;
+  lycra=mix(lycra,tape,select(.2,.52,shorts)*piping);
+  return mix(skin,lycra,smoothstep(-aa,aa,rise));
+}
 fn poplin(q:vec2f, col:vec3f, b:vec3f, aa:f32) -> vec3f {
   let tile=floor(q/.091);
   let seed=fract(sin(dot(tile,vec2f(14.79,31.43)))*2192.3);
@@ -117,6 +166,7 @@ fn summitMark(q:vec2f, cloth:vec3f, ink:vec3f, sun:vec3f, aa:f32) -> vec3f {
 fn streetSample(p:vec4f, cut:vec4f, base:vec3f, fit:vec4f, dyes:mat4x4f, motif:f32, shoe:vec3f, d:f32) -> vec3f {
   let aa=clamp(d*.00054,.0009,.011);
   let detail=1.-smoothstep(11.,22.,d);
+  if (p.w< -4.5) { return activeFabric(p.xyz,cut,base,fit,dyes,aa,detail); }
   let lower=p.w<-.5;
   let light=dot(base,vec3f(.28,.57,.15));
   let referenceLuma=select(dyes[0].w,dyes[1].w,lower);

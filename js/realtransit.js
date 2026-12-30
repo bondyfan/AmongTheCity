@@ -162,7 +162,7 @@ export class RealLines {
   runs(line, k) { return !(isNightService(hourAt(this.depart(line, k))) && (k & 1)); }
 
   /** The shared second the next real bus is due at the stop at (x, z), at or after t. */
-  eta(x, z, t) {
+  eta(x, z, t, departures = null) {
     const at = this._byStop.get(stopKey(x, z));
     if (!at) return Infinity;
     let best = Infinity;
@@ -173,7 +173,10 @@ export class RealLines {
       for (let n = 0; n < 4; n++, k++) {
         if (!this.runs(line, k)) continue;
         const due = this.depart(line, k) + line.N[i];
-        if (due >= t) { if (due < best) best = due; break; }
+        if (due < t) continue;
+        departures?.push({ line, i, due, key: 'bus:' + line.id + ':' + k });
+        if (due < best) best = due;
+        break;
       }
     }
     return best;

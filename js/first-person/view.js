@@ -61,6 +61,7 @@ export function underEntrance(house, x, y, z) {
 export class FirstPerson {
   constructor() {
     this.root = new THREE.Group();
+    this.root.isFirstPerson = true;
     this.root.name = 'First person arms';
     this.steering = new Steering();
     this.indoor = new Indoor();

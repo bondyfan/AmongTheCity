@@ -50,6 +50,19 @@ export const CREATOR_CSS = `
 button.atc-cr-frank span { width:36px; height:40px; background:center/cover #4b6176; border-radius:7px; }
 .atc-cr-detail span, .atc-cr-note { font-size:13px; line-height:1.45; color:#c2cedb; }
 .atc-cr-faces { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:7px; padding:2px 2px 6px; }
+[data-premium="false"] > .atc-cr-faces { grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.atc-cr-access { color:#ffe3cb; font:500 13px/1.45 system-ui,sans-serif; text-wrap:pretty;
+  padding:9px 12px; margin:0 0 10px; border-left:3px solid #ffab6b; background:#ff984b12; border-radius:3px 8px 8px 3px; }
+:is(.fp,#atc-creator) button:is(.atc-cr-saved,.atc-cr-restore) {
+  display:block; min-height:42px; font:650 14px/1.25 system-ui,sans-serif; color:#ffe3cb;
+  background:#ff984b12; border:1px solid #ff974e88; border-radius:9px; cursor:pointer; padding:6px 10px; }
+:is(.fp,#atc-creator) button.atc-cr-saved { width:100%; margin-top:8px; }
+:is(.fp,#atc-creator) button.atc-cr-saved[aria-pressed=true] { background:#ff984b30; border-color:#ffb37b; }
+:is(.fp,#atc-creator) button.atc-cr-restore { flex:0 1 36%; }
+:is(.fp,#atc-creator) .atc-cr-restore:not([hidden]) + button { flex:1; min-width:0; letter-spacing:0;
+  font-size:14px; padding:7px 8px; color:#ffbf8c; background:#ffffff0b; border:1px solid #ffffff36; box-shadow:none; }
+#atc-creator .atc-cr-restore:not([hidden]) + button::after { display:none; }
+#atc-creator button:focus-visible { outline:2px solid #ffc27a; outline-offset:2px; }
 .atc-cr-pager { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:4px 0 10px; }
 .atc-cr-pager span { font-size:14px; font-variant-numeric:tabular-nums; color:#d5dde6; }
 :is(.fp,#atc-creator) .atc-cr-pager button {
@@ -123,12 +136,27 @@ button.atc-cr-frank span { width:36px; height:40px; background:center/cover #4b6
   .atc-cr-foot { margin-top: 12px; }
   .atc-cr-foot .atc-menu-btn { padding-top: 11px; padding-bottom: 11px; }
 }
-@media (max-width: 820px) {
+@media (max-width: 820px) and (orientation:portrait) {
   #atc-creator { flex-direction: column; }
   .atc-cr-stage { flex: 0 0 38%; }
   .atc-cr-side { flex: 1 1 auto; padding: 0 12px 12px; justify-content: flex-start; min-height: 0; }
   .atc-cr-title { font-size: 24px; }
   .atc-cr-hint { display:none; }
   .atc-cr-foot .atc-menu-btn { padding:9px; font-size:14px; min-width:0; }
+}
+@media (max-width: 820px), (max-height:520px) {
+  .atc-cr-foot { gap:6px; margin-top:8px; }
+  .atc-cr-foot .atc-menu-btn { padding:8px; font-size:14px; letter-spacing:0; min-height:48px; min-width:0; }
+  .atc-cr-card { padding:12px; }
+  .atc-cr-kicker,.atc-cr-hint { display:none; }
+  .atc-cr-title { font-size:20px; }
+  .atc-cr-access { padding:7px 9px; font-size:12px; }
+  .atc-cr-step { font-size:17px; margin-bottom:8px; }
+  :is(.fp,#atc-creator) button.atc-cr-restore { padding:5px; font-size:13px; }
+}
+@media (max-height:520px) and (orientation:landscape) {
+  .atc-cr-side { flex:0 0 clamp(314px,55%,460px); padding:6px 10px; }
+  .atc-cr-card .atc-cr-title { display:none; }
+  .atc-cr-view { top:6px; left:6px; font-size:12px; padding:5px; }
 }
 `;

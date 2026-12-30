@@ -357,6 +357,7 @@ export class KerbParking {
       if (!lv) { st.burned = true; return; }
     }
     const { len, wid } = kindOf(kind);
+    if (this.world?.stationParking?.blocks(st,len,wid)) return;
     const y = parkingLevel(this.city, this.world, st, len, wid, r);
     if (y === null) return;
     const car = this.vehicles.add(kind, st.x, st.z, st.h, color);

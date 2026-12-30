@@ -48,6 +48,7 @@ export const paneFinish = /* wgsl */ `
       } else {
         let filmWeight=.23+.46*pow(1.-view,2.);
         rgb=select(vec3f(.025,.034,.045)*(.95-.81*night),coat*vec3f(.31,.36,.41)+sun*spec*1.6,front);
-        alpha=select(.57,filmWeight,front);
+        alpha=mix(select(.57,filmWeight,front),.95,item.more.y);
+        rgb*=1.-.7*item.more.y;
       }
 `;

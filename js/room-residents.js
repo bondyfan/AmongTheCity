@@ -1,5 +1,6 @@
 import { actorSource, actors, restoreActor } from './npc-impact.js';
 import { seededRnd } from './wardrobe.js';
+import { turnWalker } from './pedestrian-locomotion.js';
 
 const keyOk=id=>typeof id==='string' && /^\d{1,15}:(?:D\d{1,3}\.\d{1,4}|n\d{1,3})$/.test(id);
 const venueId=/^(?:store:\d{1,15}:(?:s\d{1,4}|v\d{1,4}:-?\d{1,12}|desk)|airport:\d{1,10})$/;
@@ -27,16 +28,18 @@ export function shareResidents(changes,world,street) {
     packet(x,z) {
       const rows=[];
       for (const o of sim.occupants) {
-        if (!o.roomId || !o.mesh.visible || o.dead || o.flee || o.hang || o.model.damaged ||
+        if (!o.roomId || o.seat || o.attention || !o.mesh.visible || o.dead || o.flee || o.hang || o.model.damaged ||
             o.model.quiet || Math.abs(o.x-x)>45 || Math.abs(o.z-z)>45) continue;
-        rows.push([o.roomId,q(o.x-x),q(o.z-z),q(o.heading),o.fi]);
+        const heading=Math.atan2(Math.sin(o.heading),Math.cos(o.heading));
+        rows.push([o.roomId,q(o.x-x),q(o.z-z),q(heading),o.fi]);
         if (rows.length===12) break;
       }
       return rows;
     },
     follow(o,dt) {
       const f=street.frame;
-      if (!f || !o.roomId || o.flee || o.hang || o.model.damaged) return false;
+      // The five-number walking packet cannot represent a seated pose.
+      if (!f || !o.roomId || o.seat || o.attention || o.flee || o.hang || o.model.damaged) return false;
       if (f!==last) {
         last=f;
         poses.clear();
@@ -55,8 +58,7 @@ export function shareResidents(changes,world,street) {
       o.walkT+=Math.min(.6,d*mix)*1.6;
       o.x+=(x-o.x)*mix;
       o.z+=(z-o.z)*mix;
-      const dh=r[3]/100-o.heading;
-      o.heading+=Math.atan2(Math.sin(dh),Math.cos(dh))*mix;
+      turnWalker(o,r[3]/100,dt);
       o.mesh.visible=true;
       o.mesh.position.set(o.x,o.y,o.z);
       o.mesh.rotation.y=o.heading;

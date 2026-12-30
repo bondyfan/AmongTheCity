@@ -44,7 +44,7 @@ export class PoliceShotFx {
     this.cursor = 0;
   }
 
-  fire(origin,direction,end,hit,pass,air,cannon,muzzle) {
+  fire(origin,direction,end,hit,pass,air,cannon,muzzle,round=null) {
     const index = this.cursor++ % 24;
     const r = this.flights[index] ??= {
       line:glow(this.scene,streak), flame:glow(this.scene,plume), hot:glow(this.scene,core),
@@ -77,6 +77,7 @@ export class PoliceShotFx {
     r.flame.material.opacity = r.hot.material.opacity = 1;
     r.active = true;
     r.cannon = cannon;
+    r.round = round;
   }
 
   update(dt) {
@@ -85,7 +86,8 @@ export class PoliceShotFx {
       if (!r.active) continue;
       const first = r.elapsed === 0;
       r.elapsed += dt;
-      const head = Math.min(r.end,r.elapsed*r.speed);
+      if (r.round) r.end=r.round.end;
+      const head = r.round ? r.round.travel : Math.min(r.end,r.elapsed*r.speed);
       const tail = Math.max(0,head-r.length);
       const glow = Math.max(first ? .7 : 0,1-r.elapsed/r.flashTime);
       r.hot.visible = r.flame.visible = glow>0;
@@ -115,6 +117,7 @@ export class PoliceShotFx {
         if (r.cannon) this.surface.spawn(core,hit.point,0xff963a,.12,true).m.scale.setScalar(.43);
       }
       r.active = r.line.visible || r.hot.visible || head < r.end;
+      if (!r.active) r.round=null;
     }
   }
 

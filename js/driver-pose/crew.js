@@ -9,6 +9,7 @@ import { glassFor, glazing } from './glazing.js';
 import { DriverRig } from './rig.js';
 import { fleets, turnWheel } from './wheel.js';
 import { saloon } from '../transit/saloon.js';
+import { boardingDoors } from '../transit/doors.js';
 
 const bounds = new Sphere();
 const empty = [];
@@ -47,6 +48,7 @@ function create(car, driver) {
   root.matrixAutoUpdate = false;
   const cabin = makeCabinShell(car);
   const glass = new Mesh(undefined,glazing);
+  glass.finishSource = car.mesh.userData.carState.body;
   root.add(cabin,glass);
   if (own) root.add(cit.group);
   const rig = new DriverRig(cit,seat,cabin.userData.spec);
@@ -163,6 +165,7 @@ export class StreetCrew {
         const action = player?.driverAction;
         rig.update(data.steering,frame,action?.car===car && driver===player._cit ? action : null);
       }
+      entry.openings = boardingDoors(entry);
       root.matrix.copy(car.mesh.userData.body.matrixWorld);
       root.updateMatrixWorld(true);
     }
@@ -173,7 +176,7 @@ export class StreetCrew {
   pack(draws, hull, g, offset, reserve) {
     const entry = this.active.get(hull);
     if (!entry || g!==hull.geometry) return packCasualty(draws,hull,offset,reserve);
-    const {geo,count,spans} = glassFor(g,entry.cabin.userData.spec);
+    const {geo,count,spans} = glassFor(g,entry.cabin.userData.spec,entry.openings);
     if (!count) return packCasualty(draws,hull,offset,reserve);
     entry.shown = true;
     entry.glass.geometry = geo;

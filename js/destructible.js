@@ -35,9 +35,11 @@ import { plumeTexture } from './blast-fx.js';
 import { cutRoof, tornEdges } from './breach.js';
 import { releasePanels, shedRoof, stepCollapse } from './collapse.js';
 import { clearCracks } from './window-damage.js';
+import { pushWalkBox } from './walk-box.js';
 import * as THREE from 'three';
 import { DESTRUCTION, INTERIOR } from './config.js';
 import { interiorPieces, interiorPiecesGen, shellPieces } from './pieces.js';
+import { fitFront } from './front-door.js';
 import { brandMarkMat } from './meshes.js';
 import { sfxAt } from './audio.js';   // safe headless — no-ops without an AudioContext
 import { polygonArea } from './geo.js';
@@ -55,7 +57,6 @@ const D = DESTRUCTION;
 const SHELL_GAIN = 1.15;                         // 1 / the unit box's mean gradient
 const PIN_GAIN = 1.19;                           // 1 / the plaster pin texel's luminance
 const CELL = 4;                                  // spatial-hash cell, meters
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 // ---- shared geometry -----------------------------------------------------
 // A unit cube carrying a baked vertical gradient in its `color` attribute.
@@ -939,6 +940,7 @@ export class BuildingModel {
   // never per frame — a standing building costs exactly nothing to draw.
   sync() {
     if (!this._dirty) return;
+    if (this.frontDoor?.host.dead) this.frontDoor=this.entryLeaves=null;
     this._dirty = false;
     this._ver++;                         // see ensureInteriorGen
     const cur = { iS: 0, iG: 0, iF: 0, iB: 0 };
@@ -953,6 +955,7 @@ export class BuildingModel {
     S._roomLighting?.paint(p);
     // Visual children follow the host through partial damage and unload.
     if(p.dress) for(const d of p.dress) this._fill(S,d,cur);
+    if (p.movingDoor) p.slot=p.uv ? cur.iF : cur.iS;
     _v.set(p.x, p.y, p.z);
     _q.setFromAxisAngle(_up, p.yaw);
     _s.set(p.hx * 2, p.hy * 2, p.hz * 2);
@@ -1087,8 +1090,22 @@ export class BuildingModel {
     this.shelled = true;
     for (const p of this.pieces) if (p.leaf === 'lin') { p.dead = true; this.alive--; }
     const list = shellPieces(this.plan);
+    fitFront(this,list);
     this.shellPieces = list.length;
     this._add(list);
+  }
+
+  // Only articulated parts change. Their slots are refreshed on the same
+  // pass as the wall when the interior swaps in or damage compacts it.
+  moveFront() {
+    const mesh=this.frontDoor.kit.wings[0].bits[0].b.uv ? this._shell : this._solid;
+    for (const wing of this.frontDoor.kit.wings) for (const {b} of wing.bits) {
+      _m4.makeRotationY(b.yaw);
+      _m4.scale(_s.set(b.hx*2,b.hy*2,b.hz*2));
+      _m4.setPosition(b.x,b.y,b.z);
+      mesh.setMatrixAt(b.slot,_m4);
+    }
+    mesh.instanceMatrix.needsUpdate=true;
   }
 
   // ---- queries the walk controller uses ---------------------------------
@@ -1104,7 +1121,7 @@ export class BuildingModel {
   // Walk only the portion of the grid inside the model bounds. A steep or
   // infinite ray must cost no more than a walk along the house diagonal.
   tracePieces(o, d, limit, test) {
-    if (this.entryLeaves && !this.damaged) for (const leaf of this.entryLeaves) test(leaf);
+    if (this.entryLeaves) for (const leaf of this.entryLeaves) test(leaf);
     const b = this.bb;
     let lo = 0, hi = limit;
     for (const [pos, v, min, max] of [[o.x,d.x,b.minX-4,b.maxX+4],
@@ -1133,17 +1150,37 @@ export class BuildingModel {
   //   wx =  c·lx + s·lz ,  wz = −s·lx + c·lz      (c = cos θ, s = sin θ)
   // — check it on local +x, which must land on (cos θ, −sin θ). The inverse is
   //   lx =  c·wx − s·wz ,  lz =  s·wx + c·wz .
-  static _over(p, x, z) {
+  static _over(p, x, z, pad = 0) {
     const dx = x - p.x, dz = z - p.z;
     const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
     const lx = c * dx - s * dz, lz = s * dx + c * dz;
-    return Math.abs(lx) <= p.hx && Math.abs(lz) <= p.hz;
+    return Math.abs(lx) <= p.hx+pad && Math.abs(lz) <= p.hz+pad;
+  }
+
+  // A tucked vault through an open lower light fits below its transom.
+  // The regular collision probe still has to clear the whole free width.
+  windowCeiling(x,z,y) {
+    let ceiling=Infinity;
+    this._cellsAround(x,z,.2,arr=>{
+      for (const i of arr) {
+        const b=this.pieces[i];
+        if (b.dead || b.plain || !(b.casement || (b.openMask & 3)) ||
+            b.bot<y+.2 || b.bot>y+1.3 || !BuildingModel._over(b,x,z,.2)) continue;
+        const top=b.y+.36*b.hy-.06;
+        if (top-b.bot>.62 && top>y+1.3) ceiling=Math.min(ceiling,top);
+      }
+    });
+    return ceiling;
   }
 
   // Highest surface at or below `maxY` that (x,z) stands on. −Infinity when
   // this building has nothing there — the caller then falls back to terrain.
   supportY(x, z, maxY) {
     let best = this.house?.support(x,z,maxY) ?? -Infinity;
+    const kit=this.frontDoor?.kit;
+    if (kit && kit.floor+.016<=maxY && BuildingModel._over(kit.sill,x,z)) best=kit.floor+.016;
+    const landing=kit?.landing;
+    if (landing && landing.top<=maxY && BuildingModel._over(landing,x,z)) best=Math.max(best,landing.top);
     this._cellsAround(x, z, 0.1, (arr) => {
       for (const i of arr) {
         const p = this.pieces[i];
@@ -1160,8 +1197,8 @@ export class BuildingModel {
   // and floor slabs, not just walls.
   occupied(x, y, z, pad = 0) {
     if (this.house?.occupied(x,y,z,pad)) return true;
-    if (this.entryLeaves && !this.damaged) for (const leaf of this.entryLeaves)
-      if (y >= leaf.bot-pad && y <= leaf.top+pad && BuildingModel._over(leaf,x,z)) return true;
+    if (this.entryLeaves) for (const leaf of this.entryLeaves)
+      if (y >= leaf.bot-pad && y <= leaf.top+pad && BuildingModel._over(leaf,x,z,pad)) return true;
     let hit = false;
     this._cellsAround(x, z, pad + 0.1, (arr) => {
       if (hit) return;
@@ -1189,39 +1226,22 @@ export class BuildingModel {
       const push = (arr, dynamic = false) => {
         for (const i of arr) {
           const p = dynamic ? i : this.pieces[i];
-          if (p.dead || (p.kind === 'glass' && (!(p.epeePane || p.solidPane) || p.openMask))) continue;
-          if (p.top <= yLo || p.bot >= yHi) continue;
+          if (p.dead || p.top <= yLo || p.bot >= yHi) continue;
           // A foot contacts a short tread later than the shoulders would.
           // Keep the full body radius for walls, rails and head clearance.
           const r = p.kind === 'stair' && p.top < yLo+.42 && (this.house || p.parallel)
             ? Math.min(.13,radius) : radius;
-          const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
-          const dx = pos.x - p.x, dz = pos.z - p.z;
-          const lx = c * dx - s * dz, lz = s * dx + c * dz;
-          const qx = clamp(lx, -p.hx, p.hx), qz = clamp(lz, -p.hz, p.hz);
-          let nx, nz, pen;
-          if (qx === lx && qz === lz) {
-            // centre inside the box: leave by the nearest face
-            const ex = p.hx - Math.abs(lx), ez = p.hz - Math.abs(lz);
-            if (ex < ez) { nx = Math.sign(lx) || 1; nz = 0; pen = ex + r; }
-            else { nx = 0; nz = Math.sign(lz) || 1; pen = ez + r; }
-          } else {
-            const ox = lx - qx, oz = lz - qz;
-            const d = Math.hypot(ox, oz);
-            // Exact zero took the inside branch. Rotation can leave a point
-            // on a surviving wall a fraction outside, still a full contact.
-            if (d >= r) continue;
-            nx = ox / d; nz = oz / d; pen = r - d;
-          }
-          // …and the escape normal back out to world (see _over for the frame)
-          const wx = c * nx + s * nz, wz = -s * nx + c * nz;
-          pos.x += wx * pen; pos.z += wz * pen;
-          hit = true; moved = true;
+          if (pushWalkBox(pos,r,p,yLo,yHi)) hit = moved = true;
         }
       };
       this._cellsAround(pos.x, pos.z, radius + 0.6, push);
+      // The moving pane can reach outside the fixed frame's grid cell.
+      if (this.openCasements) for (const {pane,bit,leaf} of this.openCasements) {
+        if (pane.dead || (pane.openMask & bit) || leaf.y+leaf.hy<=yLo || leaf.y-leaf.hy>=yHi) continue;
+        if (pushWalkBox(pos,radius,leaf,yLo,yHi)) hit = moved = true;
+      }
       if (this.arcade) push(this.arcade.solids, true);
-      if (this.entryLeaves && !this.damaged) push(this.entryLeaves, true);
+      if (this.entryLeaves) push(this.entryLeaves, true);
       if (this.house) push(this.house.solids, true);
       if (this.epee) push(this.epee.solids, true);
       if (!hit) break;
@@ -1570,6 +1590,7 @@ export class BuildingModel {
     this.detachStore?.();
     this.arcade?.dispose();
     this.house?.dispose();
+    this.frontDoor=this.entryLeaves=null;
     _models.delete(this);
     this._edges?.dispose();
     this._rubble?.dispose();

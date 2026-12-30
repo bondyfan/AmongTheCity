@@ -1,5 +1,6 @@
 import { Group } from 'three';
-import { aerial } from './camera.js';
+import { pursuitView } from './camera.js';
+import { pursuitFocus } from './focus.js';
 import { convoy } from './cars.js';
 import { streetTime } from './motion.js';
 import { traces } from './traces.js';
@@ -32,29 +33,30 @@ export function createShot({ctx,root,ground,mobile,reduced}) {
   const assets = new Set();
   const traffic = clearJunction(ctx,X,Z);
   function own(asset) { assets.add(asset); return asset; }
+  const focus = pursuitFocus(ctx.camera,root,mobile);
   let closed = false;
   function dispose() {
     if (closed) return;
     closed = true;
+    focus.dispose();
     traffic.restore();
     stage.removeFromParent();
     for (const asset of assets) asset.dispose();
     assets.clear();
   }
   try {
-    const levels = [floor(-119,0),floor(0,0),floor(-2,50)];
     const cars = convoy(stage,floor,own,reduced);
     const effects = traces(stage,cars.wheels,floor,own,mobile,reduced);
-    // Both neighbours are hard cuts. Keep the aerial moving even when
-    // the title footage is unavailable and the station flight follows.
-    function sample(t,from,to) {
+    function sample(t) {
       if (closed) return;
       t = Math.max(0,Math.min(10.2,t));
       const time = streetTime(t);
       cars.sample(time);
       effects(time);
       traffic.frame();
-      return aerial(t,ctx.camera?.aspect || (mobile ? .46 : 16/9),point,levels,reduced);
+      const view = pursuitView(t,ctx.camera.aspect,point,floor,reduced);
+      focus.set(view.focus);
+      return view;
     }
     return { sample, dispose };
   } catch (error) {

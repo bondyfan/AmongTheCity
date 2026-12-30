@@ -32,7 +32,7 @@ test('first play keeps the local welcome path and ordinary play stays separate',
   for (const slot of [welcome,free]) {
     assert.equal(freeChoice(slot,edited,'start'),null);
     assert.equal(freeChoice(slot,old.look,'start'),null);
-    assert.equal(freeChoice(slot,'4-frank','start').freeLook,'4-frank');
+    assert.equal(freeChoice(slot,'4-frank','start'),null);
   }
   assert.deepEqual(freeChoice(welcome,hg,'start'), {mode:'single',campaign:false,freeroam:true,
     start:null,realistic:true,welcome:true,welcomeOwner:welcomeKey(),freeLook:hg});

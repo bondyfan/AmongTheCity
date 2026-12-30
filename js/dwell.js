@@ -23,7 +23,7 @@
 
 import { hash32, rnd01 } from './crowdsites.js';
 
-export const DW = { WALK: 0, BENCH: 1, STOP: 2, WINDOW: 3, FOOD: 4, TALK: 5, KERB: 6, GONE: 7 };
+export const DW = { WALK: 0, BENCH: 1, STOP: 2, WINDOW: 3, FOOD: 4, TALK: 5, KERB: 6, GONE: 7, PAUSE: 8 };
 
 const KERB_BACK = 0.55;      // m short of the asphalt a walker stops
 const STOP_GAP = 4;          // m: two things to do closer than this are one thing

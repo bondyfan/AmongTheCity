@@ -1,6 +1,7 @@
 import { BASE,H,worldAt } from './plan.js';
 import { circuits } from './visitor-routes.js';
 import { hash32 } from '../seeded.js';
+import { approachTime, approachFraction, pacedTime } from '../pedestrian-locomotion.js';
 
 const wrap=(d,length)=>d-Math.floor(d/length)*length;
 
@@ -23,8 +24,10 @@ function scheduled(s,now) {
   const lap=Math.floor(t/duration), time=t-lap*duration;
   let i=legs.length-1;
   while(i>0 && time<legs[i].arrive)i--;
-  const leg=legs[i];
-  return lap*length+leg.start+Math.max(0,time-leg.depart)*speed;
+  const leg=legs[i], next=legs[(i+1)%legs.length];
+  const elapsed=pacedTime(time-leg.depart,(leg.end-leg.start)/speed,
+    leg.depart>leg.arrive,next.depart>next.arrive);
+  return lap*length+leg.start+elapsed*speed;
 }
 
 export function alongRoute(route,arc,out={}) {
@@ -59,11 +62,11 @@ export function escape(s,now,u,v) {
   }
   const leave=now+.10+(s.seed%31)*.014;
   const run=3.1+(s.seed%11)*.1;
-  const stop=leave+Math.abs(delta)/run;
+  const ramp=.22, stop=leave+approachTime(Math.abs(delta)/run,0,ramp);
   const resume=stop+2+s.seed%4;
   // Meet the original schedule on foot. No teleport when panic subsides.
   const end=resume+Math.max(14,Math.abs(scheduled(s,resume)-arc-delta)/1.8);
-  s.alarm={arc,leave,stop,resume,end,delta,join:scheduled(s,end)};
+  s.alarm={arc,leave,stop,resume,end,delta,ramp,join:scheduled(s,end)};
 }
 
 export function locate(s,now) {
@@ -72,9 +75,10 @@ export function locate(s,now) {
     s.alarm=null;
     s.arc=scheduled(s,now);
   }else if(now<a.stop){
-    s.arc=a.arc+a.delta*Math.max(0,(now-a.leave)/(a.stop-a.leave));
+    s.arc=a.arc+a.delta*approachFraction(now-a.leave,a.stop-a.leave,a.ramp);
   }else{
-    s.arc=a.arc+a.delta+(a.join-a.arc-a.delta)*Math.max(0,(now-a.resume)/(a.end-a.resume));
+    const duration=a.end-a.resume;
+    s.arc=a.arc+a.delta+(a.join-a.arc-a.delta)*pacedTime(now-a.resume,duration,true,false)/duration;
   }
   alongRoute(s.route,s.arc,s);
 }

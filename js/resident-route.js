@@ -1,5 +1,6 @@
 import { local } from './panel-plan.js';
 import { planToWorld } from './interiors.js';
+import { turnWalker, travel } from './pedestrian-locomotion.js';
 
 // Work in building coordinates. A 1 m door admits at least one sample for
 // a 62 cm shoulder span. Share only intact, static floor data across people.
@@ -133,11 +134,19 @@ function choose(o,others) {
 }
 
 function aim(o,x,z,dt) {
-  const d=Math.atan2(o.x-x,o.z-z)-o.heading;
-  o.heading+=Math.atan2(Math.sin(d),Math.cos(d))*Math.min(1,dt*7);
+  if (x!==o.x || z!==o.z) turnWalker(o,Math.atan2(o.x-x,o.z-z),dt);
 }
 
 export function routineStep(o,dt,others,near) {
+  if (o.attention) {
+    aim(o,o.attention.x,o.attention.z,dt);
+    o.mesh.rotation.y=o.heading;
+    if (!o.idle || o.moving) o.cit?.standPose?.();
+    o.idle=true;
+    o.moving=false;
+    o.pace=0;
+    return;
+  }
   if (!o.route?.length) {
     if (o.at) aim(o,o.at.x,o.at.z,dt);
     if (near && (o.wait-=dt)<=0) {
@@ -149,7 +158,8 @@ export function routineStep(o,dt,others,near) {
   let stride=0;
   if (to && near) {
     const dx=to.x-o.x,dz=to.z-o.z,d=Math.hypot(dx,dz);
-    const move=Math.min(d,o.speed*dt,.13),k=move/Math.max(.00001,d);
+    const speed=o.route.length===1 ? Math.min(o.speed,Math.sqrt(7*d)) : o.speed;
+    const move=Math.min(d,travel(o,speed,dt),.13),k=move/Math.max(.00001,d);
     const x=o.x+dx*k,z=o.z+dz*k;
     aim(o,to.x,to.z,dt);
     const busy=others.some(a=>a!==o && a.model===o.model && a.fi===o.fi &&
@@ -182,7 +192,8 @@ export function routineStep(o,dt,others,near) {
   o.tz=to?.z ?? o.z;
   o.mesh.position.set(o.x,o.y,o.z);
   o.mesh.rotation.y=o.heading;
-  if (stride) o.animate(o.walkT,.68,0,o.speed);
+  if (!stride) o.pace=0;
+  if (stride) o.animate(o.walkT,.68,0,stride/dt);
   else if (o.moving || !o.idle) {
     o.cit?.standPose?.();
     o.idle=true;

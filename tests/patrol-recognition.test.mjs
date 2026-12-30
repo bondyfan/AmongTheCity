@@ -53,6 +53,30 @@ function rig(t) {
   return {me,police,traffic,city,patrol,step,search,die() { down=true; }};
 }
 
+test('an ambient patrol witnesses boarding and follows the new car in the same step', t => {
+  const {me,police,patrol,step} = rig(t);
+  wanted.restore({heat:210,victims:4});
+  step();
+  const c = patrol(48);
+  const other = {...vehicle(),z:-6,heading:0};
+  for (let i=0;i<40;i++) {
+    me.z -= .15;
+    step(null);
+  }
+  assert.ok(c.ai && police.sees && wanted.seen());
+  step(other);
+  assert.ok(c.pursuit?.sees && c.siren && !police.recognition.unknown);
+  assert.equal(police.recognition.vehicleChange,other);
+  const start = c.z;
+  for (let i=0;i<60;i++) {
+    other.z -= .7;
+    step(other);
+    assert.ok(police.sees && wanted.seen() && wanted.stars()===4);
+    assert.equal(police.search.fix.z,other.z);
+  }
+  assert.ok(c.z < start);
+});
+
 test('a passing traffic patrol replaces a distant unit immediately beyond the last fix', t => {
   const {me,police,traffic,patrol,step} = rig(t);
   const old = patrol(16);

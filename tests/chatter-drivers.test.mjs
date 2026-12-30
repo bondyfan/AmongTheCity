@@ -89,6 +89,36 @@ async function silentAudio() {
 
 const play = await silentAudio();
 
+test('a hit on the car waits for the grunt and plays just one recorded reply per cooldown', async () => {
+  const scene = new T.Scene();
+  for (const [seed, arch] of ['m30', 'f30', 'm60', 'f60'].entries()) {
+    const ch = new Chatter();
+    const car = { mesh: new T.Group(), x: 0, z: 0, heading: 0, ai: { seed } };
+    scene.add(car.mesh);
+    const { cast, pitch } = voiceOf(seed, arch);
+    for (const angry of [true, false]) {
+      ch.reserveFight(.45);
+      const { u } = await play(() => {
+        const u = ch.driverStrike(car, angry);
+        assert.ok(u.text && u.car === car);
+        ch.update(.1);
+        assert.equal(u.driverVoice.cast, cast);
+        assert.equal(ch.driverStrike(car, !angry), undefined);
+        ch.update(.4);
+        return u;
+      }, cast, pitch);
+      assert.equal(u.driverVoice, null);
+      assert.equal(ch._live.length, 1);
+      ch._t = car._protestAt;
+    }
+    ch.voiceOn = false;
+    assert.ok(ch.driverStrike(car, true).text);
+    ch.enabled = false;
+    ch._t = car._protestAt;
+    assert.equal(ch.driverStrike(car, false), undefined);
+  }
+});
+
 test('each real stock driver keeps the same actor from glass to door to decoded protest', async t => {
   const scene = new T.Scene(), jack = new Carjack({ scene });
   t.after(() => { jack.dispose(); clearPeople(); setCatalog([]); });

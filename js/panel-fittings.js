@@ -80,7 +80,7 @@ function furnish(unit, add) {
       x = r - width / 2 - 0.45;
     put(x, 0.03, d - 1.58, width + 0.25, 0.022, 2.36, textile);
     put(x, 0.05, d - 1.58, width + 0.04, 0.023, 2.1, [0xdbc39f, 0xf0d4b8, 0xd6c6b7][k % 3], false, k % 2 ? 'rug' : 'fabric');
-    put(x, 0.217, d - 0.7, width, 0.256, 0.85, textile, true, 'fabric');
+    put(x, 0.217, d - 0.7, width, 0.256, 0.85, textile, true, 'fabric').sofaFor = door.id;
     for (let i = -1; i <= 1; i++)
       put(x + i * (width - 0.22) / 3, 0.383, d - 0.785, (width - 0.235) / 3, 0.142, 0.67, textile, false, 'fabric');
     put(x, 0.63, d - 0.34, width, 0.66, 0.23, textile, true, 'fabric');

@@ -5,6 +5,9 @@ import { makeCitizen } from './citizen.js';
 import { archetypeAt } from './people.js';
 import { PLAYER_SCALE } from './config.js';
 import { clearSpot } from './resident-route.js';
+import { panelSofa } from './resident-life.js';
+import { poseResident, seatResident, releaseSeat } from './resident-pose.js';
+import { tod } from './worldclock.js';
 
 // Keep the number of shader lights constant, even while driving. Only the
 // nearest two working fixtures on the visited floor have a live point light.
@@ -19,6 +22,8 @@ export class PanelVisit {
   }
   leave() {
     if (!this.house) return;
+    this.house.invitation=null;
+    this.arrivalFloor=null;
     this.house.leave();
     this.house = null;
     this.inside = false;
@@ -97,18 +102,28 @@ export class PanelVisit {
     if (!m.interiorBuilt) sim._wantFull(m.f, true);
     h.step(dt, player, sim.occupants);
     this.illuminate();
-    if (fi && h.detail && !h.ride && !m.damaged && !m.quiet) this.populate(h, sim);
+    if (fi && h.detail && !h.ride && !m.damaged && !m.quiet) {
+      if (this.arrivalFloor!==h.floor) {
+        this.arrivalFloor=h.floor;
+        this.arrivalHour=tod()*24;
+      }
+      this.populate(h, sim);
+    }
   }
   populate(h, sim) {
-    const { u } = local(h.p.fr, this.pos.x, this.pos.z);
+    const { u,v } = local(h.p.fr, this.pos.x, this.pos.z);
+    const distance=({door:d})=>(d.u-u)**2+(d.v-v)**2;
     const nearby = h.floor.units
       .filter((unit) => Math.abs(unit.door.u - u) < 12)
-      .sort((a, b) => Math.abs(a.door.u - u) - Math.abs(b.door.u - u))
+      .sort((a,b)=>distance(a)-distance(b))
       .slice(0, 6);
     for (const unit of nearby) {
+      if (sim.homeReserved?.(h.m, unit.door)) continue;
       if (sim.occupants.some((o) => o.unit === unit)) continue;
       const d = unit.door,
         seed = (h.p.block.seed + Math.imul(d.num, 2654435761)) >>> 0;
+      const hour=this.arrivalHour;
+      if ((hour<6 || hour>=23) ? seed%3!==0 : hour>=8 && hour<17 && seed%4===0) continue;
       const roomId=sim.sharedResidents && h.m.f._id+':'+d.id;
       const hp=sim.sharedResidents?.health(roomId)??100;
       if (!hp) continue;
@@ -124,7 +139,7 @@ export class PanelVisit {
       c.group.scale.setScalar(PLAYER_SCALE);
       c.group.position.set(x, y, z);
       sim.scene.add(c.group);
-      sim.occupants.push({
+      const o={
         model: h.m,
         mesh: c.group, cit:c, hp, roomId, state:'walk',
         animate: c.walk,
@@ -143,7 +158,17 @@ export class PanelVisit {
         speed: 0.88,
         flee: 0,
         stage: 0,
-      });
+      };
+      const seat=panelSofa(h,unit,seed);
+      if (seat) {
+        const edge=local(h.p.fr,seat.x,seat.z).u-.7;
+        const aisle=planToWorld(h.p.fr,Math.max(d.u,edge),d.v+d.side*(unit.depth-1.41),{});
+        if (clearSpot(h.m,aisle.x,aisle.z,y,.295)) {
+          o.sofa={...seat,aisle};
+          seatResident(o,o.sofa);
+        }
+      }
+      sim.occupants.push(o);
       break; // dress at most one per frame
     }
   }
@@ -156,6 +181,28 @@ export class PanelVisit {
     const at = local(h.p.fr, this.pos.x, this.pos.z);
     if (Math.abs(d.u - at.u) > 13) return false;
     const door = h.read(d), responding = h.response?.d === d;
+    if (o.seat) {
+      if (responding) o.rising=true;
+      const k=o.fold=Math.max(0,Math.min(1,(o.fold??1)+dt*(o.rising?-1:1)));
+      const a=o.sofa.aisle, t=k*k*(3-2*k);
+      o.x=a.x+(o.sofa.x-a.x)*t;
+      o.z=a.z+(o.sofa.z-a.z)*t;
+      poseResident(o,dt,k);
+      if (k>0) return true;
+      releaseSeat(o);
+      o.rising=false;
+      o.cit.standPose();
+      o.tx=o.x; o.tz=o.z;
+      o.wait=2;
+    }
+    if (o.attention && !responding) {
+      const delta=Math.atan2(o.x-o.attention.x,o.z-o.attention.z)-o.heading;
+      o.heading+=Math.atan2(Math.sin(delta),Math.cos(delta))*Math.min(1,dt*7);
+      o.mesh.rotation.y=o.heading;
+      o.cit.standPose();
+      o.activity='alert';
+      return true;
+    }
     if (door.hp < 100 && !o.alarmed) {
       o.alarmed = true;
       o.wait = 10;
@@ -168,7 +215,14 @@ export class PanelVisit {
     const visitor = (at.v - d.v) * d.side;
     const welcome = !o.alarmed && (responding || (door.open && Math.abs(at.u-d.u)<1.55 &&
       visitor > -2.5 && visitor < Math.min(2.5,depth)));
-    if (!responding && visitor > 0 && visitor < depth && Math.abs(at.u - d.u) < 1.08) {
+    if (o.sofa && !responding && !welcome && h.flat!==o.unit && !o.alarmed) {
+      const a=o.sofa.aisle;
+      if (Math.hypot(o.x-a.x,o.z-a.z)<.06) {
+        seatResident(o,o.sofa,0);
+        return true;
+      }
+      o.tx=a.x; o.tz=a.z;
+    } else if (!responding && visitor > 0 && visitor < depth && Math.abs(at.u - d.u) < 1.08) {
       const current = (local(h.p.fr, o.x, o.z).v - d.v) * d.side;
       const back = visitor < 1.02 || (current > visitor && visitor < depth - 1.02);
       const q = planToWorld(h.p.fr, d.u, d.v + (back ? depth - 0.79 : 0.78) * d.side, {});

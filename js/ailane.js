@@ -43,6 +43,28 @@ const mkC = () => ({ ok: false, cut: false, aS: 0, aE: 0, Sx: 0, Sz: 0, C1x: 0, 
 const _v = mkC(), _w = mkC(), _q = mkC();
 const _sg = { i: 0, k: 0 };
 
+// A scheduled traffic route has immutable edge geometry and only grows
+// at its tail. Appending can change even an earlier corner (short edges),
+// so include the entire route length. Other callers use scratch as before.
+const routeCorners = new WeakMap();
+export function trafficCorners(route) {
+  let slots = routeCorners.get(route);
+  if (!slots) routeCorners.set(route, slots = []);
+  return slots;
+}
+
+function readCorner(route, i, k, off, r0, scratch, slots) {
+  if (!slots) return cornerAt(route, i, k, off, r0, scratch);
+  // Bound memory even on a long trip. A collision only evicts a result.
+  const key = (i * 7 + k) & 15;
+  let c = slots[key];
+  if (c && c.i === i && c.k === k && c.n === route.length &&
+      Object.is(c.off, off) && c.r0 === r0) return c;
+  if (!c) slots[key] = c = mkC();
+  c.i = i; c.k = k; c.n = route.length; c.off = off; c.r0 = r0;
+  return cornerAt(route, i, k, off, r0, c);
+}
+
 const segLen = (route, i, k) => (route[i].e.cum[k + 1] - route[i].e.cum[k]) || 1e-6;
 /** step _sg to the previous / next segment of the route; false at either end */
 function segPrev(route) {
@@ -244,7 +266,7 @@ export function cornerAt(route, i, k, off, r0, o) {
  * pays O(1). Past the end of the route the last segment runs straight on, so
  * a pursuit point is always defined.
  */
-export function laneAt(route, i, seg, arc, off, out = lanePt, r0 = 5) {
+export function laneAt(route, i, seg, arc, off, out = lanePt, r0 = 5, corners = null) {
   off *= SIDE;   // (Mahé keeps left: the same lane, mirrored about the centreline)
   if (i < 0) i = 0;
   if (i >= route.length) i = route.length - 1;
@@ -258,10 +280,10 @@ export function laneAt(route, i, seg, arc, off, out = lanePt, r0 = 5) {
   out.i = i; out.seg = k;
   // the corner this segment starts in, and the one it ends in (the same one
   // when the segment is itself a short piece of a junction)
-  const c = cornerAt(route, i, k, off, r0, _v);
+  const c = readCorner(route, i, k, off, r0, _v, corners);
   if (c.ok && arc >= c.aS && arc <= c.aE) { const sp = c.aE - c.aS || 1; bez(c, (arc - c.aS) / sp, out, sp); return out; }
-  const c2 = k + 1 < n ? cornerAt(route, i, k + 1, off, r0, _w)
-    : i + 1 < route.length ? cornerAt(route, i + 1, 0, off, r0, _w) : null;
+  const c2 = k + 1 < n ? readCorner(route, i, k + 1, off, r0, _w, corners)
+    : i + 1 < route.length ? readCorner(route, i + 1, 0, off, r0, _w, corners) : null;
   if (c2 && c2.ok && arc >= c2.aS && arc <= c2.aE) { const sp = c2.aE - c2.aS || 1; bez(c2, (arc - c2.aS) / sp, out, sp); return out; }
   const a = e.pts[k];
   const L = (cum[k + 1] - cum[k]) || 1e-6;
@@ -279,10 +301,10 @@ export function laneAt(route, i, seg, arc, off, out = lanePt, r0 = 5) {
  * (the along-track error divided by how many lane metres one metre of arc
  * is). Fills `out` as laneAt does, plus out.arc.
  */
-export function laneFoot(route, i, seg, a0, x, z, off, r0, out, lo = -Infinity, hi = Infinity) {
+export function laneFoot(route, i, seg, a0, x, z, off, r0, out, lo = -Infinity, hi = Infinity, corners = null) {
   let a = a0 < lo ? lo : a0 > hi ? hi : a0;
   for (let it = 0; it < 3; it++) {
-    laneAt(route, i, seg, a, off, out, r0);
+    laneAt(route, i, seg, a, off, out, r0, corners);
     i = out.i; seg = out.seg;
     const et = (x - out.x) * out.dx + (z - out.z) * out.dz;
     if (et < 0.02 && et > -0.02) break;
@@ -296,7 +318,7 @@ export function laneFoot(route, i, seg, a0, x, z, off, r0, out, lo = -Infinity, 
   // own lane. Newton on a lane that doubles back can find the perpendicular
   // foot on a stretch twenty metres on, and a car steered for THAT one drives
   // straight off the road.)
-  if (out.arc !== a) laneAt(route, i, seg, a, off, out, r0);
+  if (out.arc !== a) laneAt(route, i, seg, a, off, out, r0, corners);
   out.arc = a;
   return out;
 }
@@ -344,7 +366,7 @@ export function projectArc(route, i, arc0, x, z, h, ahead, back = 1) {
  * turn at aLat is sqrt(aLat R). The cap is the braking envelope
  * v^2 = vc^2 + 2 b d, d to where the rounding begins.
  */
-export function curveCap(route, i, arc, reach, aLat, brake, off = 0, r0 = 5, lockR = r0, preview = 0, tolerance = 0) {
+export function curveCap(route, i, arc, reach, aLat, brake, off = 0, r0 = 5, lockR = r0, preview = 0, tolerance = 0, corners = null) {
   off *= SIDE;   // (the lane cornerAt rounds is laneAt's, so it is mirrored the same way)
   let cap = Infinity, lastS = NaN;
   const hi = arc + reach;
@@ -356,7 +378,7 @@ export function curveCap(route, i, arc, reach, aLat, brake, off = 0, r0 = 5, loc
     for (let k = 0; k < n; k++) {
       const s = st.base + e.cum[k];
       if (s < arc - T_MAX || s > hi + T_MAX) continue;
-      const c = cornerAt(route, i, k, off, r0, _q);
+      const c = readCorner(route, i, k, off, r0, _q, corners);
       if (!c.ok || c.aS === lastS || c.aE < arc || c.aS > hi) continue;
       lastS = c.aS;
       let radius = c.R;

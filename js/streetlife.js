@@ -23,12 +23,14 @@ import { Dogs } from './dogs.js';
 import { StreetPrams } from './street-life-prams.js';
 import { signPerches } from './meshes.js';
 import { tod, worldT } from './worldclock.js';
+import { Playtime } from './playtime.js';
 
 export class StreetLife {
   /** @param o { city, world, peds } */
   constructor(scene, { city, world, peds, dogTarget, playerCar }) {
     this.peds = peds;
     this.crowd = new StreetCrowd(scene, world);
+    this.play = new Playtime(scene, world);
     const signs = new Map();           // chunk key -> its sign tops, worked out once
     this.birds = new Birds(scene, {
       city, world, sites: peds?.sites ?? null,
@@ -60,7 +62,7 @@ export class StreetLife {
   }
 
   /** A bang at (x, z): every bird that heard it goes up. */
-  scare(x, z, r) { this.birds.scare(x, z, r); }
+  scare(x, z, r) { this.birds.scare(x, z, r); this.play.scare(x, z, r); }
 
   /**
    * Once a frame, after peds.update().
@@ -83,9 +85,11 @@ export class StreetLife {
     this.dogs.update(dt, list, focus);
     this.prams.update(list);
     this.crowd.update(dt, focus, list);
+    this.play.update(dt, focus, th, this.peds);
   }
 
   dispose() {
+    this.play.dispose();
     const world = this.dogs.env.world;
     if (world.dogs === this.dogs) delete world.dogs;
     if (world.gardens && world.gardens.access?.peds===this.peds) delete world.gardens.access;

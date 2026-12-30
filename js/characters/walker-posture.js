@@ -6,6 +6,7 @@ import { SLOT } from './skeletonmap.js';
 import { worldOf } from './retarget.js';
 import { sampleClip, mixLocals } from './clipbank.js';
 import { figureMatrices, skinMatrices } from './skinpose.js';
+import { alignWalkFeet } from './walk-feet.js';
 
 const layouts = new WeakMap();
 const WAIST = 0, CHEST = 1, HEAD = 2, LEFT = 3, RIGHT = 5;
@@ -62,6 +63,7 @@ export function walkerPosture(av, look, seed = look.seed) {
   const width = bodyWidth(av, look.build);
   return {
     layout: layoutFor(av.rig),
+    feet: av.walkFeet,
     start: sample(0),
     width,
     clearance: .012 + .088 * Math.max(0, width) + .022 * sample(10),
@@ -110,21 +112,40 @@ function sampleTurns(p, phase, speed) {
   return true;
 }
 
-const parentQ = new Quaternion(), localQ = new Quaternion(), delta = new Quaternion();
+const parentQ = new Quaternion(), localQ = new Quaternion(), delta = new Quaternion(), lead = new Quaternion();
 
 // Apply before the normal hand constraints, actions and cross-fades. Each
 // turn is relative to the unmodified parent frame of the sampled clip.
-function poseWalker(p, phase, speed, local, world) {
-  if (!sampleTurns(p, phase, speed)) return;
-  const { rig, joints } = p.layout;
+function poseWalker(layout, local, world, steering, styled, feet, footWeight) {
+  const turning = steering && (steering.head || steering.chest || steering.bank);
+  if (!styled && !turning && !footWeight) return;
+  const { rig, joints, split } = layout;
   worldOf(rig, local, world);
+  if (footWeight) alignWalkFeet(feet, footWeight, local, world);
+  if (!styled && !turning) return;
   for (const { i, part } of joints) {
+    if (!styled && part > HEAD) continue;
     const parent = rig.parent[i];
     if (parent < 0) parentQ.copy(rig.topQ);
     else parentQ.fromArray(world, parent * 4);
-    delta.copy(parentQ).conjugate().multiply(turns[part]).multiply(parentQ);
+    if (styled) lead.copy(turns[part]);
+    else lead.identity();
+    if (turning && part <= HEAD) {
+      // Yaw above the hip fork. The stance foot continues to own the
+      // ground while the eyes and shoulders lead the change of direction.
+      const share = part === WAIST ? (split ? .6 : 1) : .4;
+      const yaw = part === HEAD ? steering.head : steering.chest * share;
+      const bank = part === HEAD ? -.7 * steering.bank : steering.bank * share;
+      lead.premultiply(delta.set(0, .5 * yaw, .5 * bank, 1).normalize());
+    }
+    delta.copy(parentQ).conjugate().multiply(lead).multiply(parentQ);
     localQ.fromArray(local, i * 4).premultiply(delta).normalize().toArray(local, i * 4);
   }
+}
+
+export function turnClip(rig, S, steering) {
+  if (steering && (steering.head || steering.chest || steering.bank))
+    poseWalker(layoutFor(rig), S.A, S.W, steering, false);
 }
 
 // Interpolating skin matrices instead of joint angles can move a wrist by
@@ -137,7 +158,8 @@ export function sampleWalk(st, S, hip, otherHip) {
     mixLocals(S.A, S.A, S.B, g.w, S.A.length);
     for (let c = 0; c < 3; c++) hip[c] += (otherHip[c] - hip[c]) * g.w;
   }
-  if (posture) poseWalker(posture, phase, st.poseV, S.A, S.W);
+  if (posture) poseWalker(posture.layout, S.A, S.W, st.steering,
+    sampleTurns(posture, phase, st.poseV), posture.feet, g.footWeight);
 }
 
 // Ease back to the cheap rows beyond the outer LOD boundary. The original
@@ -157,6 +179,12 @@ export function poseDistantWalker(walk, out, start) {
     scratch.set(n, S);
   }
   sampleWalk(walk, S, hip, otherHip);
+  if (walk.rest) {
+    sampleClip(av.idles[0], walk.idleTime, S.B, otherHip);
+    poseWalker(walk.posture.layout, S.B, S.W, walk.steering, false);
+    mixLocals(S.A, S.A, S.B, walk.rest, n * 4);
+    for (let c = 0; c < 3; c++) hip[c] += (otherHip[c] - hip[c]) * walk.rest;
+  }
   figureMatrices(av.rig, S.A, hip, av.root, S.fig);
   if (detail === 1) return skinMatrices(S.fig, av.inv, n, out, start);
   skinMatrices(S.fig, av.inv, n, S.skin);

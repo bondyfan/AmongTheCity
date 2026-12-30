@@ -32,6 +32,7 @@
 
 import { polygonArea, distPointToSegment, pointInPolygon } from './geo.js';
 import { roomUse } from './room-detail/scope.js';
+import { ordinaryDoor } from './front-door-kit.js';
 import { clearAccess } from './room-detail/access.js';
 import { panelFront, panelPlan } from './panel-plan.js';
 import { liegeSign } from './liege/streets.js';
@@ -1318,6 +1319,7 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     hospital: 18, mall: 22, supermarket: 30, shop: 28, civic: 24, restaurant: 12,
     industrial: 120, parking: 260, church: 45, garage: 1e9 };
   plan.occupants = plan.alza ? 0 : Math.min(26, Math.floor(area * storeys / (DENS[use] ?? 30)));
+  plan.ordinaryDoor=ordinaryDoor(plan,f);
   return (f._plan = plan);
 }
 

@@ -17,12 +17,12 @@ export class GrassAccess {
     const interiors = world?.interiors;
     const walks = world?.clubs?.walkways;
     let n=0, changed=false;
-    for (const list of [interiors?.models, interiors?.exteriors, walks]) {
+    for (const list of [interiors?.models, interiors?.exteriors, walks, world?.stationPassages?.paving]) {
       if (!list) continue;
       for (const model of list.values()) {
         const plan = model.plan;
         const doors = plan?.block?.entrances ?? model.doors;
-        if (!plan?.approach?.some(Boolean) && !doors?.length) continue;
+        if (!model.frontDoor && !plan?.approach?.some(Boolean) && !doors?.length) continue;
         const first = doors?.[0] ?? plan?.entrance;
         if (!first || Math.abs(first.x-x)>85 || Math.abs(first.z-z)>85) continue;
         if (this.sources[n] !== model) {
@@ -47,15 +47,15 @@ export class GrassAccess {
       const rows=facadeRows(f,classify(f));
       plan={ring:f.o, y0:model.ground+(f.y??0), rows,
         block:model.panel ? {entrances:model.doors} : null,
-        typ:rows.typ, entrance:model.doors[0]};
+        typ:rows.typ, entrance:model.doors[0], ordinaryDoor:model.ordinaryDoor};
       frontageAccess(plan,world.city?.chunkIndex.get(f._home),world.terrain);
       this.fronts.set(model,plan);
     }
     const doors=plan.block?.entrances ?? [plan.entrance];
     for (let i=0;i<doors.length;i++) {
       const door=doors[i], approach=plan.approach?.[i];
-      if (!door || !(approach || plan.block)) continue;
-      const end=approach?.end ?? 1.19;
+      if (!door || !(approach || plan.block || model.frontDoor || model.ordinaryDoor)) continue;
+      const end=approach?.end ?? (plan.block ? 1.19 : .62);
       const half=(door.w+.37)*.5;
       const a={door,end,half,step:approach?.start ?? 1.19};
       const r=end+half+.4;

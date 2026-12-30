@@ -1,12 +1,15 @@
 import { audioGraph } from '../../../audio.js';
+import { hockey, descent } from '../cut.js';
 
 // Effects only. Sirens and the street gunshot belong to live scenes.
 const VIDEO = new URL('./obraz.mp3', import.meta.url);
 const LIVE = new URL('./akce.mp3', import.meta.url);
+const FLAT = new URL('./hokej.mp3', import.meta.url);
 // Seconds in the effects bank, followed by the duration of the local shot.
 const cues = {
   pursuit:[0,10.2], street:[10.5,4.5], cigarette:[16.55,3.15],
-  window:[20,3.8], island:[32.5,2.55], station:[29,3.1],
+  window:[20,descent.duration], island:[32.5,2.55], station:[29,3.1],
+  hockey:[0,hockey.duration],
 };
 
 export function prepareMix(signal, fail, live = false, decodeAfter) {
@@ -14,6 +17,7 @@ export function prepareMix(signal, fail, live = false, decodeAfter) {
   if (!graph) return null;
   const { ctx, film } = graph;
   let buffer, source, gain, origin, heard = 0;
+  let flat, requested = false;
   fetch(live ? LIVE : VIDEO, { signal })
     .then(response => {
       if (!response.ok) throw Error('Missing opening mix');
@@ -28,6 +32,20 @@ export function prepareMix(signal, fail, live = false, decodeAfter) {
     })
     .catch(() => { if (!signal.aborted) fail(); });
 
+  // Wait for live pictures before requesting the extra dialogue. A missing
+  // television track must leave the effects reel and the family intact.
+  async function loadFlat() {
+    requested = true;
+    try {
+      const response = await fetch(FLAT, { signal });
+      if (!response.ok || signal.aborted) return;
+      const bytes = await response.arrayBuffer();
+      if (signal.aborted) return;
+      const track = await ctx.decodeAudioData(bytes);
+      if (!signal.aborted) flat = track;
+    } catch { if (!signal.aborted) fail(); }
+  }
+
   function stop() {
     if (source) {
       if (live) heard = ctx.currentTime - origin;
@@ -39,8 +57,8 @@ export function prepareMix(signal, fail, live = false, decodeAfter) {
     }
   }
 
-  function sync(t, end) {
-    if (!buffer || ctx.state !== 'running' || t >= end) return;
+  function sync(t, end, track = buffer) {
+    if (!track || ctx.state !== 'running' || t >= end) return;
     if (source) {
       const drift = ctx.currentTime - origin - t;
       // The decoder can seek both ways. A late live frame must never
@@ -54,7 +72,7 @@ export function prepareMix(signal, fail, live = false, decodeAfter) {
     const until = now + end - t;
     origin = now - t;
     source = ctx.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = track;
     gain = ctx.createGain();
     source.connect(gain);
     gain.connect(film);
@@ -69,6 +87,7 @@ export function prepareMix(signal, fail, live = false, decodeAfter) {
 
   let current;
   function scene(name, elapsed) {
+    if (live && !requested && !signal.aborted) loadFlat();
     if (current !== name) {
       stop();
       current = name;
@@ -76,13 +95,20 @@ export function prepareMix(signal, fail, live = false, decodeAfter) {
     }
     const cue = cues[name];
     if (!cue || elapsed < 0 || elapsed >= cue[1]) return;
-    try { sync(cue[0] + elapsed, cue[0] + cue[1]); }
-    catch { stop(); buffer = null; fail(); }
+    const track = name === 'hockey' ? flat : buffer;
+    if (!track) return;
+    try { sync(cue[0] + elapsed, cue[0] + cue[1], track); }
+    catch {
+      stop();
+      if (name === 'hockey') flat = null;
+      else buffer = null;
+      fail();
+    }
   }
 
   return {
     ready: () => !!buffer && ctx.state === 'running',
     sync, scene, stop,
-    dispose() { stop(); buffer = null; },
+    dispose() { stop(); buffer = flat = null; },
   };
 }

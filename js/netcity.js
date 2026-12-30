@@ -442,7 +442,7 @@ export function vehId(car) {
 const isHeli = (v) => v && v.rotorSpeed !== undefined;   // ducks, quacks, hovers
 const isJet = (v) => v && v.throttle !== undefined && v.reheat !== undefined;
 
-class NetGame {
+export class NetGame {
   constructor(net) {
     this.net = net;
     this.remotes = new Map();     // uid -> remote avatar record
@@ -728,8 +728,10 @@ class NetGame {
       ...(k === 'car' && seat === 0 && ctx.game?.car === v ? {
         mix: carMix(v, ctx.radio),
         ...(v.wreckKey && (!v.cid || v.owned) ? {ride:v.wreckKey} : {}),
-        ...(v.cid && !v.owned ? {cid:v.cid,y:+num(v.y,0).toFixed(2)} : {}),
-        ...(Number.isInteger(v.parkIdx) ? { pk: v.parkIdx } : v.pickup ? { pickup: v.pickup } : {}),
+        ...(v.cid && !v.owned && !v.securityCopy ? {cid:v.cid,y:+num(v.y,0).toFixed(2)} : {}),
+        // A private ride cannot claim a public stall or make
+        // CarHandoff move a similar-looking car parked at the same spot.
+        ...(v.owned || v.securityCopy ? {} : Number.isInteger(v.parkIdx) ? { pk: v.parkIdx } : v.pickup ? { pickup: v.pickup } : {}),
       } : {}),
       // WHOSE car, when it is another player's (js/netride.js): the proxy we
       // ride carries its driver's uid. Receivers seat us in that driver's car
@@ -800,7 +802,8 @@ class NetGame {
       ...(p.boarding?.pilotKey != null ? { hp:p.boarding.pilotKey } : {}),
       ...(p.boarding?.veh?.spawnLife ? {boarding:p.boarding.veh.cid} : {}),
       pvp: ctx.footCombat?.pvp?.sample(p),
-      ...(ctx.sync ? {sync:1,gun:weaponPose(ctx.footCombat),door:ctx.door} : {}),
+      ...(ctx.sync ? {sync:1,gun:weaponPose(ctx.footCombat),door:ctx.door,coast:ctx.coast} : {}),
+      ...(ctx.sync && this.theftSecurity ? this.theftSecurity.packet() : {}),
       ...ctx.bikeRoom?.packet(p.bike),
       ...(ctx.sync && p.driverAction?.passenger ? {grip:passengerPose(p)} : {}),
       ...ctx.waterPlay?.packet(),
@@ -1038,7 +1041,7 @@ class NetGame {
   update(dt, ctx) {
     this._scene = ctx.scene;
     this._watchWeapons(ctx.weapons);
-    while (_outbox.length) this.net.sendEvent(_outbox.shift());
+    if (this.net === CityNetWS) while (_outbox.length) this.net.sendEvent(_outbox.shift());
     while (this._inbox.length) this._applyEvent(this._inbox.shift(), ctx);
     // Own state on a WALL CLOCK, not on a dt accumulator. The accumulator this
     // replaces did `this._sendT = SEND_S` after firing, which throws the

@@ -117,7 +117,7 @@ try {
   await wait(()=>probe.active()&&probe.backend.crops.read(2380,5370)&&__atc.world.terrain.ready(2380,5370)&&probe.frame>25,null,60000);
   console.log(await page.evaluate(()=>[probe.backend.label,probe.backend.crops.day]));
   const car=await page.evaluate(()=>{
-    let a=__atc,c=a.parked.find(c=>c.kind==='octavia'&&c.color===0x2061aa)||a.parked.find(c=>c.kind==='octavia');
+    let a=__atc,c=a.parked.find(c=>c.parkOrigin==='loan')||a.parked.find(c=>c.kind==='octavia');
     if(!c)return false;
     c.x=2380;c.z=5370;c.heading=0;c.y=a.world.walkY(c.x,c.z);
     Object.assign(a.player.pos,{x:c.x-1.6,z:c.z});a.player.y=c.y;
@@ -126,7 +126,7 @@ try {
   console.log('car',car);assert.ok(car);
   await page.waitForTimeout(600);await page.keyboard.press('e');
   await wait(()=>!!__atc.game.car&&!__atc.player.boarding&&!__atc.player.doorAnim&&probe.ready(),null,14000);
-  await page.keyboard.press('f');await wait(()=>__atc.game.car?.ignition==='running',null,10000);
+  await page.keyboard.press('f',{delay:700});await wait(()=>__atc.game.car?.ignition==='running',null,10000);
   await page.evaluate(makeProbe);
   await check('parked');
   await page.keyboard.press('c');await wait(()=>__atc.cam().cabin&&__atc.cam().fpView&&probe.trace.at(-1).cabin,null,7800);
@@ -181,7 +181,7 @@ try {
 
 // Replay the live vertex function on the same WebGPU device, with the
 // presented frame, track map and near instances. Count vertices in the
-// Octavia's box before and after bending, ignoring hidden flower parts.
+// car's box before and after bending, ignoring hidden flower parts.
 async function makeProbe(){
   const {shader}=await import('/js/webgpu/shaders.js');
   const {model,tuft}=await import('/js/webgpu/crops/plants.js');

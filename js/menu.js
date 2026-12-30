@@ -1,3 +1,4 @@
+import { mountPremium } from './welcome/premium/index.js';
 import { MOBILE, RECOVERY } from './mobile.js';
 import { windows, desktopEntry } from './windows-desktop.js';
 import { appMenuActions } from './webapp.js';
@@ -34,7 +35,6 @@ import { SERVER_URL } from '../server-config.js';
 import { chooseMultiplayer, openAccount } from './multiplayer.js';
 import { region, regionHref, enterRegion } from './regions.js';
 
-const premium = import.meta.env?.MODE ? import.meta.glob('./welcome/premium/index.js') : {};
 const el = (tag, cls, html) => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -148,7 +148,10 @@ export function showMenu(onStart) {
 
     function paintModes() {
       const saved = freeProfiles().profiles.some(p => p.resume);
-      info.textContent = saved ? '' : 'Vyber si postavu · Start v Pardubicích';
+      const title = saved ? 'Pokračovat' : 'Hrát zdarma';
+      play.querySelector('span').firstChild.textContent = title;
+      play.setAttribute('aria-label', title);
+      info.textContent = saved ? 'Uložené postavy a nová hra' : 'Vyber si postavu · Start v Pardubicích';
     }
 
     const user = el('button', 'atc-account', modeIcon(
@@ -202,11 +205,7 @@ export function showMenu(onStart) {
       + '<span class="sep">·</span>nastavení pod ⚙️ vpravo nahoře</div>'
       + '<div class="atc-menu-credit">Mapová data © přispěvatelé <a style="color:inherit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a style="color:inherit" href="data/regions/be-liege/credits.txt" target="_blank" rel="noopener">Liège · Copernicus a licence</a> · <a style="color:inherit" href="data/regions/us-cape/credits.txt" target="_blank" rel="noopener">Florida · USGS a ESA</a> · Ortofoto, DMR 5G a DMP © ČÚZK · Bazény ze ZABAGED® a ortofota © ČÚZK, 2026 (<a style="color:inherit" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) · <a style="color:inherit" href="https://mze.gov.cz/public/portal/mze/farmar/agrigis-mapovy-a-datovy-portal-mze/data-z-lpis-ke-stazeni" target="_blank" rel="noopener">Plodiny © MZe, LPIS 2026</a> · Mapzen, EU-DEM (Copernicus, EU) · Podlažnost © IPR Praha · Postavy © Microsoft (Rocketbox, licence MIT)</div>'));
     document.body.appendChild(overlay);
-    let disposePremium;
-    const loadPremium = premium['./welcome/premium/index.js'];
-    if (czech && loadPremium) loadPremium().then(({ mountPremium }) => {
-      if (!closed) disposePremium = mountPremium(actions);
-    }).catch(err => console.warn('[premium]', err));
+    const disposePremium = czech && mountPremium(card, detail);
     const stopScene = czech ? startMenuFilm(overlay, scene) : startMenuScene(scene);
     const clock = czech ? null : setInterval(tick, 15000);
 
@@ -228,7 +227,7 @@ export function showMenu(onStart) {
       closed = true;
       stopInvites();
       if (!choice?.race) clearWelcomeRace();
-      try { disposePremium?.(); } catch (err) { console.warn('[premium]', err); }
+      if (disposePremium) disposePremium();
       unsubscribe();
       stopPoll();
       clearInterval(clock);

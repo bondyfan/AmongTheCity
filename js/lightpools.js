@@ -279,7 +279,7 @@ export class LightPools {
    *          mesh }): the traffic set. `own` is the car being driven, which
    *          has usually left that set.
    */
-  update(dt, camera, world, sky, viewH, cars = null, own = null, flare = true, cabin = own, blockers = cars) {
+  update(dt, camera, world, sky, viewH, cars = null, own = null, flare = true, cabin = own, blockers = cars, peers = null) {
     const nightK = sky?.nightK ?? 0;
     // the lamps come up through dusk: nothing at 20 % of the way to night,
     // everything by 60 %
@@ -289,10 +289,27 @@ export class LightPools {
     const poles = world?.poles;
     this._on = on;
     this._sky = sky;
+    // Keep the driver's fan first. WebGPU reads these matrices even at noon.
+    // Only the manually enabled range bypasses the dusk curve.
+    this._frame = (this._frame + 1) | 0;
+    const night = on > .002 && !!poles;
+    const eye = camera.position;
+    let k = 0;
+    if (own && own.headlights !== false && (night || own.headlights))
+      k = this._beam(k, own, eye.x, eye.z, world);
+    const driver = k && nightK > .3 ? own : null;
+    this.manualFrom = own?.headlights ? 0 : k;
+    if (peers) for (const c of peers) {
+      if (c.headlights && c !== own && !c.gone && c.quiet <= 2 && c.mesh.visible && k < BEAM_MAX)
+        k = this._beam(k, c, eye.x, eye.z, world);
+    }
+    this.manualEnd = k;
     if (on <= 0.002 || !poles) {
       updateCabinLight(cabin, world, nightK);
       headlightShadows(world, null);
-      this.pools.visible = this.glows.visible = this.beams.visible = false;
+      this.pools.visible = this.glows.visible = false;
+      this.beams.count = k;
+      this.beams.visible = k > 0;
       this.far.update(dt, camera, world, 0, 0, 0);
       this._on = 0;
       LAMP_DIRECT_U.uLampDK.value.x = 0;
@@ -352,10 +369,6 @@ export class LightPools {
     // ---- headlight fans: rewritten every frame, there are only a few dozen
     this.beamMat.uniforms.uOn.value = on;
     this.beamMat.uniforms.uLevel.value = TUNE.beam * TUNE.direct;
-    let k = 0;
-    this._frame = (this._frame + 1) | 0;
-    if (own) k = this._beam(k, own, cx, cz, world);
-    const driver = k && nightK > .3 ? own : null;
     headlightShadows(world, driver, blockers);
     const left = driver && !(driver.brokenLamps & 1) ? 1 : 0;
     const right = driver && !driver.singleLamp && !(driver.brokenLamps & 2) ? 1 : 0;
@@ -363,7 +376,7 @@ export class LightPools {
       this.drive.setXY(0, left, right);
       this.drive.needsUpdate = true;
     }
-    if (cars) for (const c of cars) { if (c !== own && k < BEAM_MAX) k = this._beam(k, c, cx, cz, world); }
+    if (cars) for (const c of cars) { if (c !== own && c.headlights !== false && k < BEAM_MAX) k = this._beam(k, c, cx, cz, world); }
     this.beams.count = k;
     this.beams.visible = k > 0;
     if (k > 0) this.beams.instanceMatrix.needsUpdate = this.bend.needsUpdate = true;

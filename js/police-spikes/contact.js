@@ -1,9 +1,7 @@
 import { breakCarPart } from '../shot-car.js';
 import { strikeSound } from '../shot-sound.js';
-
-// Trailer tyres are baked into the articulated mesh (semitrailer.js).
-// Their indices continue the tractor's FL, FR, RL, RR in flat-tyres.js.
-const AXLES = [8.75,10.1,11.45];
+import { tyreFoot } from '../tyre-footprint.js';
+import { offroadWheels } from '../offroad-contact.js';
 
 function crossed(strip, a, b) {
   // Clip a wheel's swept path against the finite footprint of the teeth.
@@ -25,28 +23,15 @@ function crossed(strip, a, b) {
   return true;
 }
 
-function track(point,p,x,y,z) {
-  const dx = x-p.x, dz = z-p.z;
-  point.along = dx*p.dx + dz*p.dz;
-  point.across = -dx*p.dz + dz*p.dx;
-  point.height = y-p.y - point.across*Math.tan(p.roll ?? 0);
-}
-
 function sample(out,p,car) {
-  const {x,y,z,heading:h,_tr:t} = car;
-  const c = Math.cos(h), s = Math.sin(h);
-  const pitch = Math.sin(car._gp ?? 0), roll = Math.sin(car._gr ?? 0);
-  for (let i=0;i<4;i++) {
-    // Includes displaced mounts after impacts and the tractor's offset.
-    const w = car.wheels[i].position;
-    track(out[i],p,x+c*w.x+s*w.z,y+roll*w.x-pitch*w.z,z-s*w.x+c*w.z);
-  }
-  if (t) {
-    const pin = t.grp.position.z, cs = Math.cos(t.psi), sn = Math.sin(t.psi);
-    for (let i=0;i<6;i++) {
-      const a = i%2 ? 1.025 : -1.025, b = AXLES[i>>1];
-      track(out[4+i],p,x+s*pin+cs*a+sn*b,y+roll*a-pitch*(pin+b),z+c*pin-sn*a+cs*b);
-    }
+  const wheels = offroadWheels(car);
+  for (let i=0;i<out.length;i++) {
+    const point = tyreFoot(out[i],car,i);
+    const dx = point.x-p.x, dz = point.z-p.z;
+    point.along = dx*p.dx + dz*p.dz;
+    point.across = -dx*p.dz + dz*p.dx;
+    point.height = point.y-p.y - point.across*Math.tan(p.roll ?? 0);
+    point.lifted = wheels[i]?.grounded === false;
   }
 }
 
@@ -63,7 +48,7 @@ export function wheelSweep(strip, car) {
     if (grounded && !car.air && dist <= reach && Number.isFinite(car.y)) {
       for (let i=0;i<before.length;i++) {
         const a = before[i], b = after[i];
-        if (a.along === b.along && a.across === b.across) continue;
+        if (a.lifted || b.lifted || (a.along === b.along && a.across === b.across)) continue;
         if ((car.flatTyres & (1<<i)) || !crossed(strip,a,b)) continue;
         // The same path as a crushed wheel calls puncture(), deforms this
         // vehicle's tyre and leaves body damage and all other tyres alone.
@@ -71,7 +56,7 @@ export function wheelSweep(strip, car) {
         popped = true;
       }
     }
-    if (popped) strikeSound({puncture:true, point:strip, material:'rubber'});
+    if (popped) strikeSound({puncture:true, point:car, material:'rubber'});
     const tmp = before; before = after; after = tmp;
     x = car.x; z = car.z; speed = car.speed; grounded = !car.air;
   };

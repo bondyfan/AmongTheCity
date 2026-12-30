@@ -15,7 +15,6 @@ function smooth(a,b,x) {
 }
 
 // Same linear coastline sampling and surface swell as mahe/sea.js.
-// No underwater movement, bottom collisions or depth simulation.
 function coast(sea,x,z) {
   const u = sea.uniforms, box = u.uBox.value;
   if (!u.uHas.value) return 0;
@@ -145,11 +144,11 @@ export class Waters {
     return w;
   }
 
-  clear(x,z,w,pad=.4) {
+  clear(x,z,w,pad=.4,onFoot=false) {
     if (this.at(x,z)!==w) return false;
     if (w?.pool) return true;
-    if (this.world.piers?.blocked(x,z,pad)) return false;
-    if (w!==ocean && this.world.naturalBanks) {
+    if (this.world.piers?.blocked(x,z,onFoot?0:pad)) return false;
+    if (!onFoot && w!==ocean && this.world.naturalBanks) {
       const bank=this.world.naturalBanks.heightAt(x,z);
       if (Number.isFinite(bank) && bank>this.level(w,x,z)-.13) return false;
     }
@@ -166,8 +165,54 @@ export class Waters {
     return true;
   }
 
-  // Spawn survey only. Clipping a ring would add artificial banks on
-  // cell boundaries. Cache the nearby original edges, including holes.
+  // The sea has a real seabed and a pool has vertical walls. Inland LiDAR
+  // often records the water surface. Continue the rendered bank underwater
+  // with an estimated slope, using deeper carved beds where available.
+  depth(w,x,z,level) {
+    if (w.pool) return 1.65;
+    const terrain=this.world.terrain;
+    const bed=terrain.ready(x,z) ? level-terrain.heightAt(x,z) : 2;
+    if (w===ocean) return Math.max(0,bed);
+    const bank=this.world.wetlandBank ?? this.world.naturalBanks;
+    const y=bank?.heightAt(x,z);
+    if (Number.isFinite(y)) return Math.max(0,level-y);
+    const edges=this.bankEdges(w,x,z,7);
+    const hit=this.nearestEdge ??= {};
+    let d=7, dx=0, dz=0;
+    if (edges) for (const [a,b] of edges) {
+      const r=distPointToSegment(x,z,a[0],a[1],b[0],b[1],hit);
+      if (r<d) { d=r; dx=hit.x-x; dz=hit.z-z; }
+    }
+    // Measure from the submerged toe, not from the polygon behind it.
+    if (d<7 && Number.isFinite(bank?.heightAt(x+dx,z+dz))) {
+      let lo=0,hi=1;
+      for (let i=0;i<6;i++) {
+        const k=(lo+hi)*.5;
+        if (Number.isFinite(bank.heightAt(x+dx*k,z+dz*k))) hi=k;
+        else lo=k;
+      }
+      d*=hi;
+    }
+    return Math.max(bed,.12+d*.44);
+  }
+
+  // Clipping a ring would add artificial banks on cell boundaries. Share
+  // original edges (including holes) between swimmers and spawn surveys.
+  bankEdges(w,x,z,r) {
+    const local=this.local(x,z), part=local?.parts.find(p=>p.f===w);
+    if (!part) return null;
+    if (!part.banks || part.pad<r) {
+      part.pad=Math.max(40,r);
+      const near=local.near(part.pad);
+      part.banks=[];
+      for (const ring of [w.o,...(w.i??[])]) {
+        for (let i=0,j=ring.length-1;i<ring.length;j=i++)
+          if (near(ring[j],ring[i])) part.banks.push([ring[j],ring[i]]);
+      }
+    }
+    return part.banks;
+  }
+
   openDisc(w,x,z,r) {
     const terrain=this.world.terrain;
     if (!terrain.ready(x,z) || !this.clear(x,z,w,Math.min(r,2))) return false;
@@ -179,18 +224,9 @@ export class Waters {
       }
       return true;
     }
-    const local=this.local(x,z), part=local?.parts.find(p=>p.f===w);
-    if (!part) return false;
-    if (!part.banks || part.pad<r) {
-      part.pad=Math.max(40,r);
-      const near=local.near(part.pad);
-      part.banks=[];
-      for (const ring of [w.o,...(w.i??[])]) {
-        for (let i=0,j=ring.length-1;i<ring.length;j=i++)
-          if (near(ring[j],ring[i])) part.banks.push([ring[j],ring[i]]);
-      }
-    }
-    for (const [a,b] of part.banks)
+    const edges=this.bankEdges(w,x,z,r);
+    if (!edges) return false;
+    for (const [a,b] of edges)
       if (distPointToSegment(x,z,a[0],a[1],b[0],b[1])<r) return false;
     return true;
   }

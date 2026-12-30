@@ -30,8 +30,8 @@
 // every comparison is idempotent and a swing spends its ONE victim once
 // (`_landed`), however many times it is stepped.
 //
-// Three presses in rhythm are jab, cross, hook (fightmoves.js nextMove); Q is
-// the hook straight away. A press during the tail of a swing is buffered for
+// Three presses in rhythm are jab, cross, hook (fightmoves.js nextMove). Z
+// throws a hook, as does Q in the open. A press during recovery is buffered for
 // BUFFER_T and starts the next punch the moment the current one may be cut
 // (its `chain` time), which is what lets a combo flow instead of stutter. A
 // HELD button (a phone's attack button is a held flag) repeats with a short
@@ -258,7 +258,7 @@ export class Combat {
     if (this._kick && (player.grounded === false || player.vault)) this._cancel();
     if (this._live) {
       const t = this._now - this._t0;
-      if (this._kick && t < this._move.open) {
+      if (this._kick && this._move !== MOVES.carKick && t < this._move.open) {
         this._aim(player);
         const foot = this._contact(player, this._kick);
         if (foot) this._kick.foot = foot;
@@ -269,7 +269,7 @@ export class Combat {
       }
       if (!this._landed && inWindow(this._move, t, t - step)) {
         this._resolve(player);
-        if (this._landed) {
+        if (this._landed && !this._evaded) {
           this._contactAt = this._now;
           this._check = this._move.sfx === 'heavy' || this._move.counter ? .042 : .025;
           this._poseStep();
@@ -397,18 +397,23 @@ export class Combat {
 
   _begin(player, kind) {
     this._kick = this._groundTarget(player) || null;
-    player.kickPlant = !!this._kick;
-    const low = !!this._kick;
-    const { move, step } = low
+    let { move, step } = this._kick
       ? { move: this._kick.dogs ? MOVES.pushKick : MOVES.kick, step: 0 }
       : nextMove(kind, this._step, this._now - this._lastEnd);
+    // Replace only the second light punch. Keep the third press as a hook.
+    if (move === MOVES.cross && this.counterUntil <= this._now) {
+      this._kick = this._carTarget(player);
+      if (this._kick) move = MOVES.carKick;
+    }
+    player.kickPlant = !!this._kick;
     this._step = step;
-    this._move = !low && this.counterUntil > this._now
+    this._move = !this._kick && this.counterUntil > this._now
       ? { ...move, dmg: move.dmg + 16, react: 'down', counter: true } : move;
     this.counterUntil = 0;
     this._live = true;
     this.busy = true;
     this._landed = false;
+    this._evaded = false;
     this._released = false;
     this._contactAt = -Infinity;
     this._t0 = this._now;
@@ -419,6 +424,12 @@ export class Combat {
     // turn into it: the heading is written outright as well as aimLock, so a
     // punch goes where the camera points even on a frame before aimLock lands
     if (this._hasYaw) player.heading = this._camYaw;
+    if (!this._kick && !this._move.counter && (this.crowd.brawlers || move === MOVES.hook)) {
+      this._aim(player);
+      this._reach2 = move.reach ** 2;
+      const { best, bsrc } = this._standingTarget(move.reach);
+      if (best && bsrc === this.peds) this.crowd.anticipate(best, player, this._move);
+    }
     this._hook(player);
     this.sfx.windup(this._move, player, true);
     for (let i = 0; i < this._swingFns.length; i++) {
@@ -492,11 +503,27 @@ export class Combat {
     this._dz = -Math.cos(yaw);
   }
 
+  _carTarget(player) {
+    if (!this.impacts?.carKickContact || player.grounded === false || player.vault) return null;
+    // _groundTarget already set the aim. Keep a standing opponent anywhere
+    // inside the normal cross assist, even if a car is right beside them.
+    this._reach2 = MOVES.cross.reach ** 2;
+    for (const src of this.targets) {
+      if (src?.hurt && src.nearest?.(this._sx, this._sz, MOVES.cross.reach, this._want)) return null;
+    }
+    const foot = this.impacts.carKickContact(player, this._dx, this._dz, MOVES.carKick, this.targets);
+    return foot ? { target: foot.hit.object, foot } : null;
+  }
+
   _contact(player, kick) {
     const { src, target, dogs } = kick;
     // The owner can despawn, an officer pool slot can be reused, or the
     // target can stand up between the knee lift and the moment of contact.
     if (player.grounded === false) return null;
+    if (this._move === MOVES.carKick) {
+      const foot = this.impacts?.carKickContact(player, this._dx, this._dz, this._move, this.targets);
+      return foot?.hit.object === target ? foot : null;
+    }
     if (dogs) {
       if (this.impacts?.world?.dogs !== dogs || !dogs.visible.includes(target)) return null;
     } else if (!this.targets.includes(src) ||
@@ -534,6 +561,20 @@ export class Combat {
     return best;
   }
 
+  // Use the same candidate rules on the wind-up and on contact. A nearer
+  // officer or cyclist can shield a walker from having to react.
+  _standingTarget(reach) {
+    let best = null, bsrc = null, bd = Infinity;
+    for (const src of this.targets) {
+      if (!src?.nearest || !src.hurt) continue;
+      const p = src.nearest(this._sx, this._sz, reach, this._want);
+      if (!p) continue;
+      const d = (p.x - this._sx) ** 2 + (p.z - this._sz) ** 2;
+      if (d < bd) { bd = d; best = p; bsrc = src; }
+    }
+    return { best, bsrc, bd };
+  }
+
   _resolve(player) {
     const move = this._move, low = move.isKick;
     this._aim(player);
@@ -547,17 +588,15 @@ export class Combat {
       foot = this._contact(player, kick);
       if (!foot) return;
       kick.foot = foot;
+      if (move === MOVES.carKick) {
+        this._landed = !!this.impacts.melee(player, this._dx, this._dz, move, null, foot);
+        return;
+      }
       best = kick.target;
       bsrc = kick.src;
       bd = (foot.x-this._sx)**2 + (foot.z-this._sz)**2;
     } else {
-      for (const src of this.targets) {
-        if (!src?.nearest || !src.hurt) continue;
-        const p = src.nearest(this._sx, this._sz, move.reach, this._want);
-        if (!p) continue;
-        const d = (p.x - this._sx) ** 2 + (p.z - this._sz) ** 2;
-        if (d < bd) { bd = d; best = p; bsrc = src; }
-      }
+      ({best, bsrc, bd} = this._standingTarget(move.reach));
     }
     const obstacle = this.impacts?.melee(player, this._dx, this._dz, move, best, foot);
     if (obstacle) {
@@ -575,6 +614,11 @@ export class Combat {
         this.sfx.hit(move, p, false, false, foot);
         this.impacts.feedback('Odstrčení');
       }
+      return;
+    }
+    if (bsrc === this.peds && !low && this.crowd.evaded(p, this._t0)) {
+      this._evaded = true;
+      this.impacts?.feedback('Úhyb');
       return;
     }
     if (bsrc === this.peds && !low && this.crowd.blocks(p, move, this._sx, this._sz)) {

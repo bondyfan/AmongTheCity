@@ -2,7 +2,6 @@ import { INTERIOR as I } from './config.js';
 import { polygonArea } from './geo.js';
 import { local } from './panel-plan.js';
 import { box } from './panel-view.js';
-import { entryJoinery } from './tenement-hall.js';
 import { detailRooms as detailHouse } from './room-detail/house.js';
 import { detailRooms as detailOffice } from './room-detail/office.js';
 import { roomUse } from './room-detail/scope.js';
@@ -157,13 +156,12 @@ function fixtures(p, floor, lid, walls, s, items, lights) {
 
 export function finishRooms(model, fi, focus) {
   const p=model.plan, s=roomStyle(p,model.f,fi);
-  const items=[],lights=[],leaves=[], floor=p.floors[fi], base=floor.y;
+  const items=[],lights=[], floor=p.floors[fi], base=floor.y;
   const ceiling=(p.floors[fi+1]?.y ?? base+p.sH)-I.slabT, height=ceiling-base;
   const walls=[],headers=[],lid=[], seen=new Set(), sign=polygonArea(p.ring)>0?1:-1;
   const tiles=[];
   const hall=floor.rooms.filter(r=>halls.has(r.kind));
   const shared=(u,v)=>!s.house && (hall.some(r=>contains(r,u,v)) || p.core && contains(p.core.shaft,u,v));
-  if (!fi && !s.utility) entryJoinery(p,s,height,items,leaves);
   for (const b of model.pieces) {
     if (b.dead || b.bot>ceiling+.02 || b.top<base-.02 ||
         Math.abs(b.x-focus.x)>17+b.hx+b.hz || Math.abs(b.z-focus.z)>17+b.hx+b.hz) continue;
@@ -233,5 +231,5 @@ export function finishRooms(model, fi, focus) {
     taskLights(model,fi,focus,items,lights,walls,s);
     landingDetail(model,fi,items,headers,s);
   }
-  return {items,lights,leaves,walls,style:s,ground:groundSlabs(model,tiles,focus)};
+  return {items,lights,walls,style:s,ground:groundSlabs(model,tiles,focus)};
 }

@@ -38,7 +38,7 @@ export async function showroomRoom(a,b,out) {
   });
   assert.equal(own.kind,'short4x4');
   await a.keyboard.press('e');
-  await a.waitForFunction(()=>__atc.game.car?.owned && !__atc.player.boarding);
+  await a.waitForFunction(()=>__atc.game.car?.owned && !__atc.player.boarding && !__atc.player.doorAnim);
   await b.waitForFunction(()=>[...__atc.net.remotes.values()][0]?.state?.veh?.kd==='short4x4');
   const other=await b.evaluate(()=>{
     const A=__atc, r=[...A.net.remotes.values()][0];
@@ -48,7 +48,7 @@ export async function showroomRoom(a,b,out) {
       Object.keys({...r.state,...r.state.veh}).filter(k=>/inventory|wallet|money|price|owned|purchase/i.test(k))];
   });
   assert.deepEqual(other,[2500,null,false,own.color,own.look,own.kind,[]]);
-  await a.keyboard.press('f');
+  await a.keyboard.press('f',{delay:700});
   await a.waitForFunction(()=>__atc.game.car.ignition==='running');
   await a.keyboard.down('w');
   try {

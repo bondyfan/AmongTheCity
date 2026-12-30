@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openFront } from './open-front.mjs';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { buildingPlan } from '../js/interiors.js';
@@ -44,6 +45,8 @@ test('the Pardubice bungalow has a usable kitchen, living room, sleeping area, b
   for (const name of ['sofa','bed','counter','fridge','tub','sink','bench'])
     assert.ok(hosts.some(b=>b.propType===name),name);
   assert.ok(model.pieces.every(b=>!b.propType || b.household),'old and new hosts mixed');
+  assert.ok(model.pushOut(entry(.13),WALK.radius,y+INTERIOR.stepUp,y+INTERIOR.headroom));
+  openFront(model);
   for (let d=-1;d<1.88;d+=.05)
     assert.equal(model.pushOut(entry(d),WALK.radius,y+INTERIOR.stepUp,y+INTERIOR.headroom),false);
   for (const key of ['fabric','veneer','round','brushed','contact','satin','rug'])
@@ -52,7 +55,7 @@ test('the Pardubice bungalow has a usable kitchen, living room, sleeping area, b
   const initial=finish();
   assert.ok(initial.every(b=>b.hx>0 && b.hy>0 && b.hz>0 && Number.isFinite(b.x+b.y+b.z+b.col+b.yaw)));
   visit.releaseRooms();
-  assert.equal(model.entryLeaves,null);
+  assert.equal(model.entryLeaves.length,2);
   visit.visitRooms(model,entry(1),y);
   assert.deepEqual(finish(),initial);
   const counter=hosts.find(b=>b.propType==='counter');

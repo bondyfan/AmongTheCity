@@ -7,6 +7,7 @@ import { visitorWalk, sampleWalk } from './landmarks-tyn-walks.js';
 import { worldT } from './worldclock.js';
 import { peopleReady } from './characters/avatars.js';
 import { WalkerBatches } from './pedestrian-batches.js';
+import { turnWalker } from './pedestrian-locomotion.js';
 import { promenade, sampleCircuit } from './staromak/promenade.js';
 import { seatHeight } from './staromak/terraces.js';
 import { marketGuest } from './staromak/market.js';
@@ -100,7 +101,8 @@ export function squareVisitors(scene,world) {
     actor.y=actor.batched ? actor.y+(actor.target-actor.y)*Math.min(1,dt*12) : actor.target;
     c.casualty.floor=actor.y;
     c.group.position.set(x,actor.y,z);
-    c.group.rotation.y=b.yaw;
+    turnWalker(actor,b.yaw,dt,false,c);
+    c.group.rotation.y=actor.heading;
     actor.step+=b.speed*dt*1.6;
     c.walk(actor.step,b.speed/1.4,0,b.speed);
   }

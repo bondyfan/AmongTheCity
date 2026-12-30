@@ -1,5 +1,5 @@
 import { Group } from 'three';
-import { shots as originalShots, freeShots, byName, inserts, filmEnd, fallbackStart } from './cut.js';
+import { shots as originalShots, freeShots, byName, inserts, hockey, filmEnd, fallbackStart } from './cut.js';
 import { lens, shoulder, validView } from './lens.js';
 import { lead } from './terminal/sweep.js';
 import { rehearsal } from './rehearsal.js';
@@ -84,6 +84,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     protect(name, () => flights?.prepare(name));
   }
   function release(shot) {
+    shot = byName[shot.name];
     const set = sets.get(shot);
     if (shot.name === 'miru' && t >= shot.end && sets.has(shot)) sites?.releaseCentre?.();
     sets.delete(shot);
@@ -93,6 +94,8 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     protect(shot.name, () => set.actor.dispose?.());
   }
   function prepare(shot) {
+    // The short edit only changes source times. Share the rehearsed set.
+    shot = byName[shot.name];
     const prepared = sets.get(shot);
     if (prepared || (prepared === null && t < shot.start)) return prepared;
     const make = factories[shot.name];
@@ -114,16 +117,16 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
   }
   function preRoll(next) {
     if (extended) {
-      // The window flight and second montage still come before downtown.
-      // Let the station and island sets leave memory before streaming it.
-      if (mobile && shots[index] === byName.kitchen) prepareCentre();
       for (const cut of inserts) {
         if (!cut.name || cut.after !== shots[index].name || t < cut.at - 4) continue;
         if (cut.feature) prepare(cut);
-        else prepareFlight(cut.name);
+        else if (cut !== hockey) prepareFlight(cut.name);
       }
     }
     if (!next || t < next.start - next.lead) return;
+    // Even a readiness check streams the full square. Wait for the
+    // second video, once the apartment and window are out of frame.
+    if (centrePending && next === byName.palac) return;
     const set = prepare(next);
     // A flat missing during the covered frames may arrive during the train.
     if (next.name !== 'kitchen' || !set || set.posed || t < next.start - (opening ? 2 : .23)) return;
@@ -145,12 +148,20 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
         pictureReady();
       }));
       if (chapter < 2) protect('cue', () => movie?.prepare(chapter + 1));
-      if (chapter === 0 && !playing) prepareCentre();
-      if (!playing) return;
+      if (!playing) {
+        if (chapter < 2) prepareCentre();
+        else if (mobile) protect('decoder', () => movie?.dispose?.());
+        return;
+      }
       if (chapter === 1) release(byName.kitchen);
       sound.pause();
       overlay.insert('montage-' + chapter, true);
       return { cut, elapsed: 0 };
+    }
+    if (cut === hockey) {
+      const room = prepare(byName.kitchen);
+      if (room) return { cut, elapsed: 0, room };
+      return;
     }
     const scene = cut.feature && prepare(cut);
     if (cut.feature) {
@@ -164,7 +175,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     if (!scene && from && !outgoing?.root.visible) return;
     const incoming = to && prepare(byName[to]);
     const first = outgoing?.root.visible ?
-      protect(from, () => outgoing.actor.sample(byName[from].end - byName[from].start)) : null;
+      protect(from, () => outgoing.actor.sample(shots[index].end - shots[index].start)) : null;
     const last = name === 'station' && incoming?.view ? incoming.view
       : to ? protect(to, () => incoming?.actor.sample(0)) : null;
     if (!scene && ((from && !validView(first)) || (to && !validView(last)))) return;
@@ -175,8 +186,14 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     // A missing kitchen or failed decoder must leave the live route ready.
     if (insert.cut.chapter === 0 && !scoreStarted) prepareCentre();
     if (insert.cut === byName.pursuit) sites?.releaseJunction?.();
+    if (insert.cut.name === 'window') flights?.endWindow?.();
     if (insert.scene) release(insert.cut);
-    else if (insert.cut.chapter != null) warm.end();
+    else if (insert.cut.chapter != null) {
+      warm.end();
+      // No more video after the title. Drop its decoder, blob and mix
+      // before the station and the first playable frame share the device.
+      if (mobile && insert.cut.chapter === 2) protect('decoder', () => opening.montage?.dispose?.());
+    }
     else if (flightRoot) flightRoot.visible = false;
     insert = null;
   }
@@ -193,16 +210,19 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
         if (cut.name === 'station') insert.elapsed = Math.max(0,t-cut.at);
         t = cut.at || .001;
       }
-      const { cut, elapsed, scene, first, last, incoming } = insert;
+      const { cut, elapsed, scene, first, last, incoming, room } = insert;
       if (cut.chapter != null) {
         if (mobile && cut.chapter === 0 && !scoreStarted) return true;
         if (cut.chapter === 1) prepareCentre();
         protect('rehearsal', () => warm.underVideo(cut.chapter, elapsed, previous));
         return true;
       }
-      const view = protect(cut.name, () => scene
-        ? scene.actor.sample(elapsed, first, last)
-        : flights.sample(cut.name, elapsed / cut.duration, first, last));
+      if (room) room.root.visible = true;
+      const view = protect(cut.name, () => {
+        if (room) return room.actor.sample(elapsed - cut.duration);
+        if (scene) return scene.actor.sample(elapsed, first, last);
+        return flights.sample(cut.name, elapsed / cut.duration, first, last);
+      });
       if (validView(view)) {
         if (!shown.has(cut.name)) {
           shown.add(cut.name);
@@ -210,7 +230,10 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
           overlay.insert(cut.name, false);
           if (scene && cut.from) release(byName[cut.from]);
         }
-        if (scene) {
+        if (room) {
+          overlay.cheer?.(elapsed);
+          if (view.room) sites?.interior(view.room);
+        } else if (scene) {
           scene.root.visible = true;
           if (cut === byName.cigarette) sites?.paving?.(false);
           // Let the woman walk into the outgoing frame before the camera
@@ -243,6 +266,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
           : byWindow && !view.far ? byName.kitchen.start : t;
         previous = { view, time };
         rig.frame(view, time);
+        if (byWindow || cut === byName.pursuit) sites?.detailCars?.();
         return true;
       }
       finishInsert();
@@ -285,7 +309,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     cue = null;
     rig.restore();
     // The kitchen is held until the end of the drill in the free cut.
-    warm?.advance(extended && (shots[index] === byName.pernerka || shots[index] === byName.mason)
+    warm?.advance(extended && (shots[index].name === 'pernerka' || shots[index].name === 'mason')
       ? byName.arrival.end : t);
     if (priming) return;
     const stamp = now();
@@ -307,7 +331,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
         if (active !== false) protect('decoder', () => opening.montage.dispose?.());
       } else {
         if (insert.elapsed < insert.cut.duration) return;
-        if (insert.cut.name === 'station') t += insert.elapsed - insert.cut.duration;
+        if (insert.cut === hockey || insert.cut.name === 'station') t += insert.elapsed - insert.cut.duration;
       }
       finishInsert();
       return;
@@ -360,7 +384,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
         if (set) {
           set.root.visible = true;
           view = protect(shot.name, () => set.actor.sample(t - shot.start));
-          if (validView(view) && (shot.name !== 'kitchen' || !sites || sites.interior(view.target))) {
+          if (validView(view) && (shot.name !== 'kitchen' || !sites || sites.interior(view.room ?? view.target))) {
             if (extended && shot === byName.street) {
               // Both groups share the island from the first line of dialogue.
               const platform = prepare(byName.terminal);
@@ -373,7 +397,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
             break;
           }
           release(shot);
-          sets.set(shot, null);
+          sets.set(byName[shot.name], null);
         }
         if (shot.name === 'terminal') {
           t = Math.max(t, fallbackStart);
@@ -404,7 +428,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     if (opening) previous = { view, time: t };
     rig.frame(view, t);
     const time = t;
-    if (overlay.show(time, shots[index].name) !== false) cue = () => sound.sync(time);
+    if (overlay.show(time, shots[index].name, extended) !== false) cue = () => sound.sync(time);
   }
   return { update, afterCamera, presented, skip, dispose, pause };
 }

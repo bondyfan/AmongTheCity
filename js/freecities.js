@@ -70,7 +70,7 @@ export function chooseCity(saved, last, island = null, world = null, lastPlace =
     check.autocomplete = 'off';
     check.checked = DEFAULT_FREE_REALISTIC;
     const name = el('strong', '', 'Realistická pravidla');
-    const note = el('span', '', `Platí se za letenky, palivo i nákupy a zasahuje policie. Asi ${Math.round(FREE_OPEN_SHARE * 100)} % zaparkovaných aut je odemčených. Startovní Škoda je odemčená vždy.`);
+    const note = el('span', '', `Platí se za letenky, palivo i nákupy a zasahuje policie. Asi ${Math.round(FREE_OPEN_SHARE * 100)} % zaparkovaných aut je odemčených. Startovní auto je vždy odemčené.`);
     name.id = 'atc-rules-name';
     note.id = 'atc-rules-note';
     check.setAttribute('aria-labelledby', name.id);

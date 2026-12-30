@@ -1,5 +1,6 @@
 // One offline guest. Supply an evidence directory and PLAYWRIGHT_MODULE.
 import assert from 'node:assert/strict';
+import { enterFront } from './open-front.mjs';
 import { mkdirSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'vite';
@@ -77,6 +78,7 @@ async function enter(id,x,z,repeat=false) {
     return (player.pos.x-e.x)*e.nx+(player.pos.z-e.z)*e.nz;
   });
   assert.ok(start>.25);
+  await enterFront(page,id);
   await page.keyboard.down('w');
   try {
     await wait(()=>{

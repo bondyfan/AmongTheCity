@@ -174,6 +174,7 @@ export async function loadHG(base, e, tile, mobile) {
     rig, geometry, farGeometry, material, farMaterial: material.clone(), height: e.height });
   av.tile = tile;
   av.crowdUrl = base + 'hg/crowd-v1.bin';
+  av.activewearUrl = base + 'hg/active/' + e.id + '.bin';
   material.userData.garment = garmentRows(av);
   // Undyed and dyed copies can share a draw. Both need a valid wardrobe
   // slot even when the first copy happens to have a custom shirt.

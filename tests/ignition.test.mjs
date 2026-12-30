@@ -25,7 +25,7 @@ test('every parked piston car needs one start, EVs are ready and previous driver
     const c = make(kind);
     assert.equal(takeWheel(c), ev, kind);
     if (!ev) {
-      assert.match(ignitionHint(c), /nastartovat/);
+      assert.match(ignitionHint(c), /Podrž.*nastartování/);
       pedal(c,1); pedal(c,-1);
       assert.equal(c.speed,0);
       assert.equal(c.driveLoad,0);
@@ -70,25 +70,23 @@ test('cancel, empty tank, breakage and the scripted hotwire cannot start a secon
   assert.match(ignitionHint(c),/nádrž/);
 });
 
-test('F belongs only to a seated driver, distinguishes a tap from filling and forgets a lost press', () => {
+test('losing the seat, a menu, another car or a different pump invalidates the original gesture', () => {
   const h={}, log=[];
   const c=make();
-  let driver=null, pump=false;
-  const key=bindIgnition({addEventListener:(event,fn)=>h[event]=fn},()=>driver,()=>pump,car=>log.push(car));
-  const down=(timeStamp,extra={})=>h.keydown({code:'KeyF',timeStamp,...extra});
-  const up=timeStamp=>h.keyup({code:'KeyF',timeStamp});
-  down(0); driver=c; up(120);
-  for (const extra of [{repeat:true},{metaKey:true},{ctrlKey:true},{altKey:true},{target:{tagName:'INPUT'}},{isComposing:true},{code:'KeyE'}]) down(150,extra);
-  assert.equal(log.length,0);
-  down(200);up(300);
-  pump=true;
-  down(400);assert.equal(key.filling(500),false);up(600);
-  assert.deepEqual(log,[c,c]);
-  down(800);assert.ok(key.filling(1200));up(1500);
-  down(1600);h.blur();up(1700);
-  down(1800);driver=null;up(1900);
-  assert.equal(log.length,2);
-  assert.equal(key.filling(2300),false);
+  let driver=null, pump=null;
+  const key=bindIgnition({addEventListener:(event,fn)=>h[event]=fn},()=>driver,()=>pump,
+    ()=>log.push('engine'),()=>log.push('lights'));
+  const down=(timeStamp,code='KeyF')=>h.keydown({code,timeStamp});
+  const up=(timeStamp,code='KeyF')=>h.keyup({code,timeStamp});
+  down(0);driver=c;up(120);
+  for (const replacement of [null,make()]) {
+    down(200);driver=replacement;key.check();driver=c;up(400);
+    down(500);driver=replacement;key.step(600);driver=c;up(1600);
+  }
+  down(1700,'KeyU');pump={};assert.ok(!key.step(2200));up(2300,'KeyU');
+  down(2400,'KeyU');pump={};assert.ok(!key.step(3000));up(3100,'KeyU');
+  down(3200,'KeyU');h.blur();assert.ok(!key.step(4000));
+  assert.deepEqual(log,[]);
 });
 
 test('one continuous engine rises above idle, settles, then responds to throttle', () => {

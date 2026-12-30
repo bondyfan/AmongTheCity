@@ -121,7 +121,9 @@ export class Post {
     u[79]=outside;
     this.device.queue.writeBuffer(this.buffer,0,u);
     if (u[8]+u[9]+strength>0) this.draw(encoder,this.halfView,this.soften,this.halfGroup);
-    this.draw(encoder,target,this.compose,this.fullGroup);
+    const focus = opening && camera.userData.pursuitFocus;
+    const group = focus?.resolve?.(this,encoder) ?? this.fullGroup;
+    this.draw(encoder,target,this.compose,group);
   }
 
   draw(encoder,view,pipeline,group) {

@@ -37,8 +37,8 @@ const showroom = (o) => ({ kind: 'showroom', minA: 150, maxA: 6000, hours: [0, 2
 
 export const CHAINS = [
   market({ id: 'lidl', re: /^lidl\b/i, label: 'Lidl',
-    arch: { style: 'hall', hF: 7.4, hB: 5.2, glassF: 0.66, glassS: 0, wall: 0xf1f1ee, base: 0x8b8f93,
-      band: 0xdfe2e4, bandH: 0, frame: 0x2f3338, roof: 0x9aa0a4, canopy: 0xe9ebec, door: 'corner', doorW: 3.6 },
+    arch: { style: 'hall', hF: 6.85, hB: 6.85, glassF: .88, glassS: 0, wall: 0xf4f3ef, base: 0x787e81,
+      band: 0xa6afb8, bandH: 1.65, frame: 0x242b30, roof: 0xd6d9db, canopy: 0xe5e8e9, door: 'corner', doorW: 3.6 },
     sign: { bg: 0x0050aa, fg: 0xfff000, square: true },
     shop: { aisles: 5, tills: 5, self: 6, bakery: true, middle: true } }),
   hyper({ id: 'kaufland', re: /^kaufland\b/i, label: 'Kaufland',

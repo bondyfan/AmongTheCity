@@ -1,3 +1,4 @@
+import { dubinaFront, lidlDoor, lidlReturn, lidlSpots } from './lidl/plan.js';
 // ---- stores/site.js: a store's own axes, its door and where its glass is ----
 // WORKER SAFE: pure numbers. The chunk mesher (js/stores/build.js), the solids
 // the player collides with, the interior and the people in it all read ONE
@@ -129,6 +130,7 @@ export function makeSite(f, chain, front) {
     sc = atLow ? off : fe.len - off;
   }
   const at = (e, s) => [e.a[0] + (e.b[0] - e.a[0]) * s / e.len, e.a[1] + (e.b[1] - e.a[1]) * s / e.len];
+  if (chain.id === 'lidl') sc = lidlDoor(fe, sc);
   const dc = at(fe, sc);
   const door = { x: dc[0], z: dc[1], w, edge: fe.i, s0: sc - w / 2, s1: sc + w / 2, sc };
 
@@ -180,6 +182,13 @@ export function makeSite(f, chain, front) {
       run(e, g1, e.len, 'wall');
       continue;
     }
+    if (chain.id === 'lidl') {
+      const span = lidlReturn(e, fe);
+      if (span) {
+        run(e, 0, span[0], 'wall'); run(e, span[0], span[1], 'glass'); run(e, span[1], e.len, 'wall');
+        continue;
+      }
+    }
     // a showroom is glass on every side a passer-by can look in from
     if (A.glassAll && e.role !== 'back' && e.len > 3.2) {
       const m = Math.min(0.6, e.len * 0.12);
@@ -213,6 +222,7 @@ export function makeSite(f, chain, front) {
     // read live: the fall across the footprint is only known once its height map has arrived
     get floor() { return floor() + (chain.kind === 'showroom' ? .12 : 0); } };
   site.spots = spotsOf(site);
+  if (chain.id === 'lidl') lidlSpots(site, site.spots);
   return site;
 }
 
@@ -274,6 +284,10 @@ export function around(f, cell) {
 /** The index of the ring edge a store's doors are in. Exported for the tests. */
 export function pickFront(f, chain, src) {
   const ring = f.o, n = ring.length, sgn = ringSign(ring);
+  if (chain.id === 'lidl') {
+    const wing = dubinaFront(ring);
+    if (wing >= 0) return wing;
+  }
   const ent = entranceOf(f, src?.roads, src?.buildings);
   const lots = [];
   for (const g of src?.paved ?? []) {

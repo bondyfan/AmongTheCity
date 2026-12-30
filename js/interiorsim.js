@@ -47,12 +47,16 @@ import { InteriorVisit } from './interior-visit.js';
 import { PanelHouse } from './panel-house.js';
 import { traceModels } from './interior-ray.js';
 import { onMiru } from './miru.js';
-import { chunkKey, pointInPolygon } from './geo.js';
+import { chunkKey, distPointToSegment, pointInPolygon } from './geo.js';
 import { groundFor } from './terrain.js';
 import { CHUNK, INTERIOR, PLAYER_SCALE } from './config.js';
 import { buildingPlan, hasInterior, streetPlan, planToWorld } from './interiors.js';
 import { pickRoom, residentSpot } from './resident-spot.js';
 import { routineStep } from './resident-route.js';
+import { turnWalker, travel, stopTurning } from './pedestrian-locomotion.js';
+import { prepareSeats } from './resident-life.js';
+import { seatResident, poseResident, releaseSeat, abandonSeat } from './resident-pose.js';
+import { tod } from './worldclock.js';
 import { roomUse } from './room-detail/scope.js';
 import { landmarkOf } from './landmarks.js';
 import { returnBuilding, protectWindows } from './model-damage/return-sites.js';
@@ -280,7 +284,16 @@ export class Interiors {
       const doors = this.exteriors.get(f._id)?.doors ?? this._doors(f);
       const inside=d===0 && pointInPolygon(focus.x,focus.z,f.o) &&
         !f.i?.some(h=>pointInPolygon(focus.x,focus.z,h));
-      const dist=inside ? -1 : Math.min(...doors.map(e=>Math.hypot(e.x-focus.x,e.z-focus.z)));
+      let dist=inside ? -1 : Math.min(...doors.map(e=>Math.hypot(e.x-focus.x,e.z-focus.z)));
+      // The rear windows of a long building can be far from every door.
+      // Bring the real panes and floor into reach even with prefetch off.
+      const reach=model?.interiorBuilt ? 4 : 2;
+      if (d<reach && dist>ENTER_R) for (const ring of [f.o,...(f.i??[])]) {
+        for (let i=0,j=ring.length-1;i<ring.length;j=i++) {
+          const gap=distPointToSegment(focus.x,focus.z,ring[j][0],ring[j][1],ring[i][0],ring[i][1]);
+          if (gap<reach) dist=Math.min(dist,gap);
+        }
+      }
       if (dist>ENTER_R) continue;
       keep.add(f._id); full.add(f._id);
       this._wantFull(f,dist<nearest);
@@ -841,7 +854,7 @@ export class Interiors {
   supportY(x, z, maxY) {
     let best = -Infinity;
     for (const m of this.models.values()) {
-      if (bbDist(m.bb, x, z) > (m.plan.arcade ? 4.4 : 1)) continue;
+      if (bbDist(m.bb, x, z) > (m.plan.arcade ? 4.4 : (m.frontDoor?.kit.landing?.end ?? 1))) continue;
       const y = m.supportY(x, z, maxY);
       if (y > best) best = y;
     }
@@ -910,7 +923,7 @@ export class Interiors {
   isActive(f) {
     const m=this.models.get(f._id);
     // Keep the street collider until the matching floor and its props
-    // are installed together. A bare shell already has an open doorway.
+    // are installed together, including at a scripted, open entrance.
     return !!(m?.interiorBuilt || m?.damaged || (this.palac?.ready && palacPart(f)));
   }
 
@@ -960,7 +973,8 @@ export class Interiors {
       return;
     }
     const plan = m.plan;
-    let n = Math.min(plan.occupants, MAX_OCCUPANTS - this.occupants.length);
+    prepareSeats(m,tod()*24);
+    let n = Math.min(m.residentSeats?.length ?? plan.occupants, MAX_OCCUPANTS - this.occupants.length);
     if (n <= 0 || plan.use === 'garage' || plan.use === 'parking') return;
     // A resident is a whole citizen: a skinned body, a wardrobe, a skeleton,
     // about 1.2 ms each, and a block of flats has twenty-six. All of them in
@@ -968,7 +982,10 @@ export class Interiors {
     // or two a frame instead (_stepPopQ), except when the caller needs them
     // all this instant.
     if (now) { while (n-- > 0) this._spawnOccupant(m); return; }
-    (this._popQ ??= []).push(m._pop = { m, left: n });
+    const jobs=this._popQ??=[];
+    m._pop={m,left:n};
+    if (this._doorTarget===m.f && m.residentSeats) jobs.unshift(m._pop);
+    else jobs.push(m._pop);
   }
 
   /** The residents still to come, POP_SLICE_MS of them a frame (one at least). */
@@ -991,23 +1008,27 @@ export class Interiors {
 
   _spawnOccupant(m) {
     const plan = m.plan;
+    if (plan.use === 'house' && this.homeReserved?.(m)) return;
     const index=m.roomIndex++;
     let person=this.sharedResidents?.seed(m,index);
     const hp=person?this.sharedResidents.health(person.id):100;
     if (!hp) return;
-    if (!person && roomUse(plan,0,m.f)) {
+    const seat=m.residentSeats?.[index];
+    if (!person && (seat || roomUse(plan,0,m.f))) {
       const seed=(m.f._id^Math.imul(index+1,0x9e3779b1))>>>0;
       person={seed,random:seededRnd(seed)};
     }
     const random=person?.random??Math.random;
-    const fi = (random() * plan.storeys) | 0;
-    const room = pickRoom(plan, fi, random);
+    const fi = seat?.fi ?? Math.floor(random()*plan.storeys);
+    const room = seat?.room ?? pickRoom(plan, fi, random);
     if (!room) return;
-    const archetype=archetypeAt(random()).key;
+    // Keep cane users on the standing routines and adult bathers in the tub.
+    const pool = !seat ? 1 : seat.activity==='bath' ? .54 : seat.activity==='work' ? .72 : .92;
+    const archetype=archetypeAt(random()*pool).key;
     const outfit = person && pickOutfit(archetype, random);
-    const spot = residentSpot(m, fi, room, random,this.occupants);
+    const spot = seat ?? residentSpot(m, fi, room, random,this.occupants);
     if (!spot) return;
-    const c=makeCitizen({seed:person?.seed,archetype,outfit});
+    const c=makeCitizen({seed:person?.seed,archetype,outfit,indoors:!!seat});
     c.group.scale.setScalar(PLAYER_SCALE);
     this.scene.add(c.group);
     const o = {
@@ -1020,6 +1041,7 @@ export class Interiors {
       hang: null,
     };
     c.group.position.set(o.x, o.y, o.z);
+    if (seat) seatResident(o,seat);
     this.occupants.push(o);
     const alert = m._pop?.alert;
     if (alert) {
@@ -1034,8 +1056,19 @@ export class Interiors {
     }
   }
 
+  // A deed can change after the building has already streamed in. Only
+  // retire idle residents of that exact unit, never casualties or witnesses.
+  refreshHomes() {
+    for (let i = this.occupants.length - 1; i >= 0; i--) {
+      const o = this.occupants[i];
+      if (!o.dead && !o.flee && !o.hang && !o.calling && !o.attention && o.state === 'walk' &&
+          this.homeReserved?.(o.model, o.unit?.door)) this._despawn(i);
+    }
+  }
+
   _despawn(i) {
     const o = this.occupants[i];
+    releaseSeat(o);
     // citizen.js's own dispose(), not remove-and-traverse. The old version
     // worked by accident and stopped being safe to rely on the day the model
     // changed: it walked the subtree calling geometry.dispose(), which was
@@ -1106,6 +1139,7 @@ export class Interiors {
         o.crowdLod = false;
         this._detailDelay = .09;
       }
+      if (o.seat && (o.dead || o.flee || o.model.damaged || o.seat.b.dead)) abandonSeat(o);
       if (o.dead) {
         stepActor(o,dt);
         if (o.unit && (this.visit.house?.m !== o.model || o.fi !== this.visit.house.fi)) this._despawn(i);
@@ -1136,6 +1170,7 @@ export class Interiors {
       // They dangle with their hands at the lip, kick, and either haul
       // themselves back up (the timer runs out over a surface) or lose it.
       if (o.hang) {
+        stopTurning(o);
         o.hang.t -= dt;
         o.x += (o.hang.x - o.x) * Math.min(1, dt * 6);
         o.z += (o.hang.z - o.z) * Math.min(1, dt * 6);
@@ -1166,7 +1201,9 @@ export class Interiors {
         const r=this.visit?.rooms;
         const nearby=r?.model===o.model && r.fi===o.fi &&
           (!fo || (fo.x-o.x)**2+(fo.z-o.z)**2<20**2);
-        routineStep(o,dt,this.occupants,nearby);
+        if (o.seat) {
+          if (nearby || o.attention || o.focusK>.001) poseResident(o,dt);
+        } else routineStep(o,dt,this.occupants,nearby);
         continue;
       }
       let dx = o.tx - o.x, dz = o.tz - o.z;
@@ -1174,6 +1211,8 @@ export class Interiors {
       if (d < 0.55) {
         if (o.flee > 0) { this._despawn(i); continue; }   // reached the stairs
         // A stopped walk clock would leave one foot suspended mid-stride.
+        o.pace = 0;
+        if (o.steering) turnWalker(o, o.steering.target, dt);
         if (o.cit?.state?.kind === 'move') o.cit.standPose();
         if ((o.wait -= dt) <= 0) {
           const spot = residentSpot(o.model, o.fi, pickRoom(plan, o.fi));
@@ -1184,14 +1223,16 @@ export class Interiors {
           o.wait = 1.5 + Math.random() * 5;
         }
       } else {
-        const sp = (o.flee > 0 ? OCC_FLEE * o.speed : o.speed) * dt;
+        const speed = o.flee > 0 ? OCC_FLEE * o.speed : Math.min(o.speed, Math.sqrt(7 * (d - .55) + .01));
+        const sp = travel(o, speed, dt, o.flee > 0);
         const nx2 = o.x + (dx / d) * sp, nz2 = o.z + (dz / d) * sp;
         // an intact building's lift shaft and stair well are HOLES — nobody
         // strolls into one. A step whose floor is >0.6 m down is refused and
         // the walker re-targets; panicked people are allowed to be careless.
         if (o.flee <= 0 && !o.model.damaged && careful) {
           // the next step, and where the three unasked ones after it will end
-          const ax = o.x + (dx / d) * Math.min(d, sp * 4), az = o.z + (dz / d) * Math.min(d, sp * 4);
+          const ahead = Math.min(d, o.speed * dt * 4);
+          const ax = o.x + (dx / d) * ahead, az = o.z + (dz / d) * ahead;
           if (o.model.supportY(nx2, nz2, o.y + 0.4) < o.y - 0.6
             || o.model.supportY(ax, az, o.y + 0.4) < o.y - 0.6) {
             const spot = residentSpot(o.model, o.fi, pickRoom(plan, o.fi));
@@ -1201,10 +1242,7 @@ export class Interiors {
         }
         o.x = nx2; o.z = nz2;
         o.walkT += sp * 1.6;
-        const want = Math.atan2(-dx / d, -dz / d);
-        let td = want - o.heading;
-        td = ((td + Math.PI) % TWO_PI + TWO_PI) % TWO_PI - Math.PI;
-        o.heading += td * Math.min(1, dt * 7);
+        turnWalker(o, Math.atan2(-dx, -dz), dt, o.flee > 0);
         if (careful) {
           _w.x = o.x; _w.z = o.z;
           o.model.pushOut(_w, 0.3, o.y + 0.3, o.y + 1.7);
@@ -1215,7 +1253,7 @@ export class Interiors {
         // walked, not asked: the pose and the stride, nothing else this frame
         o.mesh.position.set(o.x, o.y, o.z);
         o.mesh.rotation.y = o.heading;
-        if (d >= .55 || !o.cit?.state) o.animate(o.walkT, 0.7, 0, o.speed);
+        if (d >= .55 || !o.cit?.state) o.animate(o.walkT, 0.7, 0, o.pace);
         continue;
       }
       o.chk = false;
@@ -1241,7 +1279,7 @@ export class Interiors {
       // with the speed they really move at: from the capped 1.3 alone the gait
       // took somebody fleeing at five metres a second for a brisk walker and
       // spun the legs at three strides a second to keep up
-      if (d >= .55 || !o.cit?.state) o.animate(o.walkT, o.flee > 0 ? 1.3 : 0.7, 0, o.flee > 0 ? OCC_FLEE * o.speed : o.speed);
+      if (d >= .55 || !o.cit?.state) o.animate(o.walkT, o.flee > 0 ? 1.3 : 0.7, 0, o.pace);
     }
   }
 

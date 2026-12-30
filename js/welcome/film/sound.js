@@ -1,6 +1,6 @@
 import { audioGraph } from '../../audio.js';
 import { MOBILE } from '../../mobile.js';
-import { byName, filmEnd, shots, needsSeek } from './cut.js';
+import { byName, filmEnd, freeShots, needsSeek, supper } from './cut.js';
 import { prepareScore } from './score.js';
 import { prepareMix } from './montage/mix.js';
 
@@ -18,6 +18,18 @@ export function soundtrack(extended = false, mobile = MOBILE) {
   const live = staged && new Promise(resolve => { prepareEffects = resolve; });
   let effects, envelope, end = filmEnd;
   let audio, buffer, source, start, failed = false, drift = 0;
+  let family, requestedFamily = false;
+  async function loadFamily() {
+    requestedFamily = true;
+    try {
+      const response = await fetch(new URL('./montage/vecere.mp3', import.meta.url), { signal:abort.signal });
+      if (!response.ok) return;
+      const bytes = await response.arrayBuffer();
+      if (abort.signal.aborted) return;
+      const track = await audio.ctx.decodeAudioData(bytes);
+      if (!abort.signal.aborted) family = track;
+    } catch { /* The original reel can still play the call to dinner. */ }
+  }
   function pause() {
     effects?.stop();
     pauseDialogue();
@@ -52,7 +64,8 @@ export function soundtrack(extended = false, mobile = MOBILE) {
     if (abort.signal.aborted) return;
     prepareEffects?.();
     if (!audio) prepare();
-    score?.follow(0);
+    if (name === 'hockey' && audio && !requestedFamily) loadFamily();
+    score?.follow(0, name === 'hockey' && elapsed >= .27 && elapsed < 2.45);
     effects?.scene(name, elapsed);
   }
   function sync(t) {
@@ -60,6 +73,8 @@ export function soundtrack(extended = false, mobile = MOBILE) {
     prepareEffects?.();
     if (!audio) prepare();
     if (extended && !abort.signal.aborted) {
+      // The drill comes before dinner even though its reel offset is later.
+      if (audio && !requestedFamily) loadFamily();
       score.follow(t);
       const street = byName.street;
       effects?.scene(t >= street.start && t < street.end ? 'street' : null, t - street.start);
@@ -68,18 +83,23 @@ export function soundtrack(extended = false, mobile = MOBILE) {
     try {
       if (!audio) return;
       const { ctx, film } = audio;
-      if (!buffer || ctx.state !== 'running' || t >= buffer.duration) return;
+      const dinner = extended && t >= supper.start && t < supper.end;
+      const track = dinner && family ? family : buffer;
+      // When the short take is missing, keep the full call to dinner
+      // between the clink of the spoon and the first child's reply.
+      const offset = !dinner ? t : family ? t - supper.start : t + .55;
+      if (!track || ctx.state !== 'running' || offset >= track.duration) return;
       const previousDrift = drift;
       drift = source ? ctx.currentTime - start - t : 0;
       if (!source || t >= end || needsSeek(drift,previousDrift)) {
         if (source) pauseDialogue();
         source = ctx.createBufferSource();
-        source.buffer = buffer;
+        source.buffer = track;
         start = ctx.currentTime - t;
         if (extended) {
           // Schedule against the audio clock so even a late video frame
           // cannot let the drill or a station cue spill into the flight.
-          end = shots.find(shot => t >= shot.start && t < shot.end)?.end ?? filmEnd;
+          end = freeShots.find(shot => t >= shot.start && t < shot.end)?.end ?? filmEnd;
           envelope = ctx.createGain();
           const now = ctx.currentTime, until = start + end;
           const ramp = Math.min(.035, (end - t) / 2);
@@ -90,7 +110,7 @@ export function soundtrack(extended = false, mobile = MOBILE) {
           source.connect(envelope);
           envelope.connect(film);
         } else source.connect(film);
-        source.start(0, t);
+        source.start(0, offset);
         if (extended) source.stop(start + end);
       }
     } catch {
@@ -105,7 +125,7 @@ export function soundtrack(extended = false, mobile = MOBILE) {
     pause();
     score?.dispose();
     effects?.dispose();
-    buffer = null;
+    family = buffer = null;
   }
   return {
     sync, syncInsert, pause, dispose, prepareDialogue,

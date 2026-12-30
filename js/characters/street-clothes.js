@@ -33,7 +33,21 @@ function tint(value, i) {
   }
 }
 
-function tailored(rows, meta, outfit, i) {
+// A fitted shell is authored for each of these adult HG rigs. The last five
+// colour slots offer activewear, leaving the other three in their usual cut.
+const fitted = new Set(['hg_dorota','hg_julie','hg_vera','hg_dana','hg_irena',
+  'hg_kamila','hg_jitka','hg_natalie','hg_adela','hg_blanka']);
+// Neckline, length, jersey, binding, bottoms, side panel.
+const sports = [
+  [13,7,0x3c847f,0x87b8b2,0x2d2c3c,0x4b495a],
+  [14,7,0xf5ebdf,0xe5d6c3,0x84334e,0x9d465f],
+  [14,8,0x353048,0xc0adcc,0x63567d,0x806e92],
+  [13,8,0xbf494a,0xe77b69,0x26344a,0x3f5069],
+  [13,7,0xeee4d6,0x4f6056,0x35564e,0x698579],
+];
+
+function tailored(rows, av, outfit, i) {
+  const {meta} = av;
   const {top, bottom, motif, finish, inner, shell, trim, lower, ink} = outfit;
   const cut = new Float32Array(rows);
   cut[4] = -2;
@@ -48,6 +62,14 @@ function tailored(rows, meta, outfit, i) {
   const leg = finish === 'denim' ? linear(lower).map(v => v * (1 - .09*i)) : tint(lower,i);
   cut.set([...leg,finishes.indexOf(finish)],24);
   cut.set([...linear(ink),inner ? 1 : 0],28);
+  if (i>=3 && fitted.has(av.id) && meta.kind==='adult' && meta.sex==='f' && meta.ageYears>=18) {
+    const [neck,length,jersey,binding,pants,panel] = sports[i-3];
+    const kit = new Float32Array(cut);
+    kit.set([neck,length,2,0],8);
+    kit.set([...linear(jersey),1,...linear(binding),1,...linear(pants),0,...linear(panel),0],16);
+    // Keep the original rows usable until the matching geometry is ready.
+    cut.activewear = {url:av.activewearUrl,rows:kit};
+  }
   return cut;
 }
 
@@ -68,7 +90,7 @@ export function streetClothes(av, look) {
   if (!variants) cuts.set(rows, variants = []);
   if (!variants[i]) {
     const outfit = streetOutfit(av.id);
-    if (outfit) return variants[i] = tailored(rows, av.meta, outfit, i);
+    if (outfit) return variants[i] = tailored(rows, av, outfit, i);
     if (!i) return null;
     const cut = new Float32Array(rows);
     // A negative tee code keeps the cut and uses the existing fabric mask.

@@ -2,6 +2,8 @@ import { MOBILE } from './mobile.js';
 import { channelCells } from './water/brook-survey.js';
 import { carParcel, openDriveway } from './stores/showgates.js';
 import { markFenceGates } from './metal-fence-plan.js';
+import { markBurialGates } from './cemetery/gates.js';
+import { restoreCemeteries } from './cemetery/catalog.js';
 import { makeSite } from './stores/site.js';
 import { chainById, storeChain } from './stores/chains.js';
 import { markShowroom, markSalesPoint } from './stores/showplaces.js';
@@ -45,6 +47,8 @@ import { hospitalTile, hospitalLots, hospitalWays } from './hospital-pardubice/p
 import { brnoBarriers } from './brno-nadrazi/plan.js';
 import { forecourtFences, stationWays } from './praha-nadrazi/plan.js';
 import { stampDistricts } from './czech-districts.js';
+import { stampBins } from './street-bin-sites.js';
+import { stampBenches } from './bench-sites.js';
 import { fitBuilding } from './building-proportions.js';
 import { stampPartyWallsSteps } from './partywalls.js';
 import { withRoadPatches } from './roadpatches.js';
@@ -3017,6 +3021,8 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // can hand each chunk its own benches, bins, lamps and crosses
   const furniture = (data.furniture ?? []).map((f) => ({ p: [f.p], k: f.k, a: f.a, _id: ++next }));
   yield* bucketizeSteps(stage, furniture, 'furniture', touched);
+  if (region().czech) yield* stampBins(stage, furniture, data.pois);
+  if (region().czech) yield* stampBenches(stage, furniture, data.pois);
   // retardéry ride the road they sit on, so they are points too
   const calming = (data.calming ?? []).map((c) => ({ p: [c.p], k: c.k, _id: ++next }));
   yield* bucketizeSteps(stage, calming, 'calming', touched);
@@ -3055,6 +3061,11 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
     yield* bucketizeSteps(stage, stamp(data.butcherVenues), 'venues', touched);
     appendAll(venues, data.butcherVenues);
   }
+  if (data.burials?.length) {
+    yield* bucketizeSteps(stage, stamp(data.burials), 'green', touched);
+    appendAll(green, data.burials);
+  }
+  if (region().czech) markBurialGates(stage, green, furniture);
   yield;
 
   // ---- the tile lands: the index first, then what reads it -----------------
@@ -3214,6 +3225,9 @@ export async function loadCity(url) {
   // ---- manifest mode: the world starts empty and streams in ----
   const T = data.tile;
   const butchers = readButchers(url,data.region);
+  const burials = data.region === 'cz' && /\/manifest\.json$/.test(url)
+    ? fetch(url.replace(/manifest\.json$/, 'cemeteries.json')).then(r=>r.ok ? r.json() : null).catch(()=>null)
+    : null;
   const sports = data.region && /\/manifest\.json$/.test(url)
     ? fetch(url.replace(/manifest\.json$/, 'sports.json')).then(r=>r.ok ? r.json() : null).catch(()=>null)
     : null;
@@ -3314,6 +3328,7 @@ export async function loadCity(url) {
       if (butchers) restoreButchers(payload,data.region,(await butchers)?.[t.tx+'_'+t.tz]);
       if (sports && back !== 3) restoreSports(payload, (await sports)?.tiles?.[t.tx+'_'+t.tz]);
       if (poolCatalog && back !== 3) payload.pools = readPools((await poolCatalog)?.tiles?.[t.tx+'_'+t.tz]);
+      if (burials && back !== 3) restoreCemeteries(payload,(await burials)?.tiles?.[t.tx+'_'+t.tz]);
       if (data.format === 'ATC1' && (payload.tx !== t.tx || payload.tz !== t.tz))
         throw Error('Incorrect tile '+t.f);
       // Measured on a Prague tile: 6.5 MB, 55 ms to parse and 47 ms to index —

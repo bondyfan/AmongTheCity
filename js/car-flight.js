@@ -10,6 +10,7 @@ function seat(car, y) {
   car.y = car._surf = y;
   car._vy = car.air = car._sag = car._gp = car._gr = 0;
   car._heave = car._heaveV = car._wVy = car._thump = 0;
+  car._landing = null;
   car._pivot = null;
   if (car._ride) {
     car._ride.refresh = 0;
@@ -82,6 +83,25 @@ function support(car, world, level, rx, rz) {
   return mask;
 }
 
+// Impulse response of a damped spring (17 rad/s, damping ratio 0.5).
+// Peak compression at 71 ms, 16% rebound. Only the sprung body moves,
+// so the return stroke cannot launch the car or trigger another impact.
+export function settleLanding(car, dt) {
+  const spring = car._landing;
+  if (!spring) {
+    car._sag = 0;
+    return;
+  }
+  spring.age += dt;
+  const t = spring.age;
+  if (t >= .64) {
+    car._landing = null;
+    car._sag = 0;
+  } else {
+    car._sag = spring.strength * 1.94 * Math.exp(-8.5*t) * Math.sin(14.72*t);
+  }
+}
+
 export function suspension(car, surf, dt, world) {
   const y0 = car.y ?? surf;
   const reset = changedData(car, world, surf, dt);
@@ -105,7 +125,10 @@ export function suspension(car, surf, dt, world) {
   let pitch, roll, mask = 15;
   // A fixed five centimetres per tick would let the tyres chase a
   // 6 m/s drop at 120 Hz. Bound the separation speed as well.
-  const clearance = falling ? CLEARANCE : Math.min(CLEARANCE,3*dt);
+  // Keep the takeoff threshold while the gap is still widening. At
+  // 144 Hz the car can spend two rising frames within five centimetres.
+  const closing = y - y0 <= dSurf;
+  const clearance = falling && closing ? CLEARANCE : Math.min(CLEARANCE,3*dt);
   if (y > surf + clearance) {
     if (!car.air && y0-surf > .65) {
       const pivot = car._pivot ??= {level:y0};
@@ -125,19 +148,8 @@ export function suspension(car, surf, dt, world) {
     pitch = angle*car.speed/speed;
     roll = angle*(car._lat ?? 0)/speed;
   } else {
-    const impact = Math.max(0, G*dt - vy);
-    if ((car.air ?? 0) > .12 && impact > 2) {
-      car._sag = car._thump = Math.min(1,impact/9);
-    }
     const landed = car.air || car._pivot;
-    car._pivot = null;
-    car.air = 0;
     y = surf;
-    if (dt > 0) {
-      const wVy = landed ? 0 : dSurf/dt;
-      car._heaveV = (car._heaveV ?? 0) - (wVy - (car._wVy ?? wVy))*HEAVE_SOAK;
-      car._wVy = wVy;
-    }
     // A lower road seen beyond a bumper is neither a slope nor a ramp.
     const front = height(world,car.x+fx*hl,car.z+fz*hl,surf);
     const rear = height(world,car.x-fx*hl,car.z-fz*hl,surf);
@@ -145,6 +157,28 @@ export function suspension(car, surf, dt, world) {
     const left = height(world,car.x-rx*hw,car.z-rz*hw,surf);
     const edge = Math.min(front,rear,left,right) < surf-1.35;
     if (edge) mask = support(car,world,surf,rx,rz);
+    // Measure closing speed along the landing plane's normal. Don't
+    // differentiate the height jump from the old deck or reuse the
+    // takeoff ramp's wheel velocity as an upward kick on touchdown.
+    if (landed) {
+      const grade = edge ? 0 : (front-rear)/car.len;
+      const bank = edge ? 0 : (right-left)/car.wid;
+      const rise = car.speed*grade + (car._lat ?? 0)*bank;
+      car._wVy = rise;
+      const impact = (rise + .5*G*dt - vy) / Math.sqrt(1 + grade*grade + bank*bank);
+      if (car.air >= .08 && impact > 1.2) {
+        const strength = Math.min(1, impact / 8);
+        // Approximate contact at mid-step, then advance with the frame below.
+        car._landing = { strength, age: -.5*dt };
+        car._thump = strength;
+      }
+    } else if (dt > 0) {
+      const wVy = dSurf/dt;
+      car._heaveV = (car._heaveV ?? 0) - (wVy - (car._wVy ?? wVy))*HEAVE_SOAK;
+      car._wVy = wVy;
+    }
+    car._pivot = null;
+    car.air = 0;
     const climb = edge ? dSurf/Math.max(dt,.001) : (surf-rear)*car.speed/hl;
     vy = clamp(Math.abs(car.speed)<4 ? Math.min(0,climb) : climb,MAX_LAUNCH);
     pitch = edge ? (car._gp ?? 0) : Math.atan2(front-rear,car.len);
@@ -153,15 +187,16 @@ export function suspension(car, surf, dt, world) {
   if (car._ride) car._ride.support = mask;
   car._endY = car.y = y;
   car._vy = vy;
-  car._sag = Math.max(0,(car._sag ?? 0)-dt*3.5);
+  settleLanding(car, dt);
   const k = 1-Math.exp(-dt*(car.air ? 7 : 4));
   car._gp = (car._gp ?? 0) + (clamp(pitch,.7)-(car._gp ?? 0))*k;
   car._gr = (car._gr ?? 0) + (clamp(roll,.5)-(car._gr ?? 0))*k;
   // The leading wheel reaches the landing first. Limit the remaining
   // tilt to the clearance under the axle as the centre comes down.
   if (falling && (vy<0 || !car.air)) {
-    // At impact the body can dive through the remaining spring travel.
-    const gap = y-surf+.045+.11*car._sag;
+    // Allow the leading axle to compress before the other one lands.
+    // Use the impact strength, independent of the first frame's travel.
+    const gap = y-surf+.045 + (car.air ? 0 : .05*(car._landing?.strength ?? 0));
     const basePitch = car.air ? 0 : pitch, baseRoll = car.air ? 0 : roll;
     const dp = car._gp-basePitch, dr = car._gr-baseRoll;
     const reach = Math.abs(dp)*car.len*.3 + Math.abs(dr)*car.wid*.42;

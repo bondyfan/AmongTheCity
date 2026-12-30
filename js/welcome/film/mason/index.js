@@ -1,10 +1,12 @@
 import * as T from 'three';
+import { byName, freeShots } from '../cut.js';
 import { v } from './sculpt.js';
 import { locate, pier, bore } from './wall.js';
 import { hammer } from './drill.js';
 import { mason } from './worker.js';
 import { debris, START, STOP } from './debris.js';
 
+const freeCut = freeShots.find(shot => shot.name === 'mason');
 const ease = (t,a,b) => T.MathUtils.smoothstep(t,a,b);
 function frame(t, reduced, aspect, origin) {
   // Slide past the tightening gloves into the flute. When the tool
@@ -24,7 +26,11 @@ function frame(t, reduced, aspect, origin) {
   eye.sub(target).multiplyScalar(Math.max(1,width*Math.tan(half)/span)).add(target);
   return {eye, view:{eye:eye.clone().add(origin).toArray(),target:target.add(origin).toArray(),fov}};
 }
-export function createShot({ctx, root, reduced, mobile, ground}) {
+export function createShot({ctx, root, reduced, mobile, ground, extended}) {
+  // Match the sound edit at real speed, including the first chips already in flight.
+  const cut = extended && !reduced ? freeCut : byName.mason;
+  const inPoint = cut.start - byName.mason.start;
+  const duration = cut.end - cut.start;
   const stage = new T.Group();
   const site = locate(ctx,stage,ground);
   stage.name='mason-pernerka';
@@ -38,7 +44,7 @@ export function createShot({ctx, root, reduced, mobile, ground}) {
 
   function sample(t) {
     if (disposed) return;
-    t=T.MathUtils.clamp(t,0,3.7);
+    t=inPoint+T.MathUtils.clamp(t,0,duration);
     const approach = 1-ease(t,0,START), pull = ease(t,STOP,3.20);
     const lower = ease(t,3.17,3.68);
     const press = ease(t,START-.155,START)*(1-ease(t,STOP-.185,STOP-.025));

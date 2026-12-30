@@ -9,7 +9,7 @@ const { buildPernerka } = await import('../js/pernerka/world.js');
 const { createShot } = await import('../js/welcome/film/mason/index.js');
 const vec = (x,y,z) => new T.Vector3(x,y,z);
 
-function setup({mobile=false,reduced=false,site=true}={}) {
+function setup({mobile=false,reduced=false,extended=false,site=true}={}) {
   const root = new T.Group(), scene = new T.Scene();
   scene.add(root);
   root.visible=false;
@@ -18,7 +18,7 @@ function setup({mobile=false,reduced=false,site=true}={}) {
   const yard=buildPernerka();
   scene.add(yard);
   const ctx = {camera,scene,world:site ? {pernerka:{root:yard}} : {}};
-  const shot = createShot({ctx,root,mobile,reduced,ground:()=>213.5});
+  const shot = createShot({ctx,root,mobile,reduced,extended,ground:()=>213.5});
   const get = name => root.getObjectByName('mason-'+name);
   function frame(t) {
     const view=shot.sample(t);
@@ -28,6 +28,34 @@ function setup({mobile=false,reduced=false,site=true}={}) {
   }
   return {root,scene,camera,shot,get,frame};
 }
+
+test('mason: free cut starts and ends under load, with real-time rotation, dust and camera',()=>{
+  const free=setup({extended:true}), original=setup();
+  for (let i=0;i<=37;i++) {
+    const t=i/20, view=free.frame(t), ref=original.frame(t+.79);
+    for (const key of ['eye','target']) assert.ok(vec(...view[key]).distanceTo(vec(...ref[key]))<1e-8);
+    assert.ok(Math.abs(view.fov-ref.fov)<1e-8);
+    const bit=free.get('bit');
+    assert.ok(bit.getWorldPosition(vec()).x>free.get('pernerka').position.x);
+    assert.ok(Math.abs(bit.rotation.x-original.get('bit').rotation.x)<1e-8);
+    assert.ok(free.get('hole').visible && free.get('chips').visible && free.get('dust').visible);
+  }
+  assert.deepEqual(free.frame(3.7),free.frame(1.85));
+  assert.deepEqual(free.frame(-.1),free.frame(0));
+  free.shot.dispose();
+  original.shot.dispose();
+});
+
+test('mason: reduced motion retains the approach and withdrawal even with the opening flag',()=>{
+  const {frame,get,shot}=setup({extended:true,reduced:true});
+  const first=frame(0);
+  assert.ok(!get('hole').visible);
+  frame(2.64);
+  assert.ok(get('chips').visible);
+  assert.deepEqual(frame(3.7),first);
+  assert.ok(get('hole').visible && !get('chips').visible && !get('dust').visible);
+  shot.dispose();
+});
 
 test('mason: working deck, actual bit contact, recoil and withdrawal before inspection',()=>{
   const {root,get,frame,shot,camera,scene}=setup();

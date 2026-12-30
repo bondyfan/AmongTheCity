@@ -13,6 +13,7 @@
 import { worldT } from './worldclock.js';
 import { hourAt, isWeekend, trafficWeekK } from './dayrhythm.js';
 import { Buses } from './buses.js';
+import { BusPassengers } from './transit/passengers.js';
 import { KerbParking, KERB_INTRUDES } from './kerbparking.js';
 import { SITE } from './crowdsites.js';
 import { TransitDress } from './transitdress.js';
@@ -46,7 +47,12 @@ export function wireCityLife({ city, traffic, peds, vehicles = null, world = nul
   // js/realtransit.js): trips are traffic schedules, the crowd reads the
   // timetable and the doors
   const buses = traffic ? new Buses(city, traffic) : null;
-  if (buses && peds) {
+  const passengers = buses && peds?.sites && peds.scene ? new BusPassengers(buses, peds, world) : null;
+  if (passengers) {
+    peds.busPassengers = passengers;
+    traffic.busPassengers = passengers;
+  }
+  else if (buses && peds) {
     peds.busEta = (x, z, t) => buses.eta(x, z, t);
     peds.busAt = (x, z) => buses.standingAt(x, z);
     peds.busNear = (x, z) => buses.approaching(x, z);
@@ -97,9 +103,10 @@ export function wireCityLife({ city, traffic, peds, vehicles = null, world = nul
   if (trams) trams.wait = tramWait;
   if (trams && typeof window !== 'undefined') window.trams = trams;     // for checks in the console
   return {
-    buses, kerb, dress, names, masts, trams, tramWait,
+    buses, passengers, kerb, dress, names, masts, trams, tramWait,
     update(dt, pos, t01) {
       buses?.update(dt, pos);
+      passengers?.update(dt, pos);
       trams?.update(dt, pos, t01);
       tramWait?.update(pos);
       tramStops?.update(dt, pos);

@@ -99,9 +99,11 @@ import { seatAnchor as jetSeatAnchor } from './aircraft.js';
 import { SIT_DROP, seatX } from './seating.js';
 import { launchBody, stepBody, feetFor } from './ejection.js';
 import { collapse } from './player-death.js';
-import { entryDoor, entryStep, entryCancel, exitStep, doorStep } from './carentry.js';
-import { setDoor, setDriver, setPassenger } from './cardoor.js';
+import { entryDoor, entryStep, entryCancel, exitStep, doorStep, exitDoorPose, canStandAtDoor } from './carentry.js';
+import { trackExit, followDoor, jumpClear, runOut, rollPose } from './car-exit.js';
+import { DOOR_MAX, setDoor, setDriver, setPassenger } from './cardoor.js';
 import { leap, vaultStep, airStep } from './leap.js';
+import { canCover, leaveCover, moveInCover, finishCoverStep } from './player-cover.js';
 import { getUpPose, snapshot, surrenderPose } from './bodymoves.js';
 import { planRound, makeRoute, hullPushOut, hullContains, hullReach } from './carhull.js';
 import { sameLevel } from './levelsep.js';
@@ -240,7 +242,7 @@ export class Player {
     return c;
   }
   canReskin() {
-    return !this.bike && !this.inCar && !this.boarding && !this.exiting && !this.ragdoll && !this.doorAnim && !this.vault && !this.held && this.grounded;
+    return !this.transitRide && !this.bike && !this.inCar && !this.boarding && !this.exiting && !this.ragdoll && !this.doorAnim && !this.vault && !this.held && this.grounded;
   }
 
   constructor(scene, x, z, heading, uid = localUid(), jacketIdx = null) {
@@ -275,6 +277,8 @@ export class Player {
     this.aimLock = false;    // heading follows camYaw, the stick strafes
     this.combatPose = null;  // fn(dt), applied AFTER the walk every frame
     this.kickPlant = false;
+    this.cover = null;
+    this.coverTrigger = false;
     this.inCar = null;       // vehicle object (car or heli) or null — SEATED
     this.seat = 0;           // which veh.seats slot we occupy while inCar
     this.boarding = null;    // { veh, seat, phase:'walk'|'slide', t, … } or null
@@ -299,10 +303,10 @@ export class Player {
     scene.add(this.mesh);
   }
 
-  update(dt, { input, camYaw, world }) {
+  update(dt, { input, camYaw, world, waterPlay, armed = false }) {
     this._world = world;
-    // a door pulled shut behind us runs on its own clock, whatever comes next
-    if (this.doorAnim) doorStep(this, dt);
+    if (this.cover && !canCover(this)) leaveCover(this,input);
+    if (this.doorAnim) doorStep(this, dt, input);
     if (this.ragdoll) { this._ragStep(dt, world); return; }
     if (this.vault) { vaultStep(this, dt); return; }
     if (this.exiting) { this._exitStep(dt); return; }
@@ -319,6 +323,8 @@ export class Player {
       return;
     }
     if (this.boarding) { this._boardStep(dt, world); return; }
+    // The transit passenger follows the live cabin after traffic has moved.
+    if (this.transitRide) return;
     if (this.inCar) {
       // seated: the MESH rides the vehicle (parented), but pos/heading mirror
       // it so the streamer, minimap and the exit math keep one source of truth
@@ -346,6 +352,7 @@ export class Player {
     if (input.touch?.jump) input.touch.jump = false;
     if (space && !this._spaceWas && this.grounded && this.landT < 0) {
       this._spaceWas = true;
+      leaveCover(this,input);
       if (leap(this, world) === 'vault') return;
     }
     this._spaceWas = space;
@@ -361,8 +368,9 @@ export class Player {
     let wx = fX * -mz + rX * mx, wz = fZ * -mz + rZ * mx;
     // The last step up to a carcass uses the regular collision and floor solver.
     if (load?.plant) { wx = load.dx; wz = load.dz; }
+    const covered = this.cover && moveInCover(this,world,dt,wx,wz,input);
     const wl = Math.hypot(wx, wz);
-    const moving = wl > 1e-3;
+    const moving = !covered && wl > 1e-3;
     if (moving) { wx /= wl; wz /= wl; this._dirX = wx; this._dirZ = wz; }
 
     // --- speed: snap accel toward jog/sprint, same rate braking to a stop ---
@@ -371,21 +379,24 @@ export class Player {
     // result being clamped afterwards, so there is still exactly ONE target
     // speed feeding the accel ramp below and entering or leaving aim is a
     // deceleration through the normal path, never a discontinuity.
-    const shift = !this.aimLock && !load
+    const shift = !covered && !this.aimLock && !load
       && (input.keys.has('ShiftLeft') || input.keys.has('ShiftRight'));
     const pace = this._pace(dt, shift, moving);
     const top = load ? load.pace : this.aimLock ? AIM_SPEED : pace;
-    const wade = moving && this.grounded ? world.mappedWetlands?.speed(this.pos.x,this.pos.z,this.y) : null;
+    const wade = moving && this.grounded
+      ? waterPlay?.brookSpeed ?? world.mappedWetlands?.speed(this.pos.x,this.pos.z,this.y) : null;
     const target = moving ? top * Math.min(1, wl) * (wade ?? 1) : 0;
     const dv = WALK.accel * dt;
     // Keep the planted foot fixed through the downstroke and recovery.
-    this.speed = load?.plant ? target : this.kickPlant ? 0 : this.speed < target
+    if (!covered) this.speed = load?.plant ? target : this.kickPlant ? 0 : this.speed < target
       ? Math.min(target, this.speed + dv)
       : Math.max(target, this.speed - dv);
 
     // --- heading: the camera's bearing while aiming, else eased toward the
     //     move direction, shortest way around ---
-    if (this.aimLock) {
+    if (covered && !armed) {
+      this.heading = Math.atan2(this.cover.nx,this.cover.nz);
+    } else if (this.aimLock || covered) {
       // SNAPPED, not eased — the header argues this at length: an eased
       // heading and main.js's auto-follow are two controllers chasing each
       // other's output, and equality here makes the auto-follow term exactly
@@ -431,10 +442,14 @@ export class Player {
     // supportY answers "highest surface at or below where I could step", so
     // the three cases fall out of one query: it is above me but within a step
     // (climb), it is right under me (stand), or it is further down (fall).
-    const support = world.supportY(this.pos.x, this.pos.z, this.y + INTERIOR.stepUp);
-    // Keep feet on the continuous stair slope even at a run.
+    let support = world.supportY(this.pos.x, this.pos.z, this.y + INTERIOR.stepUp);
+    if (waterPlay && this.vy <= 0 && (!this.grounded || support > this.y + .04)) {
+      support = waterPlay.fallFloor(this.pos.x, this.pos.z, support);
+    }
+    // Follow the drawn slope down to the last submerged bank triangle.
     if (this.grounded && this.vy === 0 && Math.abs(support-this.y) <= INTERIOR.stepUp &&
-        world.clubs?.stairs(this.pos.x, this.pos.z, this.y)) this.y = support;
+        (world.clubs?.stairs(this.pos.x, this.pos.z, this.y) ||
+          (waterPlay && support<this.y-.04 && support===world.wetlandBank?.heightAt(this.pos.x,this.pos.z)))) this.y = support;
     // (a body on its way UP is doing neither of the first two: it left the
     // ground on purpose, and the ground may not take it back until it falls)
     if (this.vy <= 0 && support > this.y + 0.002 && support <= this.y + INTERIOR.stepUp) {
@@ -449,6 +464,7 @@ export class Player {
       else this.grounded = false;
     }
 
+    if (covered) finishCoverStep(this,world,dt,input,armed);
     // --- place + animate ---
     this.mesh.position.set(this.pos.x, this.y, this.pos.z);
     this.mesh.rotation.y = this.heading;
@@ -460,9 +476,10 @@ export class Player {
     // The air and the landing go over the stride (js/leap.js): a knee driven
     // up and the arms thrown, then the knees taking the ground.
     if (!this.grounded || !wasGrounded || this.landT >= 0) airStep(this, dt, wasGrounded, fell);
+    if (this.doorAnim?.outside) exitDoorPose(this);
     // Apply combat last so the stride cannot overwrite an arm or the
     // planted leg of a kick. Only the on-foot path reaches this line.
-    this.combatPose?.(dt);
+    if (!this.cover) this.combatPose?.(dt);
   }
 
   // ---- the three paces ----------------------------------------------------
@@ -494,10 +511,11 @@ export class Player {
   // game.heli here; onCancel() — vehicle vanished / flew off mid-walk }.
   // Returns false when already busy or the seat is taken.
   boardVehicle(veh, seat = 0, cbs = null) {
-    if (this.inCar || this.boarding || this.exiting || veh.damage >= 1) return false;
+    if (this.transitRide || this.inCar || this.boarding || this.exiting || veh.damage >= 1) return false;
     if (isHeli(veh) && (!skidsDown(veh) || (veh.proxy ? seat !== 1 || !cbs?.request : seat !== 0))) return false;
     veh.seats ??= [];                    // the occupancy registry, born here
     if (veh.seats[seat]) return false;   // somebody (maybe remote) got it first
+    leaveCover(this);
     veh.seats[seat] = this;
     // You need both hands for a door handle. Dropped HERE rather than in
     // _finishBoard because the jog to the door is walking too, and a body that
@@ -730,8 +748,16 @@ export class Player {
     if (this.doorAnim?.veh === veh) this.doorAnim = null;   // stepping out again before it shut
     if (this.seat === 0 && door) setDriver(veh, null);      // the seat is empty from here on
     else if (this.seat === 1 && !isHeli(veh)) setPassenger(veh, null);
-    const ox = Math.sign(a.x || -1) * ((veh.wid ?? 1.62) / 2 + (door ? 0.78 : 0.9));
-    const t = { x: veh.x + ox * ch + a.z * sh, z: veh.z - ox * sh + a.z * ch };
+    let ox = Math.sign(a.x || -1) * ((veh.wid ?? 1.62) / 2 + (door ? 0.78 : 0.9)), oz = a.z;
+    // Stand just behind the open edge so the closing arc clears the hips.
+    // Check this point against the same walls, hulls and ground as any exit.
+    if (canStandAtDoor(veh, door, cbs?.voluntary)) {
+      const length = door.zB - door.zF;
+      const side = Math.max(Math.abs(ox) - door.hingeX, length * Math.sin(DOOR_MAX) - .08);
+      ox = door.side * (door.hingeX + side);
+      oz = Math.max(oz, door.zF + Math.sqrt(Math.max(0, (length + .24) ** 2 - side ** 2)));
+    }
+    const t = { x: veh.x + ox * ch + oz * sh, z: veh.z - ox * sh + oz * ch };
     let ty = vy;
     if (world && isHeli(veh)) {
       const landing = heliExit(world, veh, ox, vy);
@@ -765,6 +791,7 @@ export class Player {
       fx: veh.x + a.x * ch + a.z * sh, fy: vy + a.y - SIT_DROP,
       fz: veh.z - a.x * sh + a.z * ch,
       tx: t.x, ty, tz: t.z, ...(cbs ?? {}) };
+    if (cbs?.voluntary && !isHeli(veh) && !isJet(veh)) trackExit(this.exiting, a);
     this.heading = h;
     this.speed = 0;
     this._dirX = -Math.sin(h); this._dirZ = -Math.cos(h);
@@ -776,14 +803,24 @@ export class Player {
 
   _exitStep(dt) {
     const x = this.exiting;
+    if (x.ride) {
+      const rate=followDoor(x,this._world);
+      if (x.door) dt*=rate;
+    }
     if (x.door) {
-      if (!x.veh.mesh?.parent) x.door = null;            // the car went: just stand up
+      if (!x.veh.mesh?.parent) {
+        x.door=null; x.t=0;
+        x.fx=this.pos.x; x.fy=this.y; x.fz=this.pos.z;
+      }
       else {
-        if (!exitStep(this, x, dt)) return;
+        const done=exitStep(this, x, dt);
+        if (x.ride && jumpClear(this,x)) return;
+        if (!done) return;
         this.exiting = null;
         this.y = x.ty; this.vy = 0; this.grounded = true;
         this.mesh.position.y = x.ty;
         this._dirX = -Math.sin(this.heading); this._dirZ = -Math.cos(this.heading);
+        if (x.ride) runOut(this,x);
         this._stand();
         x.onOut?.();
         return;
@@ -797,11 +834,16 @@ export class Player {
     this.pos.x = px; this.pos.z = pz; this.y = py;
     this.mesh.position.set(px, py, pz);
     this._sit(1 - k, isHeli(x.veh) && x.seat === 1 ? .52 : 1);
+    if (x.ride) {
+      x.stepProgress=k;
+      if (jumpClear(this,x)) return;
+    }
     if (x.t >= EXIT_T) {
       this.exiting = null;
       this.y = x.ty; this.vy = 0; this.grounded = true;
       this.mesh.position.y = x.ty;
       this._stand();                     // limbs relaxed the instant we land
+      if (x.ride) runOut(this,x);
       x.onOut?.();
     }
   }
@@ -839,6 +881,7 @@ export class Player {
     const st = this.ragdoll;
     if (st.stepFall) return st.stepFall(dt);
     const going = stepBody(st, dt, world, st.onHit);
+    if (st.exit && st.phase!=='rise' && !st.settled) rollPose(this._cit.parts,st,dt);
     this._ragPlace();
     // Let each limb settle against the slope once a fatal ejection has
     // spent its momentum. Keep a body supported on a bonnet on the metal.
@@ -864,6 +907,7 @@ export class Player {
    */
   tumble(vx, vz, up = 2.2, cbs = null) {
     if (this.ragdoll) return false;
+    leaveCover(this);
     const veh = this.inCar;
     if (veh?.seats?.[this.seat] === this) veh.seats[this.seat] = null;
     this.inCar = null; this.boarding = null; this.exiting = null; this.vault = null;
@@ -884,8 +928,10 @@ export class Player {
   }
 
   die(world) {
+    leaveCover(this);
     const vehicle = this.inCar;
     this.cancelBoarding();
+    if (this.exiting?.door) setDoor(this.exiting.veh, this.exiting.seat, 0);
     this.exiting = this.vault = this.held = null;
     if (vehicle) this.setInCar(null);
     this._dropDoor();
@@ -965,6 +1011,7 @@ export class Player {
   // game's E key goes through boardVehicle()/beginExit() instead.
   setInCar(car) {
     if (car) {
+      leaveCover(this);
       this.aimLock = false;              // same reason as boardVehicle()
       car.seats ??= [];
       if (!car.seats[0]) car.seats[0] = this;

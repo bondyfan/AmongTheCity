@@ -26,29 +26,33 @@ export function run(keys, t) {
   };
 }
 
+// The western approach bends away from the junction. These are local coordinates on
+// tile 0_-1, including the lateral velocity along that bend. The leading
+// car brakes from 43 m/s to the tyre limit of the 12.2 m corner.
 const approach = [
-  [0, -97, 1.38, 23.8, .8],
-  [1.32, -65.2, 2.48, 24.2, -.55],
-  [2.55, -36.1, .52, 22.8, -1.73],
-  [4.1, -10.8, -1.2, 10.4, 0],
+  [0, -145.6, -1.95, 43, 6.1],
+  [1.32, -90.6, 2.45, 39.3, -.31],
+  [2.55, -46.9, .18, 30.8, -2.04],
+  [4.12, -12.85, -1.85, 12.688, 0],
 ];
-const radius = 10.4, exit = 4.1 + Math.PI/2;
+const radius = 12.2, omega = 1.04, exit = 4.12 + Math.PI/(2*omega);
 const straight = [
-  [exit, -.4, 9.2, 0, radius],
-  [7.6, -2.63, 37, -.16, 18.3],
-  [10.2, -1.68, 96, -.2, 26.4],
+  [exit, -.65, 10.35, 0, radius*omega],
+  [7.6, -2.28, 44.9, -.1, 22.7],
+  [9.5, -1.68, 96.1, .41, 31.3],
+  [10.2, -.36, 119.2, 4.2, 34.2],
 ];
 function getaway(t) {
-  const arc = t - 4.1, s = Math.sin(arc), c = Math.cos(arc);
-  const p = t < 4.1 ? run(approach,t) : t > exit ? run(straight,t) : {
-    x: -10.8 + radius*s, z: 9.2 - radius*c, vx: radius*c, vz: radius*s,
+  const arc = (t - 4.12)*omega, s = Math.sin(arc), c = Math.cos(arc);
+  const p = t < 4.12 ? run(approach,t) : t > exit ? run(straight,t) : {
+    x: -12.85 + radius*s, z: 10.35 - radius*c, vx: radius*omega*c, vz: radius*omega*s,
   };
   // Flick left to load the outside tyres. The body then points well into
   // the exit while the rear axle is still sliding across the approach.
   const slide = ease(t,3.8,4.64) - ease(t,4.91,5.83);
   p.slip = .56*slide - .073*(ease(t,3.39,3.67)-ease(t,3.67,3.95))
     - .09*(ease(t,5.65,5.97)-ease(t,5.97,6.52));
-  p.brake = t > 2.48 && t < 4.29;
+  p.brake = t > 1.46 && t < 4.29;
   p.skid = .93*slide;
   return p;
 }
@@ -57,30 +61,32 @@ function getaway(t) {
 // identical estates. In mass-normalised units I/m has dimensions of m².
 // The front right push rail of the following unit hits behind the B pillar.
 const angle = 1.36, along = Math.cos(angle), across = Math.sin(angle);
-const first = { x: -.68, z: -.52, vx: 3.7, vz: 4.35, yaw: angle };
-const armA = .74, armB = -.46;
+const first = { x: -.68, z: -.52, vx: 4.6, vz: 4.4, yaw: angle };
+// A hit too far aft rotates the first nose back into the second patrol.
+// Both the impulse and the local dent use this distance behind the centre.
+const armA = .4, armB = -.46;
 export const contact = {
+  rear: armA,
   x: first.x - armA*along - .91*across,
   z: first.z - armA*across + .91*along,
 };
 const second = {
   x: contact.x - 2.26*across + armB*along, z: contact.z + 2.26*along + armB*across,
-  vx: 16.8, vz: -3.5, yaw: angle - Math.PI/2,
+  vx: 24.5, vz: -3.15, yaw: angle - Math.PI/2,
 };
 const catchUp = [
-  [0, -109, 2.58, 21.65, -.37],
-  [1.72, -71.5, -.48, 21.95, -.94],
-  [2.75, -49, .15, 22.1, 1.67],
-  [4, -22.85, -1.15, 18.6, -2.7],
-  [5.05, -7.41, -2.57, 10.65, -.32],
+  [0, -163, -2.86, 41.5, 5.65],
+  [1.7, -95.4, -.95, 37.8, -.76],
+  [3.2, -46.6, .86, 27.1, .27],
+  [4.55, -17.3, -1.86, 16.9, -1.84],
+  [5.25, -7.3, -2.57, 11.6, .18],
   [HIT, first.x, first.z, first.vx, first.vz],
 ];
 const lateBrake = [
-  [0, -123.3, -.64, 20.25, .6],
-  [1.88, -85.25, 2.37, 20.65, .35],
-  [3.28, -56.45, .55, 20.38, -.41],
-  [4.6, -30, 1.75, 20, -.42],
-  [5.35, -15.68, .68, 18.72, -2.5],
+  [0, -183.5, -9.32, 38.7, 7.72],
+  [1.9, -114.1, 1.58, 34.2, 1.38],
+  [3.7, -59, 2.71, 27.6, -.25],
+  [5.25, -21.8, 1.68, 23.9, -1.05],
   [HIT, second.x, second.z, second.vx, second.vz],
 ];
 // The slip envelope is flat at the hit. Differentiate the last approach
@@ -96,7 +102,7 @@ second.spin = spinAtHit(lateBrake);
 const inertia = (4.69**2 + 1.83**2) / 12;
 const closing = (second.vx-first.vx)*across - (second.vz-first.vz)*along
   + second.spin*armB - first.spin*armA;
-const impulse = 1.29 * closing / (2 + (armA**2 + armB**2) / inertia);
+const impulse = 1.38 * closing / (2 + (armA**2 + armB**2) / inertia);
 
 function spinOut(car, arm, push, friction, duration) {
   const vx = car.vx + push*across, vz = car.vz - push*along;
@@ -112,15 +118,15 @@ function spinOut(car, arm, push, friction, duration) {
     };
   };
 }
-const thrown = spinOut(first,armA,impulse,7.85,1.35);
-const following = spinOut(second,armB,-impulse,9.25,1.2);
+const thrown = spinOut(first,armA,impulse,10,1.4);
+const following = spinOut(second,armB,-impulse,9.85,1.39);
 function patrol(t, lead) {
   if (t >= HIT) return (lead ? thrown : following)(t-HIT);
   const p = run(lead ? catchUp : lateBrake,t);
   const end = lead ? first : second;
   const slip = end.yaw - Math.atan2(end.vz,end.vx);
   p.slip = slip*ease(t,5.1,HIT);
-  p.brake = t > (lead ? 3.21 : 5.19);
+  p.brake = t > (lead ? 1.79 : 5.36);
   p.skid = lead ? .24*ease(t,4.22,4.93) + .66*ease(t,5.11,HIT) : .59*ease(t,5.45,HIT);
   return p;
 }
@@ -128,22 +134,22 @@ function patrol(t, lead) {
 // The last driver drops back on the brakes and takes the inside line
 // behind the rotating pair. Leave room for the rear offside wheel.
 const inside = [
-  [0, -139.6, 1, 20.8, .65],
-  [2, -96, .12, 22.5, -1.09],
-  [3.58, -62.66, -1.28, 21, .22],
-  [4.93, -34.42, 1.87, 19.1, 1.58],
-  [6, -17.4, 1.58, 13.05, -.68],
-  [6.68, -10.15, 1.53, 8.4, .58],
-  [7.4, -4.74, 4.05, 5.86, 5.99],
-  [8.14, -2.35, 9.74, .66, 8.88],
-  [9.18, -2.6, 21.32, -.4, 13.79],
-  [10.2, -2.19, 37.5, .76, 17.76],
+  [0, -201.7, -12.73, 40, 11.2],
+  [1.9, -130.4, -1.78, 34.4, 2.41],
+  [3.7, -74, -1.28, 29, .22],
+  [5.1, -37.5, 1.63, 23.8, 1.58],
+  [HIT, -19.3, 1.8, 16.3, -.52],
+  [6.68, -9.66, 1.28, 12.1, .6],
+  [7.3, -3.18, 3.94, 6.9, 7.69],
+  [7.98, -1.13, 10.96, .09, 12.1],
+  [9.18, -2.38, 29.8, -.16, 18.8],
+  [10.2, -2.03, 51.8, .83, 24.5],
 ];
 function dodge(t) {
   const p = run(inside,t);
-  p.brake = t > 4.78 && t < 6.77;
-  p.slip = .094 * (ease(t,6.33,7.14)-ease(t,7.34,8.17));
-  p.skid = .34 * (ease(t,5.84,6.65)-ease(t,6.84,7.55));
+  p.brake = t > 4.18 && t < 6.85;
+  p.slip = .135 * (ease(t,6.21,7.06)-ease(t,7.25,7.98));
+  p.skid = .41 * (ease(t,5.84,6.65)-ease(t,6.84,7.55));
   return p;
 }
 

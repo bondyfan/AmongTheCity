@@ -35,9 +35,10 @@ const _o = { interior: true, yLo: 0, yHi: 0, aboveY: 0 };
 
 // how far the world pushes a probe of radius r standing at (x, z), asked for
 // the band y0..y1 of the body
-function pushed(world, x, z, r, y0, y1) {
+function pushed(world, x, z, r, y0, y1, ignoreVehicle) {
   _q.x = x; _q.z = z;
   _o.yLo = y0; _o.yHi = y1; _o.aboveY = y0;
+  _o.ignoreVehicle = ignoreVehicle;
   world.collide(_q, r, _o);
   return Math.hypot(_q.x - x, _q.z - z);
 }
@@ -66,7 +67,7 @@ export function findVault(p, world) {
   const fx = -Math.sin(p.heading), fz = -Math.cos(p.heading), y = p.y;
   const nx = p.pos.x + fx * PROBE, nz = p.pos.z + fz * PROBE;
   if (pushed(world, nx, nz, 0.2, y + 0.30, y + 0.95) < 0.04) return null;   // nothing there
-  let top = y + 0.9;
+  let top = y + 0.9, head = y + 1.9;
   const car = carAt(world, nx, nz, _car, y);
   if (car) {
     // over the bonnet only: forward of the windscreen (about a sixth of the
@@ -74,7 +75,9 @@ export function findVault(p, world) {
     if (!(_car.lz < -car.len * 0.16) || car.kind === 'van' || car.kind === 'truck' || car.kind === 'bus') return null;
     top = (car.y ?? y) + BONNET_Y;
   } else {
-    if (pushed(world, nx, nz, 0.2, y + 1.40, y + 1.90) >= 0.04) return null;   // a wall, not a thing
+    const model = world.interiors?.modelAt?.(nx,nz);
+    if (model?.windowCeiling) head = Math.min(head, model.windowCeiling(nx,nz,y));
+    if (pushed(world, nx, nz, .2, head-.5, head) >= .04) return null;
     const t = world.supportY(nx, nz, y + 1.4);
     if (t > y + 0.25) top = t;
   }
@@ -83,6 +86,11 @@ export function findVault(p, world) {
     if (pushed(world, x, z, WALK.radius * 0.9, y + INTERIOR.stepUp - 0.06, y + INTERIOR.headroom) > 0.03) continue;
     const sup = world.supportY(x, z, y + INTERIOR.stepUp + 0.3);
     if (sup > y + 0.6 || sup < y - 2.2) continue;
+    // A recessed pane may be behind the sill probe, or behind a bonnet.
+    // Check the whole route before handing it to the fixed vault animation.
+    if (world.interiors) for (let t = .16; t < d; t += .16) {
+      if (pushed(world, p.pos.x + fx*t, p.pos.z + fz*t, .2, head-.5, head, car) > .01) return null;
+    }
     return { tx: x, tz: z, ty: sup, top, dist: d };
   }
   return null;

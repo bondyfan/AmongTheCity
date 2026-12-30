@@ -93,14 +93,8 @@ import { CENTRE_BASE, centreDepartures, centreEntry } from './traffic-centres.js
 //     bit-identical; Chrome vs Safari can in principle differ by an ULP, which
 //     only becomes visible if a car arrives at a stop line within 1e-12 s of
 //     the amber-to-red boundary.
-//   · Junction PHASE is now order-independent (hashed from the cluster's
-//     lexicographically smallest quantised signal point, not from whichever
-//     point happened to arrive first). Junction MEMBERSHIP still is not: if
-//     tiles arrive in a different order, two clients can in principle cluster
-//     a borderline pair of poles differently. Real OSM signals ship in the
-//     same tile as the roads they govern and _growSignals runs before
-//     _synthSignals within one addTile, so this is confined to junctions that
-//     straddle a tile border AND have arms in both tiles.
+//   · A controller gets its phase from its first canonical stop line.
+//     A tile arriving at the seam re-resolves the approaches.
 //   · A car materialises where the schedule says, which can be 40 m in front
 //     of you. v7 refused to spawn within SPAWN_MIN; a shared world cannot,
 //     because "near me" is not a shared fact. TRIP_T is deliberately long to
@@ -291,7 +285,7 @@ import * as THREE from 'three';
 import { syncPatrolHalo } from './patrol-halo.js';
 import { giveWay, refugeOffset, refugeRoom, steerRefuge } from './emergency-lane.js';
 import { beaconPeriod, czechPatrol, patrolPulse } from './patrol-beacons.js';
-import { TRAFFIC, CAR_COLORS, CHUNK } from './config.js';
+import { TRAFFIC, CAR_COLORS, CHUNK, DAY_LENGTH } from './config.js';
 import { bridgeDeckHeight, distPointToSegment, roadGradeY, junctionsIn, clustersIn, junctionHull, clusterHull, pointInPolygon } from './geo.js';
 import { deckSlope, surfaceLift } from './roadpose.js';
 import { sameLevel } from './levelsep.js';
@@ -308,10 +302,11 @@ import { LOOK_FLEET } from './carlook.js';
 import { patrolOctavia } from './patrol-octavia.js';
 import { CAR as CAR_CFG } from './config.js';
 import { AI, cornerR, stanley, pedal, pedalFor, kinStep, ramImpulse } from './aidriver.js';
-import { laneAt, laneFoot, lanePt, projectArc, curveCap } from './ailane.js';
+import { laneAt, laneFoot, lanePt, projectArc, curveCap, trafficCorners } from './ailane.js';
 import * as MW from './mwtraffic.js';
 import { townKind } from './traffic-models.js';
-import { laneTick, laneOffset, blinkOf, bodyLane, bodyAdopt } from './mwlanes.js';
+import { cityStreet, cityPace, nightPace, lateNight, hornDelay, impatientBehind, CITY_MAX, NIGHT_LOOK } from './traffic-drivers.js';
+import { laneTick, laneOffset, blinkOf, bodyLane, bodyAdopt, motorwayRefuge } from './mwlanes.js';
 import { horn } from './audio.js';   // safe headless — no-ops without an AudioContext
 import { worldT } from './worldclock.js';
 import { flatDrag } from './flat-tyres.js';
@@ -320,18 +315,21 @@ import { forgetParts, rememberParts, recallParts, driverLost } from './shot-car.
 import { addTarget, approachRoom, passSpeed, passFoot, passYieldGap } from './traffic-pass.js';
 import { hearGunfire, witnessHit, reaction, wreckAhead, guardPedestrians } from './traffic-gunfire.js';
 import { turnSignal } from './traffic-turn.js';
-import { occupied, holdIfBlocked, makeRoom } from './traffic-clearance.js';
+import { occupied, holdIfBlocked, makeRoom, backStep } from './traffic-clearance.js';
+import { noteBlock, driveMeeting, cancelMeeting, backedUp, reserveBehind } from './traffic-deadlock.js';
 import { bridgeContact } from './bridge-rail-contact.js';
 import { SEMI_LEN, SEMI_WID } from './semitrailer.js';
 import { followCar } from './streetroom.js';
 import { nearAny, Trail, roomFocus } from './roomview.js';
-import { laneSide } from './regions.js';
+import { laneSide, region } from './regions.js';
 // +1 keep right (Czechia), -1 keep left (Mahé). js/ailane.js mirrors every
 // lane it draws; the few places below that place a car or judge a side by
 // hand multiply by this too, so the whole system is the Czech one mirrored.
 const SIDE = laneSide();
-const MAHE = SIDE < 0;
+const MAHE = SIDE < 0, CZECH = !!region().czech;
 import { SignalBatch } from './signalbatch.js';
+import { SignalPlan, signalBucket } from './signal-plan.js';
+import { SIGNAL_BUFFER } from './roadlaw.js';
 
 // AI-local tuning (config.js owns the player-facing numbers)
 const ACCEL = 4.0;            // gentle m/s² — commuters, not street racers
@@ -447,9 +445,8 @@ const POLE_BACK = [0, 3, 6, 10, 15, 21], POLE_OUT = [0.7, 1.6, 2.8, 4.2];
 const CUL_MAX = 500;          // m of dead end beyond which a street is not a cul-de-sac to its traffic
 const END_ROLL = 15;          // m from the end of its trip a watched car is let off the schedule (enough never to brake for it)
 
-// per-driver speed factor: desire = edge limit × vK. 0.72 is the pensioner in
-// the fabia, 1.18 the sales rep late for Hradec — on a 50 street that spread
-// is a genuine 36..59 km/h, on a rural 90 it's 65..106
+// Base factor for ordinary roads. On city streets the same underlying draw
+// sets a passenger car's pace and its inclination to speed at night.
 const VK_MIN = 0.72, VK_VAR = 0.46;
 
 // ---- horn tuning ----
@@ -467,30 +464,12 @@ const HONK_R = 190;           // m — how far away a car may still decide to ho
                               // audio.js fades the last of it out at 220 m.
 
 // ---- traffic-light tuning ----
-const SIG_CLUSTER = 30;       // signal points within 30 m share one junction controller
-const SIG_EDGE_R = 30;        // edges ENDING this close to a junction center are governed
-const SIG_MIN_EDGE = 14;      // shorter edges live INSIDE the junction box (dual-carriageway
-                              // stubs) — governing them would stop cars mid-crossing
 const SIG_GREEN = 11, SIG_AMBER = 1.5;
 const SIG_CYCLE = 2 * (SIG_GREEN + SIG_AMBER);  // 25 s: green+amber per phase, alternating
-const SIG_STOP = 5;           // cars hold this many meters short of the junction node
 const SIG_CULL = 0.5;         // s between pole visibility passes (_cullSignals)
 const SIG_VIS2 = 800 * 800;   // pole meshes render within 800 m of the player (frustum
                               // culling handles the rest; a region's worth of poles never
                               // all draw at once)
-// ---- synthesized signals: where lights OUGHT to stand but OSM is silent ----
-// Which crossings EARN synthesized lights. Both buckets track main-class arms
-// (tertiary included — a primary × tertiary junction is signalized in any real
-// town), but at least ONE of the crossing roads must be primary/secondary:
-// tertiary × tertiary lit up 80 junctions in view at the spawn alone, which
-// both gridlocked the traffic on permanent red waves and put ~1200 pole meshes
-// into the scene (measured: 12 fps). Pardubice signalizes its arterials, not
-// every pair of sběrné komunikace.
-const SIG_CLASS = /^(trunk|primary|secondary|tertiary)$/;
-const SIG_MAJOR = /^(trunk|primary|secondary)$/;     // one of these must be present
-const SYNTH_CLEAR = 45;       // an existing controller this close owns the crossing already
-const SYNTH_BACK = 12;        // fabricated stop-line points stand this far up each approach
-
 // ==== v8: the shared population ==========================================
 // CELL is the unit the world's traffic is DEFINED on. 256 m rather than the
 // streaming CHUNK (120 m) for two reasons: a 120 m square of a Czech town
@@ -862,15 +841,7 @@ function cmpEdge(a, b) {
 }
 
 // ---- spatial hash: what made Prague loadable at all -----------------------
-// Four passes here used to answer "what is near this point?" by scanning every
-// junction or every edge. That is honest bookkeeping for Pardubice — 2 000 roads
-// and 40 controllers — and quadratic death for a world that reaches Prague: one
-// central tile alone carries 18 000 roads, so binding its ~40 000 edges against
-// a few thousand controllers is hundreds of millions of distance tests per tile,
-// and the tab simply stops. Every one of those queries has a radius of at most
-// SYNTH_CLEAR (45 m), so a 64 m bucket grid answers all of them from the 3×3
-// neighbourhood of the query point — with a cell that big, nothing within 45 m
-// can be further than one cell away.
+// Signal observations, kerb placement and walking queries fit in a 3x3 neighbourhood.
 const GRID = 64;
 class Buckets {
   constructor() { this.m = new Map(); }
@@ -1052,6 +1023,12 @@ export function stitchWays(ways) {
   return out;
 }
 
+// Keep long combinations on through roads when the graph offers a choice.
+// One-way ramps may be narrower than a two-way road.
+function freightRoad(e) {
+  return roadRank(e.road) >= 5 && e.road.w >= (e.oneway ? 4.5 : 6.5);
+}
+
 const _trailPt = { x: 0, z: 0 };
 // shared scratch — update paths never allocate
 const _pose = { x: 0, z: 0, dx: 0, dz: 0, seg: 0 };
@@ -1093,8 +1070,6 @@ function pieceTime(L, v0, v1, vc) {
   }
   return (vp - v0) / a + (vp - v1) / b;
 }
-const _pts = [];              // fabricated signal points, reused per synth junction
-
 // point + direction at arc-length s along an edge. `seg` is the caller's
 // cached segment index — s only ever grows within an edge, so the while loop
 // amortizes to O(1) per frame.
@@ -1316,11 +1291,16 @@ function copAssets() {
 // arithmetic on shared time, so both clients compute the same wait to the last
 // bit — this, not the car code, is what keeps two fleets in step across a
 // junction. Amber counts as red for the schedule: an arriving nominal stops.
-function redWait(jn, bucket, t) {
+function signalTime(jn, bucket, t) {
   let u = (t + jn.off) % SIG_CYCLE;
   if (bucket) u += SIG_CYCLE / 2;
   u %= SIG_CYCLE;
   if (u < 0) u += SIG_CYCLE;
+  return u;
+}
+
+function redWait(jn, bucket, t) {
+  const u = signalTime(jn, bucket, t);
   return u < SIG_GREEN ? 0 : SIG_CYCLE - u;
 }
 
@@ -1415,11 +1395,13 @@ export class Traffic {
     // that wants to know a horn went off can chain it the usual way. It is not
     // an audio hook — audio.js already got its horn() call one line earlier.
     this.onHonk = null;
+    this.hour = 12;                 // local game clock, sampled with traffic density
     this.clock = null;              // test seam: () => shared seconds. null = worldT()
     this._nodes = new Map();        // keyOf(x,z) → { x, z, out: [] }
     this._usage = new Map();        // keyOf → {n, last}: PERSISTENT so later tiles
                                     // can still detect junctions against earlier ways
     this._ukeys = new WeakMap();    // way → the points it counted in _usage (releaseTile)
+    this._signalPlan = new SignalPlan(MAHE, GRID);
     this._junctions = [];           // traffic-light controllers (grow with tiles)
     this._jgrid = new Buckets();    // …indexed by position (see Buckets above)
     this._sigLive = [];             // …those in render range (_cullSignals)
@@ -1612,7 +1594,11 @@ export class Traffic {
     // the next sweep. Keep nearby damage and wrecks through that change.
     if (this._visible(p.sx, p.sz) || (c && v && (p.wreck || c.damage || c.driver) &&
         (c.x-v.x)**2+(c.z-v.z)**2 < 80**2)) { p._seenT = this._t ?? 0; return true; }
-    return (this._t ?? 0) - (p._seenT ?? -1e9) < LOOK_BACK;
+    // Looking back cannot reveal a retired car that has already gone
+    // beyond the fog. Keep the full grace period for a turn of the camera.
+    if (p.ghost && v && !this.street && !this.watchers?.length &&
+        (p.sx-v.x)**2 + (p.sz-v.z)**2 >= v.hideR**2) return false;
+    return (this._t ?? 0) - (p._seenT ?? -1e9) < LOOK_BACK - 1e-8;
   }
 
   // The same question, asked the way ATTACHING has to ask it. Two reasons the
@@ -1737,45 +1723,33 @@ export class Traffic {
 
   // ---- incremental ingestion: roads → graph edges, signals → junctions ----
 
-  // One region tile (or the initial city payload). Node keys are shared-map
-  // rounded coordinates, so edges from THIS tile weld onto nodes older tiles
-  // created at the border — no explicit stitching pass needed. New edges then
-  // look for a governing junction and new junctions claim pre-existing edges.
   addTile({ roads, signals }) {
-    // (the first NEW edge: a way cut again takes its old edges out of the list)
-    const e0 = this._growGraph(roads ?? []);
-    this._bindTile(e0, this._growSignals(signals ?? []));
+    const start = this._growGraph(roads ?? []);
+    this._signalPlan.add(signals ?? []);
+    this._signalNodes(start);
+    for (const _ of this._bindSignals());
   }
 
-  // At spawn keep the graph and signal order identical to addTile. Real
-  // poles can be installed in batches, synthesis needs the entire set.
   async _prepareFirst(city, pause) {
-    const e0 = this._growGraph(city.roads ?? []);
+    const start = this._growGraph(city.roads ?? []);
     await pause();
-    const signals = city.signals ?? [];
-    const grown = new Set();
-    for (let i = 0; i < signals.length; i += 8) {
-      const batch = this._growSignals(signals.slice(i, i + 8));
-      if (batch) for (const j of batch) grown.add(j);
-      await pause();
-    }
-    this._bindTile(e0, grown);
+    this._signalPlan.add(city.signals ?? []);
+    this._signalNodes(start);
+    for (const _ of this._bindSignals()) await pause();
   }
 
-  _bindTile(e0, grown) {
-    // real OSM clusters first, THEN synthesis — an actual signal within
-    // SYNTH_CLEAR of a crossing suppresses the fabricated one, never vice versa
-    const synth = this._synthSignals();
-    if (synth) { if (grown) for (const j of synth) grown.add(j); else grown = synth; }
-    // bind: every NEW edge asks the junction grid what stands near its END
-    // node; every new/updated junction asks the edge grid which edges pass
-    // nearby. _tryBind keeps the nearest junction and gates on SIG_EDGE_R, so
-    // revisiting an already-bound pair is harmless — which is why the second
-    // sweep does not bother excluding the edges the first one just did.
-    this._bindFrom(e0);
-    if (grown)
-      for (const jn of grown)
-        this._egrid.near(jn.x, jn.z, (e) => this._tryBind(e, jn));
+  _signalNodes(start) {
+    const changed = new Set();
+    if (!start) for (const mark of this._signalPlan.points.values()) mark.snap = undefined;
+    for (let i = start; i < this.edges.length; i++) {
+      const e = this.edges[i];
+      if (e.offSign < 0) continue;
+      if (start && this._signalPlan.points.size)
+        for (const k of e._gks) this._signalPlan.dirty.add(k);
+      if (e.a.deg >= 3) changed.add(e.a);
+      if (e.b.deg >= 3) changed.add(e.b);
+    }
+    this._signalPlan.changed(changed);
   }
 
   _growGraph(roads) {
@@ -1918,15 +1892,7 @@ export class Traffic {
     if (!ways) return;
     this._uncut(ways);
     for (const r of ways) r._tg = 1;
-    this._bindFrom(this._cut([...ways]));
-  }
-
-  // every edge from index e0 on asks the junction grid what stands near its END node
-  _bindFrom(e0) {
-    for (let i = e0; i < this.edges.length; i++) {
-      const e = this.edges[i];
-      this._jgrid.near(e.b.x, e.b.z, (jn) => this._tryBind(e, jn));
-    }
+    this._signalNodes(this._cut([...ways]));
   }
 
   _node(x, z) {
@@ -1961,21 +1927,7 @@ export class Traffic {
     else if (road.t === 'unclassified' && kmh === 40) kmh = 50;
     const speed = kmh / 3.6;
     const fwd = this._makeEdge(road, pts, cum, len, speed, off, 1);
-    // junction bookkeeping for the synthetic-signal scan: this edge is one arm
-    // at each end node; arms of main-class roads also register which bearing
-    // BUCKET they leave the node in (N-S-ish vs E-W-ish — the same split the
-    // 2-phase controller uses), so the scan can later ask "do mains genuinely
-    // CROSS here, or does one road merely continue through a way split?"
     fwd.a.deg++; fwd.b.deg++;
-    if (SIG_CLASS.test(road.t)) {
-      (Math.abs(fwd.fdz) >= Math.abs(fwd.fdx) ? (fwd.a.ns ??= new Set()) : (fwd.a.ew ??= new Set())).add(road);
-      (Math.abs(fwd.ldz) >= Math.abs(fwd.ldx) ? (fwd.b.ns ??= new Set()) : (fwd.b.ew ??= new Set())).add(road);
-      // leaving directions, per arm — the compass buckets above are blind to
-      // two mains crossing at 45° (both land in one bucket), so the founding
-      // gate measures real angles from these instead
-      (fwd.a.dirs ??= []).push([fwd.fdx, fwd.fdz, road]);
-      (fwd.b.dirs ??= []).push([-fwd.ldx, -fwd.ldz, road]);
-    }
     if (!road.ow) {
       // two-way street: a mirrored twin walks it the other way. off0 is the
       // way-offset of THIS direction's start, offSign walks it backwards, so
@@ -2016,12 +1968,12 @@ export class Traffic {
       a: this._node(pts[0][0], pts[0][1]),
       b: this._node(pts[n - 1][0], pts[n - 1][1]),
       pts, cum, len, speed, oneway: !!road.ow, road, off0, offSign,
+      cityStreet: cityStreet(road, speed, len),
       fdx: (pts[1][0] - pts[0][0]) / Lf,  fdz: (pts[1][1] - pts[0][1]) / Lf,
       ldx: (pts[n - 1][0] - pts[n - 2][0]) / Ll, ldz: (pts[n - 1][1] - pts[n - 2][1]) / Ll,
       vertAng, mx: m[0], mz: m[1], twin: null,
       _gks: null,       // the edge-grid keys it is filed under (releaseTile)
-      // traffic-light governance, bound later: the junction at our far node,
-      // its distance (nearest wins), our phase bucket, and where to hold
+      // One directed approach, one controller, one phase and hold point.
       sig: null, sigD: 1e9, sigPh: 0, sigStop: 0,
       // stable identity: quantised geometry only, so both clients agree on it
       // whatever order the tiles landed in. Direction matters (a twin has its
@@ -2196,180 +2148,65 @@ export class Traffic {
 
   // ---- traffic lights: clustering, poles, per-frame phase machine ----
 
-  // Fold a batch of [x,z] signal points into junction controllers. Points
-  // within SIG_CLUSTER of an existing controller JOIN it (its center is the
-  // running centroid — a big crossing's four poles pull the center into the
-  // middle of the box); anything else founds a new controller with a hashed
-  // phase offset. Returns the set of touched junctions (or null) so addTile
-  // can re-run edge binding for them.
-  _growSignals(list) {
-    let grown = null;
-    for (const pt of list) {
-      const x = pt[0], z = pt[1];
-      let jn = null, bd = SIG_CLUSTER;
-      this._jgrid.near(x, z, (j) => {
-        const d = dist(j.x - x, j.z - z);
-        if (d < bd) { bd = d; jn = j; }
-      });
-      if (!jn) {
-        jn = { x, z, n: 0, off: 0, kx: 0x7fffffff, kz: 0x7fffffff, st0: -1, st1: -1,
-          sigs: [], group: this._sigBatch.group() };
-        this._junctions.push(jn);
-        jn._gk = this._jgrid.add(x, z, jn);
-        jn.group.visible = false;   // until _cullSignals finds it in range,
-        this._cullT = 0;            // which it does on the very next update
-      }
-      // duplicate guard — a re-delivered tile must not sprout twin poles
-      let dup = false;
-      for (const s of jn.sigs) if (dist(s.x - x, s.z - z) < 1) { dup = true; break; }
-      if (dup) continue;
-      // PHASE IS ORDER-INDEPENDENT. v7 hashed the coordinates of whichever
-      // point happened to found the cluster, and which point that is depends
-      // on the order the region streamed — so two players got two different
-      // green waves through the same town. The offset now hangs off the
-      // lexicographically smallest quantised point in the cluster, which is a
-      // property of the SET, not of the arrival order. It can still be revised
-      // while a cluster is growing (a smaller point arrives later and re-phases
-      // that junction once); that settles as soon as the tile is fully in.
-      const qx = q4(x), qz = q4(z);
-      if (qx < jn.kx || (qx === jn.kx && qz < jn.kz)) {
-        jn.kx = qx; jn.kz = qz;
-        jn.off = rnd01(hash32(qx, qz, 0x9e3779b9 | 0)) * SIG_CYCLE;
-        jn.st0 = jn.st1 = -1;
-      }
-      jn.x = (jn.x * jn.n + x) / (jn.n + 1);
-      jn.z = (jn.z * jn.n + z) / (jn.n + 1);
-      jn.n++;
-      // the running centroid can walk the controller into a different cell
-      // (never further than SIG_CLUSTER, so at most one) — re-file it, or the
-      // grid would stop answering for it
-      const gk = Buckets.key(jn.x, jn.z);
-      if (gk !== jn._gk) { this._jgrid.remove(jn._gk, jn); this._jgrid.add(jn.x, jn.z, jn); jn._gk = gk; }
-      const pole = this._makePole(x, z, jn.group);
-      if (pole) jn.sigs.push(pole);
-      jn.st0 = jn.st1 = -1;         // force a lamp refresh — new poles start unlit
-      (grown ??= new Set()).add(jn);
+  // Reconcile before installing replacements. Re-delivery and unrelated
+  // streaming must leave existing phases, broken masts and live slots alone.
+  *_bindSignals() {
+    const old = new Set(this._junctions), install = [];
+    for (const plan of this._signalPlan.resolve(this._egrid)) {
+      let j;
+      for (const e of plan.lines.keys()) if (e.sig) { j = e.sig; break; }
+      if (j && j.x === plan.x && j.z === plan.z && j.standalone === plan.standalone && j.lines.size === plan.lines.size &&
+          [...plan.lines].every(([e,s]) => j.lines.get(e) === s)) old.delete(j);
+      else install.push(plan);
     }
-    return grown;
+    if (old.size) {
+      this._junctions = this._junctions.filter(j => !old.has(j));
+      this._sigLive = this._sigLive.filter(j => !old.has(j));
+      this._sigNext.length = 0;
+      for (const j of old) {
+        this._jgrid.remove(j._gk, j);
+        if (!this._jgrid.m.get(j._gk)?.length) this._jgrid.m.delete(j._gk);
+        for (const e of j.lines.keys()) {
+          e.sig = e.sigPole = null; e.sigD = 1e9; e.sigStop = e.sigPh = 0; e.ctl = undefined;
+        }
+        for (const pole of j.sigs) {
+          const {x,z} = pole.mesh.position;
+          this.world?.poles?.unregisterOne?.('sig', x, z);
+        }
+        j.group.dispose();
+      }
+      this._sigBatch.flush();
+    }
+    let count = 0;
+    for (const j of install) {
+      // Preserve the established phase of ordinary synthesized junctions.
+      // Kerb placement and draw order must never change this clock.
+      let kx = Infinity, kz = Infinity;
+      j.st0 = j.st1 = -1;
+      j.sigs = [];
+      j.group = this._sigBatch.group();
+      j.radius = 0;
+      for (const [e,line] of j.lines) {
+        const point = poseAt(e, line, 0), x = q4(point.x), z = q4(point.z);
+        if (x < kx || (x === kx && z < kz)) { kx = x; kz = z; }
+        const placed = this._makePole(e, line, j);
+        if (!placed) continue;
+        const {pole} = placed;
+        if (pole.edge === e) j.sigs.push(pole);
+        j.radius = Math.max(j.radius, dist(pole.x-j.x,pole.z-j.z) + 5);
+        e.sig = j; e.sigPole = pole; e.sigPh = pole.b; e.sigStop = placed.line - SIGNAL_BUFFER;
+        e.sigD = dist(e.b.x-j.x, e.b.z-j.z);
+        e.ctl = undefined;
+      }
+      if (!j.sigs.length) { j.group.dispose(); continue; }
+      j.off = rnd01(hash32(kx, kz, 0x9e3779b9 | 0)) * SIG_CYCLE;
+      this._junctions.push(j);
+      j._gk = this._jgrid.add(j.x, j.z, j);
+      this._cullT = 0;
+      if (++count % 8 === 0) yield;
+    }
   }
 
-  // OSM maps maybe a tenth of the region's real signals, so we synthesize the
-  // rest from the road graph itself: a node where ≥3 arms meet AND at least
-  // two DISTINCT main-class roads leave in both bearing buckets (i.e. mains
-  // cross, not merely continue through a way split) gets a fabricated signal
-  // cluster — one stop-line point per approach, fed through the exact same
-  // _growSignals/_makePole path as real OSM points, so poles, phases and the
-  // car-braking logic cannot drift apart. Runs per addTile over ALL nodes:
-  // a node that fails today may qualify when the next tile adds its fourth
-  // arm, so only nodes that RESOLVED (built, or owned by a controller that
-  // will never go away) are stamped done. Fully deterministic — geometry and
-  // hash32 only, no Math.random — so every session grows the same city.
-  _synthSignals() {
-    if (MAHE) return null;  // keep surveyed signals, including in Victoria
-    let grown = null, made = 0;
-    // CANONICAL ORDER, not Map insertion order. Two qualifying crossings
-    // within SYNTH_CLEAR of each other suppress one another, and whichever is
-    // visited first wins — which under insertion order means "whichever road
-    // the region streamed first", i.e. a different answer for every player.
-    // Sorting the candidates by quantised position makes that a property of
-    // the map. (Across SEPARATE addTile calls the tie is still broken by
-    // arrival: a node only qualifies once its arms are all in, so this remains
-    // order-dependent for crossings whose arms straddle a tile border. Region
-    // tiles are 4.8 km and carry their own signals, so that is a handful of
-    // junctions at the seams, kilometres from anyone.)
-    const cands = [];
-    for (const n of this._nodes.values()) {
-      // any main-class arm qualifies a node for CONSIDERATION — the strict
-      // both-bearings test moves into the no-owner branch below, because a
-      // node beside a real OSM signal deserves poles even when the cross
-      // street is residential (OSM already said the crossing is signalised)
-      if (n._sg || n.deg < 3) continue;
-      if (!n.dirs || !n.dirs.length) continue;
-      cands.push(n);
-    }
-    if (!cands.length) return null;
-    cands.sort((a, b) => (q4(a.x) - q4(b.x)) || (q4(a.z) - q4(b.z)));
-    for (const n of cands) {
-      let owner = null, ownerD = SYNTH_CLEAR;   // a real cluster (or an earlier synthetic
-      this._jgrid.near(n.x, n.z, (j) => {       // one) within SYNTH_CLEAR owns this crossing
-        const d = dist(j.x - n.x, j.z - n.z);
-        if (d < ownerD) { ownerD = d; owner = j; }
-      });
-      if (owner) {
-        // …but OSM routinely maps ONE signal node for a whole signalised
-        // crossing, leaving the owner a single lonely pole. Top it up with
-        // the same per-approach stop points — attached to the owner
-        // DIRECTLY, not through _growSignals: a Jana-Pernera-sized box is
-        // wider than the cluster radius, and clustering would either drop
-        // the far approaches or found a rival controller with its own green.
-        n._sg = 1;
-        let added = false;
-        for (const e of n.inn) {
-          if (e.len < SIG_MIN_EDGE) continue;
-          const pose = poseAt(e, e.len - Math.min(SYNTH_BACK, e.len * 0.45), 0);
-          let dup = false;
-          for (const sg of owner.sigs) {
-            if (dist(sg.x - pose.x, sg.z - pose.z) < 6) { dup = true; break; }
-          }
-          if (dup) continue;
-          const pole = this._makePole(pose.x, pose.z, owner.group);
-          if (pole) { owner.sigs.push(pole); added = true; }
-        }
-        if (added) {
-          owner.st0 = owner.st1 = -1;
-          made++;
-          (grown ??= new Set()).add(owner);
-        }
-        continue;
-      }
-      // NO owner: this would FOUND a signal cluster, and that keeps the
-      // strict rule — two DISTINCT main roads genuinely crossing, an arterial
-      // among them. Measured as arm angles, not compass buckets: the old
-      // ns/ew test never saw a diagonal crossing (both mains in one bucket)
-      // and Czech grids are full of 45° streets. "Crossing" = some pair of
-      // arms from different roads separated by 50°–130° — a Y-fork is not a
-      // crossing, and neither is one road bending through the node.
-      if (!n.dirs || n.dirs.length < 2) continue;
-      let crossing = false, major = false;
-      for (let i = 0; i < n.dirs.length && !crossing; i++) {
-        for (let j = i + 1; j < n.dirs.length; j++) {
-          if (n.dirs[i][2] === n.dirs[j][2]) continue;
-          const dot = n.dirs[i][0] * n.dirs[j][0] + n.dirs[i][1] * n.dirs[j][1];
-          const crs = n.dirs[i][0] * n.dirs[j][1] - n.dirs[i][1] * n.dirs[j][0];
-          const a = Math.abs(Math.atan2(crs, dot));
-          if (a > 0.87 && a < 2.27) { crossing = true; break; }   // 50°–130°
-        }
-      }
-      if (!crossing) continue;
-      for (const [, , r] of n.dirs) if (SIG_MAJOR.test(r.t)) { major = true; break; }
-      // NOT stamped on failure: the arterial arm may arrive with a later
-      // tile, and a stamp here would blind the node to it forever
-      if (!major) continue;
-      // one stop-line point per approach, planted a few meters back up the
-      // incoming edge. Capping at 45 % of the edge keeps the point past the
-      // halfway mark, so _makePole's "which direction does this pole serve"
-      // test can never flip it onto the departing lane of a short edge.
-      _pts.length = 0;
-      for (const e of n.inn) {
-        if (e.len < SIG_MIN_EDGE) continue;     // junction-box stub — ungoverned anyway
-        const pose = poseAt(e, e.len - Math.min(SYNTH_BACK, e.len * 0.45), 0);
-        _pts.push([pose.x, pose.z]);
-      }
-      if (_pts.length < 2) continue;            // stub-only today; retry as tiles grow arms
-      n._sg = 1; made++;
-      const g = this._growSignals(_pts);
-      if (g) { grown ??= new Set(); for (const j of g) grown.add(j); }
-    }
-    if (made) console.log(`semafory: +${made} syntetických`);
-    return grown;
-  }
-
-  // Build one pole at a signal point: find the nearest drivable edge, stand
-  // the pole on the RIGHT curb of that approach, face the lamps back down the
-  // road at oncoming drivers, and derive the phase bucket from the road's
-  // bearing (N-S-ish roads go on phase 0, E-W-ish on phase 1 — the classic
-  // 2-phase crossing). One-time cost per signal; meshes freeze their matrices
-  // because nothing about a pole ever moves again.
   /**
    * Does (x, z) lie inside the carriageway of any edge OTHER than the pole's
    * own? `own` and its twin are the asphalt the pole deliberately stands
@@ -2423,60 +2260,30 @@ export class Traffic {
     return false;
   }
 
-  _makePole(x, z, group) {
-    let best = null, bestD = 25, bestS = 0;
-    // the edge grid holds every edge in every cell its polyline crosses, so the
-    // 3×3 neighbourhood is a superset of everything inside the 25 m cap
-    this._egrid.near(x, z, (e) => {
-      const p = e.pts;
-      for (let i = 0; i < p.length - 1; i++) {
-        const d = distPointToSegment(x, z, p[i][0], p[i][1], p[i + 1][0], p[i + 1][1], _snap);
-        if (d < bestD) { bestD = d; best = e; bestS = e.cum[i] + _snap.t * (e.cum[i + 1] - e.cum[i]); }
+  _makePole(edge, line, junction) {
+    // Stay on the specified approach, including a one-way slip road. A
+    // second nearest-edge search here used to flip poles onto other lanes.
+    const {group} = junction;
+    let px, pz, dx, dz, x, z;
+    placement: for (const back of POLE_BACK) {
+      if (line-back < SIGNAL_BUFFER + 1) break;
+      const pose = poseAt(edge, line-back, 0);
+      for (const side of [1, -1]) for (const out of POLE_OUT) {
+        const w2 = ((edge.road.w || 6)*.5 + out)*side*SIDE;
+        const cx = pose.x - pose.dz*w2, cz = pose.z + pose.dx*w2;
+        if (this._onForeignRoad(cx, cz, edge) || this._onPad(cx, cz)) continue;
+        px = cx; pz = cz; dx = pose.dx; dz = pose.dz;
+        x = pose.x; z = pose.z; line -= back;
+        break placement;
       }
-    });
-    let px = x, pz = z, dx = 0, dz = -1;         // orphan fallback: face north in place
-    if (best) {
-      // of the two directions sharing this asphalt, pick the one whose END is
-      // closer — signals stand at the stop line just before their junction,
-      // so the approach with the junction ahead is the one this pole serves
-      if (best.twin && bestS < best.len - bestS) { bestS = best.len - bestS; best = best.twin; }
-      // THE KERB OF ONE APPROACH CAN BE INSIDE ANOTHER. The offset below is
-      // perpendicular to this pole's own edge, and at a junction where service
-      // roads come in at angles, "half width + shoulder" of one road lands in
-      // the running lane of the next — measured on the Pardubice tile: 3 of 19
-      // poles inside a carriageway, the worst 2.35 m in, which with masts now
-      // solid is a steel post standing in traffic. So: right kerb, then the
-      // left, then backed off up the approach — and a spot is only accepted
-      // when no OTHER edge's carriageway claims it. A pole that fits nowhere
-      // is not built; the lights are the schedule's, not the mast's, so the
-      // cars still stop — there is just no post in the lane to prove it.
-      //
-      // AND A JUNCTION IS WIDER THAN ITS ROADS. A big crossing is one pad of
-      // asphalt from kerb to kerb, flared and rounded past every arm's own
-      // half width, and "half width + shoulder" of an arm inside it is still
-      // asphalt: at Palackého the masts stood out in the pad, metres from any
-      // kerb. A spot on a pad (js/streets.js draws its kerb band; _onPad asks
-      // the same outline) is refused like a foreign lane, and the search goes
-      // further out sideways, to the pad's own kerb, before it backs off up
-      // the approach to where the plain street begins. The driver's right
-      // first, all the way, then the left.
-      let placed = false;
-      for (const side of [1, -1]) {
-        for (const back of POLE_BACK) {
-          const pose = poseAt(best, Math.max(1, bestS - back), 0);
-          for (const out of POLE_OUT) {
-            const w2 = ((best.road.w || 6) * 0.5 + out) * side * SIDE;
-            const cx = pose.x - pose.dz * w2, cz = pose.z + pose.dx * w2;
-            if (this._onForeignRoad(cx, cz, best) || this._onPad(cx, cz)) continue;
-            px = cx; pz = cz; dx = pose.dx; dz = pose.dz;
-            placed = true;
-            break;
-          }
-          if (placed) break;
-        }
-        if (placed) break;
-      }
-      if (!placed) return null;
+    }
+    if (px === undefined) return null;
+    // Two co-directional ways can enter at the same stop line. Both lanes
+    // obey it, even when the map draws their shared asphalt twice.
+    const bucket = signalBucket(junction,edge.ldx,edge.ldz), yaw = Math.atan2(dx,dz);
+    for (const pole of junction.sigs) {
+      if (pole.b === bucket && (pole.x-x)**2 + (pole.z-z)**2 < 25 &&
+          Math.cos(yaw - pole.mesh.rotation.y) > .9) return {pole, line};
     }
     // ON THE GROUND. This said `0` — and this world is drawn in ABSOLUTE
     // elevation, so every traffic light in the country stood at sea level:
@@ -2487,8 +2294,8 @@ export class Traffic {
     // is (−sin h, −cos h), and we want that pointing AGAINST travel (at the
     // drivers rolling up), so sin h = dx, cos h = dz. The mast itself is one
     // instance of js/signalbatch.js's mesh, drawn while its junction is in range.
-    const sg = this._sigBatch.pole(px, this._kerbAt(px, pz), pz, Math.atan2(dx, dz));
-    sg.x = x; sg.z = z; sg.b = Math.abs(dz) >= Math.abs(dx) ? 0 : 1;
+    const sg = this._sigBatch.pole(px, this._kerbAt(px, pz), pz, yaw);
+    sg.x = x; sg.z = z; sg.b = bucket; sg.edge = edge;
     // …and it is an OBJECT: solid to drive against, felled above 12 km/h, and
     // while it is down the lights follow their schedule, so a
     // junction with its mast in the gutter still cycles and cars still stop.
@@ -2500,20 +2307,7 @@ export class Traffic {
       });
     if (up === false) sg._down = true;        // felled earlier this session
     group.add(sg);
-    return sg;
-  }
-
-  // govern edge `e` by junction `jn` if e ENDS at it and no closer junction
-  // claimed it yet. The phase bucket comes from the edge's FINAL bearing (the
-  // approach direction into the box), the hold point sits SIG_STOP short of
-  // the node so stopped cars don't block the crossing itself.
-  _tryBind(e, jn) {
-    if (e.len < SIG_MIN_EDGE) return;
-    const d = dist(jn.x - e.b.x, jn.z - e.b.z);
-    if (d >= SIG_EDGE_R || d >= e.sigD) return;
-    e.sig = jn; e.sigD = d;
-    e.sigPh = Math.abs(e.ldz) >= Math.abs(e.ldx) ? 0 : 1;
-    e.sigStop = Math.max(1, e.len - SIG_STOP);
+    return {pole:sg, line};
   }
 
   /**
@@ -2525,13 +2319,20 @@ export class Traffic {
    * while b shows red.
    */
   walkWait(x, z, rdx, rdz, t, crossT = 6) {
-    let best = null, bd = SIG_EDGE_R + 6;
+    let best = null, bd = 36, bucket = 0;
     this._jgrid.near(x, z, (jn) => {
+      // On a divided road the nearest stop line can be closer than the
+      // centre of this junction, even if a different centre is nearby.
+      for (const s of jn.sigs) {
+        const d = dist(s.x - x, s.z - z);
+        if (d < 12 && d < bd && Math.abs(s.edge.ldx*rdx + s.edge.ldz*rdz) > .75) {
+          bd = d; best = jn; bucket = s.b;
+        }
+      }
       const d = dist(jn.x - x, jn.z - z);
-      if (d < bd) { bd = d; best = jn; }
+      if (d < bd) { bd = d; best = jn; bucket = signalBucket(jn, rdx, rdz); }
     });
     if (!best) return null;
-    const bucket = Math.abs(rdz) >= Math.abs(rdx) ? 0 : 1;
     return walkPhaseWait(t + best.off, bucket, crossT, SIG_CYCLE, SIG_GREEN + SIG_AMBER);
   }
 
@@ -2618,6 +2419,7 @@ export class Traffic {
   // build makes), so it is rationed: an edge whose bucket has not had its turn
   // yet answers NONE for now and is asked again.
   _ctlOf(e) {
+    if (e.sig && !e.sig.standalone && e.sigD < 36) return CTL.NONE;
     if (e.ctl !== undefined) return e.ctl;
     if (MAHE) {
       if (e.road.rb) return e.ctl = CTL.NONE;
@@ -2698,8 +2500,7 @@ export class Traffic {
   // cycle out of phase, which guarantees the two directions are NEVER green
   // together (red covers the other side's green AND amber).
   _phase(jn, bucket, wt) {
-    let t = (wt + jn.off) % SIG_CYCLE;
-    if (bucket) t = (t + SIG_CYCLE / 2) % SIG_CYCLE;
+    const t = signalTime(jn, bucket, wt);
     return t < SIG_GREEN ? 0 : t < SIG_GREEN + SIG_AMBER ? 1 : 2;
   }
 
@@ -2803,7 +2604,7 @@ export class Traffic {
    * 1 amber, 2 red, -1 no signal. The very phase the AI drivers stop for (the
    * shared clock, the junction's offset, the edge's bucket).
    */
-  lightOf(e, wt = this._wt || this.now()) {
+  lightOf(e, wt = this._wt ?? this.now()) {
     return e?.sig ? this._phase(e.sig, e.sigPh, wt) : -1;
   }
 
@@ -2825,7 +2626,7 @@ export class Traffic {
   // on another machine. Oneways are already respected by construction (a
   // oneway never grew a reverse twin). U-turns only when the node is otherwise
   // a dead end.
-  _pickNextDet(edge, h) {
+  _pickNextDet(edge, h, semi = false) {
     const node = edge.b;
     if (!node.outS || node.outS.length !== node.out.length) node.outS = node.out.slice().sort(cmpEdge);
     if (this._culDirty) this._culUpdate();
@@ -2833,8 +2634,9 @@ export class Traffic {
     // nobody turns into a cul-de-sac while the street goes on (see _culUpdate)
     let open = false;
     for (const o of node.outS) if (o !== edge.twin && !o.cul) { open = true; break; }
+    const mainOnly = semi && node.outS.some(o => o !== edge.twin && (!open || !o.cul) && freightRoad(o));
     for (const o of node.outS) {
-      if (o === edge.twin || (open && o.cul)) continue;
+      if (o === edge.twin || (open && o.cul) || (mainOnly && !freightRoad(o))) continue;
       _cand.push(o);
       const dot = edge.ldx * o.fdx + edge.ldz * o.fdz;
       const crs = edge.ldx * o.fdz - edge.ldz * o.fdx;
@@ -2949,12 +2751,13 @@ export class Traffic {
     while (p.route.length <= want) {
       const last = p.route[p.route.length - 1];
       const end = last.base + last.e.len;
-      // (a trip that runs out on a carriageway or a slip road ROLLS: nobody
-      // stops in a motorway lane because a hash said the trip was over)
-      if (end >= p.routeM) { p.routeEnd = Math.min(p.routeM, end); p.roll = last.e.mw ? 1 : 0; return; }
+      // Roll out of view instead of parking in a motorway lane or
+      // leaving a 16.5 m combination at the end of a through trip.
+      const semi = p.kind === 'semi';
+      if (end >= p.routeM) { p.routeEnd = Math.min(p.routeM, end); p.roll = last.e.mw || semi ? 1 : 0; return; }
       const h = hash32(p.seed, p.route.length, 0x51);
       // (in a room a ghost's road is everybody's: the hashed walk, see OT_LEG)
-      const nx = p.ghost && !this.watchers?.length ? this._pickNextGhost(last.e, h) : this._pickNextDet(last.e, h);
+      const nx = p.ghost && !semi && !this.watchers?.length ? this._pickNextGhost(last.e, h) : this._pickNextDet(last.e, h, semi);
       if (!nx) { p.routeEnd = end; return; }     // dead end: the trip is over here
       const dot = last.e.ldx * nx.fdx + last.e.ldz * nx.fdz;
       const crs = last.e.ldx * nx.fdz - last.e.ldz * nx.fdx;
@@ -3017,7 +2820,7 @@ export class Traffic {
         }
         p.ni++; p.na = 0; p.nseg = 0;
         const ne = p.route[p.ni].e;
-        p.vMax = this._desire(p, ne);
+        p.vMax = this._desire(p, ne, p.nt);
         p.nsig = 0;
         continue;
       }
@@ -3025,7 +2828,7 @@ export class Traffic {
       const segEnd = Math.min(e.cum[p.nseg + 1], limit);
       let tgt = segEnd;
       let sigHere = false, stopHere = false;
-      if (!p.nsig && e.sig && e.sigStop > p.na && e.sigStop < tgt) { tgt = e.sigStop; sigHere = true; }
+      if (!p.nsig && e.sig && e.sigStop > p.na && e.sigStop <= tgt) { tgt = e.sigStop; sigHere = true; }
       // a timetabled stop on this piece (a bus): pull up there and stand
       if (p.stops) {
         while (p.nstop < p.stops.length && p.stops[p.nstop].arc - st.base <= p.na + 1e-6) p.nstop++;
@@ -3073,7 +2876,12 @@ export class Traffic {
       const v1 = ((atRouteEnd && !this._rolls(p)) || stopHere) ? 2
         : sigHere ? Math.min(p.vMax, SIG_APPROACH)
           : atSegEnd ? _caps.v1 : vz;
-      const dur = pieceTime(L, v0, v1, vz);
+      // Allow time to look for cross traffic on an unsignalled approach.
+      // Budget half a street width at give-way speed, once at the junction.
+      // A late driver can still do the full cruise speed on the open stretch.
+      const crossing = p.cityK && e.cityStreet && !e.mw && !e.sig && e.b.deg >= 3 &&
+        atSegEnd && p.nseg === e.pts.length - 2;
+      const dur = pieceTime(L, v0, v1, vz) + (crossing ? Math.min(1, (e.road.w || 6) / (2 * GIVE_V)) : 0);
       p.nv = L / dur;                            // piecewise-constant, as before
       if (p.nt + dur > T) return;                // T falls inside this piece
       p.na = tgt; p.nt += dur; p.nvOut = v1;
@@ -3247,6 +3055,7 @@ export class Traffic {
       car: null, sR: 0, ri: 0, edge: e, s: sIn, seg: 0, next: null, laneOff: 0,
       sx: 0, sz: 0, sy: 0, sh: 0, px: 0, pz: 0, py: 0, ph: 0,
       heldT: 0, sigQ: false, graceT: 0, stolen: 0, dead: 0,
+      cityK: 0, nightK: 0, hornDelay: Infinity, hornQuiet: false, hornLeader: null, slowT: 0,
       // v9: local-only. A ghost has left the shared population and drives on
       // by itself until the player stops looking at it.
       ghost: 0, ghostT: 0, ot: 0,
@@ -3273,7 +3082,7 @@ export class Traffic {
       ln: 1, lnF: 1, lnT: -1e9, lnD: 0,
       // …and the BODY's lane (local, js/mwlanes.js bodyLane): the same four,
       // seconds held behind a slower body, whether the body is on a carriageway
-      eL: 1, eF: 1, eT: -1e9, eD: 0, eHeld: 0, eOn: 0, eChk: 0, eCap: Infinity,
+      eL: 1, eF: 1, eT: -1e9, eD: 0, eHeld: 0, eOn: 0, eChk: 0, eCap: Infinity, emergencyOffset: 0,
       _carr: 0, _acc: 0, _accA: 0, _ls: 0, _lv: 0, _len: 5, _mid: false, _lnN: 1, _lnK: 0,
     };
   }
@@ -3389,8 +3198,9 @@ export class Traffic {
     }
     if (!e) return;
     const sIn = 2 + rnd01(hash32(seed, 2)) * (e.len - 4);
-    const vK = inbound ? Math.min(1, 7.6 / e.speed) : police ? PATROL_VK_MIN + rnd01(hash32(seed, 4)) * PATROL_VK_VAR
-      : VK_MIN + rnd01(hash32(seed, 4)) * VK_VAR;
+    const pace = rnd01(hash32(seed, 4));
+    const vK = inbound ? Math.min(1, 7.6 / e.speed) : police ? PATROL_VK_MIN + pace * PATROL_VK_VAR
+      : VK_MIN + pace * VK_VAR;
     const p = this._sched(sk, seed, t0, vK, e, sIn);
     p.ci = c.ci; p.cj = c.cj; p.k = k; p.cell = c; p.gen = gen; p.police = police;
     p.routeM = ROUTE_MIN + rnd01(hash32(seed, 3)) * ROUTE_VAR;
@@ -3403,10 +3213,17 @@ export class Traffic {
       p.kind = e.road.w >= 5.8 && rnd01(hash32(seed, 5)) < .055 ? 'truck'
         : localCars[Math.floor(rnd01(hash32(seed, 6)) * localCars.length)];
     } else {
-      p.kind = townKind(e.speed, rnd01(hash32(seed, 22)), rnd01(hash32(seed, 5)), rnd01(hash32(seed, 6)));
+      p.kind = townKind(e.speed, rnd01(hash32(seed, 22)), rnd01(hash32(seed, 5)), rnd01(hash32(seed, 6)),
+        CZECH, inbound ? null : e);
     }
     this._mwTraits(p);
-    if (e.mw) { p.vMax = this._desire(p, e); p.nvOut = p.vMax; }
+    if (!inbound && !police && p.mwc === MW.CL_CAR) {
+      // A 50 sign also occurs on rural roads around motorway junctions.
+      // Use the settlement of the departure cell, never the player's location.
+      const urban = this.urbanAt ? c._u > .4 : dist(e.mx, e.mz) <= BUILT_UP_R;
+      if (urban) this._cityTraits(p, e, pace);
+    }
+    if (e.mw || p.kind === 'semi') { p.vMax = this._desire(p, e); p.nvOut = p.vMax; }
     this._pool.set(sk, p);
     this._nomTo(p, wt);
   }
@@ -3444,10 +3261,29 @@ export class Traffic {
     p.mhv = MW.heavyV(p.mwc, rnd01(hash32(p.seed, MW_SALT, 2)));
   }
 
-  // What this driver wants on edge e, m/s. Off the motorway (and for patrols
-  // and timetabled trips everywhere) the town's limit x vK, bit for bit;
-  // on a carriageway or a slip road the motorway tables (js/mwtraffic.js).
-  _desire(p, e) {
+  _cityTraits(p, e, pace) {
+    p.cityK = cityPace(pace);
+    p.nightK = nightPace(pace);
+    p.hornDelay = hornDelay(rnd01(hash32(p.seed, 0x484f524e)));
+    p.vMax = this._desire(p, e, p.t0);
+    // Only the late-night run needs a rolling start in its timetable.
+    // Otherwise _nomTo averages a start from rest over the whole block.
+    if (p.nightK && e.cityStreet === 2 && p.vMax > e.speed * CITY_MAX)
+      p.nvOut = p.vMax;
+  }
+
+  // Nominal trips use the hour of entry onto the edge, including when a
+  // second client reconstructs an older trip. Local congestion affects the
+  // driver's pedals only, never the shared route or its signal schedule.
+  _desire(p, e, at = this._wt) {
+    if (p.cityK && e.cityStreet && !e.mw && !p.ambientChase) {
+      if (p.nightK && e.cityStreet === 2 && !e.sig) {
+        const hour = (this.hour + 24 + (at - this._wt) * 24 / DAY_LENGTH) % 24;
+        if (lateNight(hour)) return e.speed * p.nightK;
+      }
+      return e.speed * p.cityK;
+    }
+    if (!e.mw && p.kind === 'semi') return Math.min(e.speed, p.mhv, e.speed * p.vK);
     if (!e.mw || p.police === 1 || p.fixed) return e.speed * p.vK;
     let entry = false;
     if (e.mw === 2) for (const o of e.b.out) if (o.mw === 1) { entry = true; break; }
@@ -3502,6 +3338,11 @@ export class Traffic {
     // both out there and out of sight.
     const outR = Math.max(TRAFFIC.despawnR, aR + 60), outR2 = outR * outR;
     const room = !!this.watchers?.length;
+    // New bodies participate in the fixed steps of this frame. Starting at
+    // the frame's end would drive that interval twice, especially at low FPS.
+    // Do not wind back through a clock jump, a stop or a previous road.
+    const stepStart = wt > this._simT && wt - this._simT <= SIM_MAX_STEPS * SIM_DT
+      ? this._simT : wt;
     for (const p of this._pool.values()) {
       // generation rollover: this slot's car has served its time. A STOLEN slot
       // (or one claimed over the wire before we ever built it) sits here as a
@@ -3543,7 +3384,9 @@ export class Traffic {
       // detached: the schedule still runs, cheaply, so we know when it arrives
       this._nomTo(p, wt);
       if (p.ndone && p.nwait <= 0) { p.dead = 1; continue; }
-      const pose = this._nomPose(p, wt);
+      const road = p.route[p.ni].e;
+      const at = p.cityK && road.cityStreet && !road.mw ? Math.max(stepStart, p.nt) : wt;
+      const pose = this._nomPose(p, at);
       if (!pose) continue;
       // THE ATTACH GATE, and it is two rules, not one:
       //   · BEHIND you (outside the cone) nothing has changed since v8 — the
@@ -3594,7 +3437,7 @@ export class Traffic {
       // position can be occupied by another trip stalled on the same lane.
       const g = this._standIn.get(p.key);
       if (g) { if (g.gen===p.gen && g.car && this._ghosts.has(g)) continue; this._standIn.delete(p.key); }
-      this._attach(p, wt, pose);
+      this._attach(p, at, pose);
     }
   }
 
@@ -3738,7 +3581,11 @@ export class Traffic {
     if (!remote && wreckAhead(this,p,len,wid,this._nomV(p))) return;
     p.gunfire=null;
     p.shotQueue=p.personAhead=false;
+    p.heldT = p.slowT = 0;
+    p.hornQuiet = false;
     p.turn = p.pass = p.footWait = p.refuge = p.gaveWay = null;
+    p.emergencyOffset = 0;
+    p.meet = p.nose = p.blocker = p.jamDriver = null;
     p.reverse = p.boxed = 0;
     const car = p.police ? this._buildPatrol(p.sx, p.sz, heading, p.seed)
       : this.vehicles.add(kind, p.sx, p.sz, heading, color, look);
@@ -3752,6 +3599,9 @@ export class Traffic {
     this._liveTrips.set(trip,p);
     car.vK = p.vK;
     car.speed = this._nomV(p);
+    // Let a newly attached driver check the road before accelerating.
+    if (p.nightK && e.cityStreet && !e.mw)
+      car.speed = Math.min(car.speed, e.speed * p.cityK);
     // the BODY the driver steers (js/aidriver.js): born on the lane, at the
     // schedule's speed, going straight
     p.body = { x: p.sx, z: p.sz, heading, speed: car.speed, _lat: 0, yaw: 0, steer: 0, kappa: 0,
@@ -3838,6 +3688,7 @@ export class Traffic {
 
   _detach(p) {
     if (!p.car) return;
+    if (p.meet) cancelMeeting(p);
     if (p.ghost) {
       const base = ghostBase(p.key);
       if (this._standIn.get(base) === p) this._standIn.delete(base);
@@ -3884,6 +3735,8 @@ export class Traffic {
   // (i.e. calling update with three arguments, as every v8 caller does) leaves
   // whatever viewer was last set alone; passing `null` clears it.
   update(dt, playerPos, playerCar, viewer) {
+    // main sets the hourly density just before each step. Only override
+    // street traffic for this private session, never a public street or race.
     if (viewer !== undefined) this.setViewer(viewer);
     this._t = (this._t ?? 0) + dt;      // monotonic seconds, for _heldVisible
     if (!this.edges.length || !playerPos) {
@@ -4053,6 +3906,7 @@ export class Traffic {
     }
     // ---- render: interpolate between the last two steps ----
     this.present(this._soloPhase == null ? wt : this._simT + this._soloPhase);
+    this.driverReactions?.update(dt);
     // The player's velocity before driveStep applies any collisions.
     if (playerCar) {
       const h = playerCar.heading, s = playerCar.speed ?? 0, l = playerCar._lat ?? 0;
@@ -4115,6 +3969,7 @@ export class Traffic {
   // phantom copy of the car you just took.
   steal(car) {
     const p = car.ai;
+    if (p?.meet) cancelMeeting(p);
     // Damage, public repairs and a later driver exit all refer to this trip,
     // even when a pursuit or a local player has taken over the body.
     if (p?.trip) car.cid ??= 't:'+p.trip;
@@ -4569,6 +4424,11 @@ export class Traffic {
     // 0.06 rad noise floor — so steady speed genuinely reaches desire.
     let desire = this._desire(p, e);
     if (e.mw === 1 && p.police !== 1 && !p.fixed) { const zc = MW.zoneCap(e, p.seg, T); if (zc < desire) desire = zc; }
+    const city = p.cityK && e.cityStreet && !e.mw && !p.ambientChase;
+    const dEnd = e.len - p.s;
+    let sprint = city && desire > e.speed * CITY_MAX && this._densK <= .4 &&
+      dEnd > 42 && !p.pass && !p.refuge && !p.meet && !p.gunfire;
+    if (city && !sprint) desire = e.speed * p.cityK;
     // the ONE new term: a car behind its schedule may exceed its desire by
     // CATCH_K to close the gap, and a car that is not behind may not. The hard
     // clamp below is what actually forbids running ahead; this only sets how
@@ -4583,13 +4443,20 @@ export class Traffic {
       if (!near) catchK = CATCH_FAR;
     }
     const alarm=p.gunfire && reaction(p,T);
+    const strike=car.provoked;
     const hesitant=alarm?.brake && T<alarm.release;
     let tgt = desire * catchK;
     if (hesitant) tgt=Math.min(tgt,Math.max(0,car.speed),e.mw ? Math.max(alarm.slow,car.speed-2*dt) : alarm.slow);
     else if (alarm && !e.mw) tgt=desire*Math.min(CATCH_K,Math.max(1.16,catchK));
     // (on a motorway the catch-up is a few km/h, never x1.9: 247 km/h was a
     // car making up a lag the player could not even see)
-    const ceil = e.mw ? MW.mwCeil(p.mwc, desire) : Infinity;
+    // Neither catch-up multiplier may turn every late driver into a speeder.
+    // Be back to normal pace 42 m before the next junction, leaving enough
+    // road for a full stop at the line even on a previously unseen approach.
+    const ceil = e.mw ? MW.mwCeil(p.mwc, desire) :
+      p.kind === 'semi' ? Math.min(e.speed, MW.mwCeil(p.mwc, desire)) : !city ? Infinity :
+      sprint ? Math.min(desire, Math.sqrt((e.speed * p.cityK)**2 + 2 * BRAKE * (dEnd - 42))) :
+      Math.min(e.speed * CITY_MAX, desire + 1.5);
     if (tgt > ceil) tgt = ceil;
     // the envelope's reach must scale with speed: 16 m of lookahead is a city
     // number, a 90 km/h driver needs v²/2b (~62 m) of warning or every rural
@@ -4609,7 +4476,6 @@ export class Traffic {
         tgt = Math.min(tgt, Math.sqrt(vc * vc + 2 * BRAKE * d));
       }
     }
-    const dEnd = e.len - p.s;
     if (dEnd < look + 10) {
       let ang = Math.PI;                          // dead end → crawl into the U-turn
       if (p.next) {
@@ -4681,7 +4547,7 @@ export class Traffic {
     const near = this._nearCars;
     near.length = 0;
     const look2 = Math.max(TRAFFIC.lookAhead, e.mw ? MW_LOOK_T * car.speed + 12 : car.speed**2/(2*BRAKE) + 18);
-    const range = Math.max(junction ? 64 : 24, look2+8);
+    const range = Math.max(sprint ? NIGHT_LOOK : junction ? 64 : 24, look2+8);
     // The initial x coordinates are fixed for the entire step. Include
     // five metres on either side for a driver already moved this tick.
     const byX = this._byX;
@@ -4698,6 +4564,11 @@ export class Traffic {
       const other=o.car;
       const rx = o.sx - p.sx, rz = o.sz - p.sz;
       if (Math.abs(rx)>range || Math.abs(rz)>range) continue;
+      // Reuse the sorted neighbour sweep. A vehicle in either lane ahead
+      // makes this an ordinary drive again, even on an otherwise empty map.
+      if (sprint && rx*fx + rz*fz > 0 && Math.abs(fx*rz - fz*rx) < 6 &&
+          rx*rx + rz*rz < NIGHT_LOOK*NIGHT_LOOK && sameLevel(p.sy,o.sy))
+        sprint = false;
       if (Math.abs(rx)<24 && Math.abs(rz)<24 && sameLevel(p.sy,o.sy,Math.min(12,Math.abs(rx)+Math.abs(rz))))
         near.push(o);
       // Wrecks already have a physical obstacle below. Retain the swept
@@ -4834,7 +4705,10 @@ export class Traffic {
       const angle = o.sh - p.sh;
       const gap = fwd - (car.len + Math.abs(Math.cos(angle))*other.len + Math.abs(Math.sin(angle))*other.wid)/2;   // center distance → bumpers
       if (fwd < leadD) { leadD = fwd; leader = o; }
-      const buffer=refuge?.out && o.edge===e ? Math.min(TRAFFIC.stopGap,.65+car.speed*.32) : TRAFFIC.stopGap;
+      // Do not fill the space the front pair is about to use.
+      const buffer=o.footWait?.reverse ? TRAFFIC.stopGap+o.footWait.reverse :
+        o.nose || o.meet ? TRAFFIC.stopGap+reserveBehind(o) :
+        refuge?.out && o.edge===e ? Math.min(TRAFFIC.stopGap,.65+car.speed*.32) : TRAFFIC.stopGap;
       if (gap < buffer) { tgt = 0; hard = true; held = true; }
       else if (e.mw) {
         // Follow at a time headway, matching the leader's speed (an IDM-like
@@ -4870,6 +4744,8 @@ export class Traffic {
     for (let i = 0; i < this._obst.length; i += OBST_N) {
       const rx = this._obst[i] - p.sx, rz = this._obst[i + 1] - p.sz;
       const fwd = rx * fx + rz * fz;
+      if (sprint && fwd > 0 && fwd < NIGHT_LOOK && Math.abs(fx*rz - fz*rx) < 4 &&
+          sameLevel(p.sy,this._obst[i+3])) sprint = false;
       if (fwd <= 0 || fwd > obstReach) continue;
       const lat = Math.abs(fx * rz - fz * rx);
       const obj = !e.mw && this._targets[i];
@@ -5035,7 +4911,7 @@ export class Traffic {
     // priority is within a few seconds of the junction. Traffic lights are not
     // here: the schedule stops for those.
     let ctlHold = 0;
-    const ctl = (dEnd < CTL_REACH && p.next) ? this._ctlOf(e) : CTL.NONE;
+    const ctl = (dEnd < (city ? Math.max(CTL_REACH,look + 12) : CTL_REACH) && p.next) ? this._ctlOf(e) : CTL.NONE;
     if (ctl) {
       if (p.ctlE !== e) { p.ctlE = e; p.ctlT = 0; p.ctlStood = 0; }
       const dLine = dEnd - e.ctlBack - half;                         // nose to the line
@@ -5122,7 +4998,7 @@ export class Traffic {
       blocked=true;
     }
     if (target>=0 || p.footWait || p.pass) {
-      const canPass = !e.mw && !held && !blocked && !sigHeld && !ctlHold &&
+      const canPass = !strike?.stop && !p.meet && !e.mw && !held && !blocked && !sigHeld && !ctlHold &&
         !yielding && p.atStop<0 && tgt>0 && !squeeze;
       const cap = passSpeed(this,p,room<0.6 ? target : -1,canPass,dt,near);
       if (cap<Infinity) {
@@ -5141,34 +5017,38 @@ export class Traffic {
     // including across a slot rollover, without inheriting a new fright.
     p.shotQueue=!!((target>=0 && this._targets[target].hull.driver?.dead) || p.pass?.hull?.driver?.dead ||
       (leader?.shotQueue && leadD<Math.max(14,car.speed*1.6+8)));
-    if (p.gunfire || p.shotQueue || p.pass?.moving || p.personAhead) {
+    if (strike || p.gunfire || p.shotQueue || p.pass?.moving || p.personAhead) {
       const cap=guardPedestrians(this,p,fx,fz,near);
       if (cap<Infinity) { tgt=Math.min(tgt,cap); blocked=true; }
     }
+    if (city && !sprint && desire > e.speed * CITY_MAX) {
+      desire = e.speed * p.cityK;
+      tgt = Math.min(tgt, desire);
+    }
+    if (p.ambientStop || strike?.stop) { tgt = 0; hard = blocked = true; }
     p.blk = blocked;
 
-    // ---- the horn. A driver pinned under 30 % of what they WANT to do, for
-    // long enough that it's clearly not just flow (2.5 s), by whoever is ahead
-    // — the player, mostly — leans on it. Personal 6–16 s cooldown so no one
-    // machine-guns, the global pool caps the whole city at ~2/s, red lights
-    // are exempt (sigHeld — you honk at the idiot ignoring a green, not at the
-    // light), and the honk budget being global, only cars near enough to
-    // be plausibly audible fire it. Deliberately NOT deterministic across
-    // clients: a horn is a reaction to a local player and there is no reason
-    // for two people to hear the same one.
+    // A minority also honk after following the same slow driver for a while.
+    // Keep the existing personal cooldown and the shared audible horn budget.
     car._hornCd = (car._hornCd || 0) - dt;
     // Patience propagates down a queue: the first car at a red is sigHeld, and
     // everyone pinned behind a car that is itself waiting for a reason inherits
     // that reason (_sigQ, one frame late — good enough).
     // …and so does standing for somebody on a zebra, or at a give-way line.
-    p.sigQ = !!refuge || sigHeld || yielding || ctlHold === 1 || passHeld || !!p.footWait || !!p.pass || !!leader?.sigQ;
-    if (held && !p.sigQ && car.speed < desire * HONK_FRAC) p.heldT += dt;
+    p.sigQ = !!p.ambientStop || !!refuge || sigHeld || yielding || ctlHold === 1 || passHeld || !!p.footWait || !!p.pass || !!leader?.sigQ;
+    p.hornQuiet = p.sigQ || junctionWait || crossHeld || !!squeeze || !!p.meet || p.atStop >= 0 ||
+      !!p.ambientChase || !!strike || !!p.gunfire || !!leader?.hornQuiet;
+    if (held && !p.hornQuiet && car.speed < desire * HONK_FRAC) p.heldT += dt;
     else p.heldT = 0;
-    if (p.heldT > HONK_HELD && car._hornCd <= 0 && this._hornPool >= 1 &&
+    const impatient = city && leader
+      ? impatientBehind(p, held && !turning ? leader : null, leadD, desire, dt)
+      : p.heldT > HONK_HELD;
+    if (!leader || !city) p.slowT = 0;
+    if (impatient && car._hornCd <= 0 && this._hornPool >= 1 &&
         dist(p.sx - this._px, p.sz - this._pz) < HONK_R) {
       this._hornPool -= 1;
       car._hornCd = HONK_CD_MIN + Math.random() * HONK_CD_VAR;
-      p.heldT = 0;                                // re-arm: the next honk waits its 2.5 s again
+      p.heldT = p.slowT = 0;
       horn(p.sx, p.sz);
       this.onHonk?.(p.sx, p.sz);
     }
@@ -5183,9 +5063,15 @@ export class Traffic {
         if (p.ri > 0 && p.route[p.ri - 1].e.mw === 2) { p.eL = p.eF = 2; p.eT = -1e9; p.eD = 0; p.eHeld = 0; }
         else bodyAdopt(p);
       }
-      const cap = bodyLane(p, car, this.cars, T, dt, leader, desire);
+      // Defer optional passing while a siren is alongside. Keep mandatory
+      // merges, work zones and exits under the normal lane controller.
+      const yielding = (this.responses?.size || p.emergencyOffset) &&
+        motorwayRefuge(p, this.responses, T, dt);
+      const cap = yielding && p.ln < 2 ? Infinity : bodyLane(p, car, this.cars, T, dt, leader, desire);
       if (cap < tgt) tgt = cap;
-    } else p.eOn = 0;
+    } else if (p.eOn) {
+      p.eOn = p.emergencyOffset = 0;
+    }
 
     // ---- v11: the lane first, because the driver now steers FOR it. Same
     // offset as ever (right of the centreline, clear of the kerb, round the
@@ -5236,7 +5122,10 @@ export class Traffic {
     // a carriageway or a slip road: its lane is js/mwlanes.js's, already a
     // smooth function of shared time (the lane change is its cosine ramp),
     // and so is the indicator
-    if (re.mw) { p.laneOff = laneOffset(p, p.ri, p.s, T); car.blink = blinkOf(p, T); }
+    if (re.mw) {
+      p.laneOff = laneOffset(p, p.ri, p.s, T) + p.emergencyOffset;
+      car.blink = blinkOf(p, T) || Math.sign(p.emergencyOffset);
+    }
     else if (p.refuge?.out) car.blink=p.refuge.blink;
     else if (p.pass) car.blink = p.pass.rejoin || p.pass.d >= p.pass.back-3 ? -p.pass.side : p.pass.side;
     else car.blink = turnSignal(this, p);
@@ -5280,7 +5169,7 @@ export class Traffic {
         if (es < tgt) tgt = es;
       }
     }
-    if (sched && !blocked && !held && !sigHeld && !ctlHold && !(p.atStop >= 0) && !squeeze && lag > LAG_MAX - HAUL_W) {
+    if (!city && sched && !blocked && !held && !sigHeld && !ctlHold && !(p.atStop >= 0) && !squeeze && lag > LAG_MAX - HAUL_W) {
       let hv = nomV + (lag - (LAG_MAX - HAUL_W)) * HAUL_K;
       // (on a motorway the haul is the catch-up's own few km/h over desire at
       // most: a lag there is paid off over a minute, not at 168 km/h)
@@ -5301,7 +5190,9 @@ export class Traffic {
     const decel = e.mw || !b.phys ? BRAKE : b.len > 6 ? 2.7 : 3.6;
     const preview = e.mw || !b.phys ? 0 : b.len*0.27 + car.speed*0.18;
     const reach = Math.max(look + 20, car.speed**2/(2*decel) + preview + 8);
-    const cc = curveCap(p.route, p.ri, bArc, reach, aLat, decel, p.laneOff, b.r0, b.r0c ?? b.r0, preview);
+    // External fixed itineraries need not be append-only.
+    const corners = p.fixed ? null : trafficCorners(p.route);
+    const cc = curveCap(p.route, p.ri, bArc, reach, aLat, decel, p.laneOff, b.r0, b.r0c ?? b.r0, preview, 0, corners);
     if (!e.mw && b.phys && Math.abs(b.kappa)>0.02)
       tgt = Math.min(tgt, Math.sqrt(aLat / Math.abs(b.kappa)));
     if (cc < tgt) tgt = cc;
@@ -5311,7 +5202,7 @@ export class Traffic {
     const L = b.len * AI.WHEELBASE, fa = L * 0.45;
     const ax = b.x - Math.sin(b.heading) * fa, az = b.z - Math.cos(b.heading) * fa;
     const g0 = (p.fArc > bArc - 1 && p.fArc < bArc + fa + 6) ? p.fArc : bArc + fa;
-    const ft = laneFoot(p.route, p.tI ?? p.ri, p.tSeg ?? 0, g0, ax, az, p.pass?.rejoin ?? p.laneOff, b.r0, lanePt, bArc - 1, bArc + fa + 3);
+    const ft = laneFoot(p.route, p.tI ?? p.ri, p.tSeg ?? 0, g0, ax, az, p.pass?.rejoin ?? p.laneOff, b.r0, lanePt, bArc - 1, bArc + fa + 3, corners);
     p.fArc = ft.arc; p.tI = ft.i; p.tSeg = ft.seg;
     if (p.pass?.moving || p.pass?.tight) passFoot(p.pass,ft);
     const sw = stanley(b, ft, v0);
@@ -5322,7 +5213,7 @@ export class Traffic {
     // faster than a person can step away from (under pedestrians.js
     // HIT_MIN_SPEED once it is two metres out).
     let offL = dist(ax - ft.x, az - ft.z);
-    if (offL > LOST_R) {
+    if (offL > LOST_R && !p.meet) {
       // LOST: the body is nowhere near the lane its arc says (a shove, a
       // corner it could not make, a projection that slid along a lane that
       // doubles back). Find where on its route it really is, from a window
@@ -5355,22 +5246,28 @@ export class Traffic {
     // tuned against that law, and a softer one stops metres later
     if (car.flats) tgt = Math.min(tgt, 9 / car.flats.count);
     const bMax = hard ? BRAKE_HARD : BRAKE_SOFT;
-    const accel=alarm && !hesitant && !held && !blocked && !e.mw && b.len<6 ? alarm.accel : ACCEL;
+    const accel=(alarm || strike) && !hesitant && !held && !blocked && !e.mw && b.len<6 ? alarm?.accel ?? 5 : ACCEL;
     const vN = v0 < tgt ? Math.min(tgt, v0 + accel * dt) : Math.max(tgt, v0 - bMax * dt);
     const aW = (vN - v0) / dt;
     // The full tyre model where somebody can see it, the kinematic arc past
     // that: the two share the pose, the speed and the curvature, so a car
     // crossing the line changes nothing anyone could see.
     const dP = dist(b.x - this._px, b.z - this._pz);
-    if (p.refuge?.out) {
+    const reverseBefore=p.reverse;
+    const runUp=p.footWait?.reverse;
+    if (p.meet && driveMeeting(this,p,dt,vN)) {
+      blocked=p.blk=true;
+    } else if (p.refuge?.out) {
       steerRefuge(p,vN,dt,aLat);
-    } else if (!refuge && makeRoom(this,p,near,dt)) {
+    } else if (runUp) {
+      backStep(this,p,dt,fx,fz,p.footWait,1.65);
+    } else if (!refuge && !strike?.stop && makeRoom(this,p,near,dt)) {
       blocked=p.blk=true;
     } else if (VEH.tyreStep && dP < PHYS_R + (b.phys ? PHYS_HYST : 0)) {
       if (!b.phys) { b.yaw = -v0 * (b.kappa ?? 0); b._lat = 0; b.phys = true; }
       const K = VEH.kindOf(car.kind);
       pedalFor(aW, v0, K, CAR_CFG.brake);
-      if (tgt===0 && (p.pass?.moving || passHeld) && Math.abs(v0)<.05) {
+      if (tgt===0 && (strike || p.pass?.moving || passHeld) && Math.abs(v0)<.05) {
         pedal.gas=0; pedal.hb=true;
       }
       const ds = (e.mw ? AI.STEER_RATE : (b.len>6 ? 1.45 : 2.1) / (1 + v0*0.04)) * dt;
@@ -5387,9 +5284,14 @@ export class Traffic {
     if (car.flats) flatDrag(b,car.flats,dt);
     b.heading = angWrap(b.heading);
     if (holdIfBlocked(this,p,near)) {
-      p.reverse=0;
+      if (!p.meet && !e.mw && vN>0) noteBlock(this,p,p.blocker,dt);
+      else p.nose=null;
+      p.blocker=null;
+      if (p.gaveWay) p.reverse=reverseBefore;
+      if (runUp) p.footWait.reverse=runUp;
       blocked=p.blk=true;
-    }
+    } else if (p.meet && b.speed<0) backedUp(p,dt);
+    else if (p.nose) p.nose=null;
     car.speed = b.speed;
     car.steer = b.steer;
     // where along the lane the body has got to: forward only, never past the
@@ -5409,7 +5311,9 @@ export class Traffic {
       if (out > along) ahead = Math.max(ahead, dEnd + Math.min(p.next.len, 10));
     }
     let arc = projectArc(p.route, p.ri, bArc, b.x, b.z, b.heading, ahead, 0.5);
-    if (arc < bArc) arc = bArc;
+    // Let the steering reference follow the body in reverse. The public
+    // route cursor below never rewinds a stop or a timetable.
+    if (arc < bArc && !((p.meet || runUp) && b.speed<0)) arc = bArc;
     p.bArc = arc;
     if (arc > Snom) arc = Snom;
     if (arc < p.sR) arc = p.sR;
@@ -5605,11 +5509,7 @@ export class Traffic {
       if (roads[i]._tg) gone.add(roads[i]);
       if ((i & 4095) === 4095) yield;
     }
-    const rect = t?.rect;
-    const inRect = rect ? (x, z) => x >= rect[0] && x < rect[2] && z >= rect[1] && z < rect[3] : () => false;
-    let junctions = false;
-    for (const jn of this._junctions) if (inRect(jn.x, jn.z)) { junctions = true; break; }
-    if (!gone.size && !junctions) return;
+    if (!gone.size && !t?.signals?.length && !t?.rect) return;
     // 1. edges
     // (the survivors are gathered by the same sliced scan and written back in
     // one step: a second pass over the session's edges was 6 ms of one frame
@@ -5635,9 +5535,6 @@ export class Traffic {
       drop(n.out, (e) => dead.has(e));
       drop(n.inn, (e) => dead.has(e));
       n.outS = null;
-      if (n.dirs) drop(n.dirs, (d) => gone.has(d[2]));
-      if (n.ns) for (const r of n.ns) if (gone.has(r)) n.ns.delete(r);
-      if (n.ew) for (const r of n.ew) if (gone.has(r)) n.ew.delete(r);
       if (!n.out.length && !n.inn.length) this._nodes.delete(keyOf(n.x, n.z));
     }
     // 2. the edge grid and the population cells: only the keys the dead edges
@@ -5653,6 +5550,7 @@ export class Traffic {
     yield;
     for (const k of gk) {
       if ((++step & 511) === 0) yield;
+      this._signalPlan.dirty.add(k);
       const a = this._egrid.m.get(k);
       if (!a) continue;
       drop(a, (e) => dead.has(e));
@@ -5686,26 +5584,11 @@ export class Traffic {
       this._ukeys.delete(r);
       r._tg = 0;
     }
-    // 4. the lights standing on the tile
-    if (junctions) {
-      const off = new Set();
-      for (const jn of this._junctions) if (inRect(jn.x, jn.z)) off.add(jn);
-      drop(this._junctions, (jn) => off.has(jn));
-      drop(this._sigLive, (jn) => off.has(jn));
-      for (const jn of off) {
-        this._jgrid.remove(jn._gk, jn);
-        if (!this._jgrid.m.get(jn._gk)?.length) this._jgrid.m.delete(jn._gk);
-        jn.group.dispose();
-      }
-      this._sigBatch.flush();
-      for (let i = 0; i < this.edges.length; i++) {
-        const e = this.edges[i];
-        if (e.sig && off.has(e.sig)) { e.sig = null; e.sigD = 1e9; }
-        if ((i & 8191) === 8191) yield;
-      }
-    }
+    this._signalPlan.changed(nodes);
+    this._signalPlan.remove(t);
     this._graphRevision = (this._graphRevision ?? 0) + 1;
     this._culDirty = true;
     if (lone) this._recut(lone, gone);
+    if (!this._recutting) yield* this._bindSignals();
   }
 }

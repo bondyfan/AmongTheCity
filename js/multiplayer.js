@@ -7,7 +7,9 @@ import { makePanel, confirmPanel, anyPanelOpen, el } from './panel.js';
 import { openFriends, bindFriendButton } from './social/friends.js';
 import { chooseCity } from './freecities.js';
 import { sanitizeName } from './nickname.js';
-import { newPlayerLook, validLook } from './characters/appearance.js';
+import { validLook } from './characters/appearance.js';
+import { allowedChoice, sameIdentity, starterLook } from './premium/creator/model.js';
+import { hasPremium } from './premium/access.js';
 import { REGIONS } from './regions.js';
 import { placeOf } from './startplace.js';
 
@@ -93,10 +95,41 @@ export async function openAccount() {
 async function lobby(accountOnly = false) {
   for (;;) {
     const choice = await lobbyPage(accountOnly);
-    if (choice?.action !== 'friends') return choice;
-    await openFriends();
+    if (choice?.action === 'edit') {
+      const { character, owner } = choice;
+      const { name, keep } = await nickname(character);
+      if (!name) continue;
+      try {
+        await editAccountLook({ character, owner, name, keep, accountOnly });
+      } catch (e) {
+        await confirmPanel({ title:'Postavu se nepodařilo uložit', text:e.message, yes:'Zpět', no:'Zavřít' });
+      }
+    } else if (choice?.action === 'friends') await openFriends();
+    else return choice;
     if (anyPanelOpen() || !account()) return null;
   }
+}
+
+async function editAccountLook({ character, owner, name, keep, accountOnly }) {
+  const checkProfile = () => {
+    const user = account();
+    if (!owner || user?.uid !== owner || user.character?.version !== character?.version ||
+        user.character?.look !== character?.look) throw Error('Účet nebo postava se změnily. Zkus to znovu.');
+  };
+  checkProfile();
+  let look = character?.look;
+  if (!keep) {
+    if (!(await loadRoster()).ready) return;
+    const { showCreator } = await import('./characters/creator.js');
+    checkProfile();
+    look = await showCreator({ code: look || starterLook(name,hasPremium()), modal:true, commit:false,
+      source: accountOnly ? 'creator/account' : 'creator/multiplayer', start:'Uložit postavu' });
+    if (!look) return;
+    checkProfile();
+    if (!allowedChoice(look,character?.look,hasPremium())) throw Error('Vlastní úpravy uložíš s Premium.');
+  }
+  if (look && (look !== character?.look || name !== character?.name))
+    await request('character', { name, look, version:character?.version });
 }
 
 function lobbyPage(accountOnly) {
@@ -175,7 +208,10 @@ function lobbyPage(accountOnly) {
       friends.onclick = () => done({ action:'friends' });
       unbindFriends = bindFriendButton(friends);
       page.append(row, friends);
+      const owner = account().uid;
+      const edit = () => done({ action:'edit', character, owner });
       if (accountOnly) {
+        page.append(link(character ? 'Upravit postavu pro multiplayer' : 'Vytvořit postavu pro multiplayer', edit));
         page.append(el('p', '', 'Kampaň a volná hra se ukládají zvlášť. Jako host máš v tomto prohlížeči vlastní postup.'));
         for (const { label, copy } of guestCopies()) {
           page.append(link('Zkopírovat ' + label + ' hosta na účet', () => {
@@ -191,7 +227,7 @@ function lobbyPage(accountOnly) {
       }
       if (!character) {
         const b = el('button', 'atc-menu-btn primary', 'Vytvořit postavu');
-        b.onclick = () => done({ action: 'edit' });
+        b.onclick = edit;
         page.append(el('p', '', 'Vyber si přezdívku a vzhled. Postavu najdeš i na jiném zařízení po přihlášení stejným účtem.'), b);
         b.focus();
         return;
@@ -210,7 +246,7 @@ function lobbyPage(accountOnly) {
         page.append(b);
       }
       const actions = el('div', 'mp-profile');
-      actions.append(link('Upravit postavu', () => done({ action: 'edit', character })),
+      actions.append(link('Upravit postavu', edit),
         link('Smazat herní účet', () => done({ action: 'delete' })));
       page.append(actions);
       page.querySelector('.mp-world:enabled')?.focus();
@@ -236,8 +272,8 @@ function lobbyPage(accountOnly) {
 
 function nickname(character) {
   return new Promise(resolve => {
-    let value = '';
-    const p = makePanel({ title: 'Jméno postavy', onClose() { p.root.remove(); resolve(value); } });
+    let value = '', keep = false;
+    const p = makePanel({ title: 'Jméno postavy', onClose() { p.root.remove(); resolve({name:value,keep}); } });
     p.root.classList.add('atc-cities', 'atc-lobby');
     const nameIn = el('input', 'atc-menu-name');
     nameIn.maxLength = 14; nameIn.autocomplete = 'off';
@@ -245,13 +281,16 @@ function nickname(character) {
     nameIn.value = character?.name ?? '';
     const label = el('p', '', 'Tuhle přezdívku uvidí ostatní hráči. Použij nejvýš 14 znaků.');
     const next = el('button', 'atc-menu-btn primary', 'Vybrat vzhled');
-    next.onclick = () => {
+    function submit(keepLook) {
+      keep=keepLook;
       value = sanitizeName(nameIn.value);
       if (value) p.close();
       else { label.textContent = 'Vyplň viditelnou přezdívku.'; nameIn.focus(); }
-    };
+    }
+    next.onclick = () => submit(false);
     nameIn.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) next.click(); };
     p.body.append(label, nameIn, next);
+    if (character?.look) p.body.append(link('Uložit jen přezdívku', () => submit(true)));
     p.open();
     nameIn.focus();
   });
@@ -265,15 +304,6 @@ export async function chooseMultiplayer() {
     try {
       if (action === 'delete') {
         await deleteAccount();
-      } else if (action === 'edit') {
-        const name = await nickname(character);
-        if (!name) continue;
-        const { ready } = await loadRoster();
-        if (!ready) continue;
-        const { showCreator } = await import('./characters/creator.js');
-        const look = await showCreator({ code: character?.look || newPlayerLook(name), modal: true, commit: false,
-          start: 'Uložit postavu' });
-        if (look) await request('character', { name, look, version: character?.version });
       } else {
         const place = await chooseCity(null, null, null, world, pick.lastPlace);
         if (!place) continue;
@@ -304,6 +334,9 @@ async function loadRoster() {
 }
 
 export async function updateHaircut(name, version, look) {
+  const saved = account()?.character;
+  if (!saved || saved.version !== version || !sameIdentity(look,saved.look))
+    throw Error('Vzhled se změnil. Otevři kadeřnictví znovu.');
   const result = await request('character', { name, version, look });
   return result.character;
 }

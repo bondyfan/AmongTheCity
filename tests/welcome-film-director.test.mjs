@@ -330,6 +330,38 @@ test('a failed warmup releases its resources and is looked up only once more at 
   clean();
 });
 
+test('Cars by the film camera borrow the near model for one draw, including all four wheels', async () => {
+  const { locations } = await import('../js/welcome/film/locations.js');
+  const { ctx, film, clean } = setup();
+  function parked(x,z,far=true) {
+    const mesh=new T.Group();
+    const wheels=Array.from({length:4},()=>({visible:!far}));
+    mesh.userData.lod={near:{visible:!far},far:{visible:far},far_:far,wheels};
+    return {x,z,mesh};
+  }
+  const parkedCar=parked(365,-295), farther=parked(440,-294), hidden=parked(363,-294);
+  const alreadyNear=parked(362,-295,false);
+  hidden.mesh.visible=false;
+  const cars=new Set([parkedCar,farther,hidden,alreadyNear]);
+  ctx.vehicles={cars,focus:ctx.player.pos};
+  const sites=locations(ctx);
+  const lod=parkedCar.mesh.userData.lod;
+  try {
+    ctx.camera.position.set(361,220.6,-294);
+    sites.detailCars();
+    sites.detailCars();
+    assert.ok(lod.near.visible && !lod.far.visible && lod.wheels.every(w=>w.visible));
+    assert.ok(hidden.mesh.userData.lod.far_ && farther.mesh.userData.lod.far_);
+    assert.equal(ctx.vehicles.focus,ctx.player.pos);
+    await Promise.resolve();
+    assert.ok(!lod.near.visible && lod.far.visible && lod.wheels.every(w=>!w.visible));
+    assert.equal(alreadyNear.mesh.userData.lod.far_,false);
+    sites.detailCars();
+    assert.equal(lod.far_,false);
+  } finally { sites.dispose(); film.skip(); clean(); }
+  assert.equal(lod.far_,true);
+});
+
 test('only the live apartment can light the main camera and the game retains its render hook', async () => {
   const { locations } = await import('../js/welcome/film/locations.js');
   const { flatLight, updateRoom } = await import('../js/roomlight.js');

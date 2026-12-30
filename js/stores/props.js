@@ -82,10 +82,13 @@ export function goodsPile(max, w, d, y0) {
   return g;
 }
 
+let lidlWire;
 /** One trolley or basket as a mesh the player (or one shopper) carries. */
-export function carrierMesh(kind, hex) {
+export function carrierMesh(kind, hex, chainId) {
   const g = new THREE.Group();
-  const mesh = new THREE.Mesh(kind === 'trolley' ? trolleyGeometry(hex) : basketGeometry(hex), fixtureMaterial());
+  // The wire has no stock cell. Keep the thin rods off the goods atlas.
+  const mat = chainId === 'lidl' ? (lidlWire ??= new THREE.MeshLambertMaterial({vertexColors:true})) : fixtureMaterial();
+  const mesh = new THREE.Mesh(kind === 'trolley' ? trolleyGeometry(hex) : basketGeometry(hex), mat);
   g.add(mesh);
   const pile = kind === 'trolley' ? goodsPile(27, 0.46, 0.7, 0.52) : goodsPile(9, 0.36, 0.22, 0.03);
   if (kind === 'trolley') pile.position.z = -0.12;

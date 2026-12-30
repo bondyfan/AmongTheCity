@@ -64,6 +64,10 @@ export const MOVES = Object.freeze({
     key: 'pushKick', isKick: true, hand: 'R', speed: 1, open: .275, shut: .315, chain: .54, end: .64,
     dmg: 0, reach: 1.2, blood: 0, sfx: 'light',
   }),
+  carKick: Object.freeze({
+    key: 'carKick', isKick: true, hand: 'R', speed: 1, open: .30, shut: .34, chain: .58, end: .68,
+    dmg: 42, reach: 1.2, blood: 0, sfx: 'heavy',
+  }),
   jab: Object.freeze({
     key: 'jab', role: 'fightJab', hand: 'L', speed: 1.42,
     open: 0.20, shut: 0.32, chain: 0.40, end: 0.80,
@@ -201,6 +205,25 @@ export function fightsBack(pid, arch) {
   return ((hash32(id, S_FIGHT) >>> 8) / 16777216) < share;
 }
 
+// Nerve and technique are independent. Roll once per incoming swing, never
+// once per frame. The cooldown leaves a real opening after a successful read.
+const FIGHTERS = [
+  { skill: 'novice',   pace: 1.45, speed: .90, damage: -1, windup: .72, gap: 1.35, recover: .46, dodge: .07, parry: .12, rest: 1.65 },
+  { skill: 'regular',  pace: 1.82, speed: 1.06, damage: 1, windup: .52, gap: .92, recover: .29, dodge: .22, parry: .26, rest: 1.18 },
+  { skill: 'trained',  pace: 2.15, speed: 1.24, damage: 3, windup: .39, gap: .62, recover: .21, dodge: .42, parry: .39, rest: .87 },
+].map(Object.freeze);
+
+export function fighterOf(pid) {
+  const u = (hash32(pid, S_FIGHT + 2) >>> 0) / 4294967296;
+  return FIGHTERS[u < .34 ? 0 : u < .78 ? 1 : 2];
+}
+
+export function readPunch(pid, attempt, profile, hook) {
+  const roll = (hash32(pid, S_FIGHT + 3 + attempt) >>> 0) / 4294967296;
+  if (roll < profile.dodge) return roll < profile.dodge / 2 ? 'left' : 'right';
+  return !hook && roll < profile.dodge + profile.parry ? 'parry' : null;
+}
+
 // ---- a pedestrian's own punches ------------------------------------------
 
 /** What a brawling pedestrian's punch costs the player, and how a block takes it. */
@@ -211,7 +234,6 @@ export const PED_PUNCH = Object.freeze({
   arcCos: 0.55,          // they have to be roughly facing you
   blockK: 0.2,           // a block lets this much through
   blockCos: 0.34,        // …if you face within 70 degrees of the punch
-  gap: [1.3, 2.2],       // seconds between their punches
   // A man who has made his point: this long since YOU last hit him and he
   // lets it go. Without it a player who stands and takes it is beaten flat
   // (measured: about seventeen seconds of standing still in the first build).

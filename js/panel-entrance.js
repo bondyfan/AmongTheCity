@@ -1,3 +1,4 @@
+import { region } from './regions.js';
 import { vestibuleFinish } from './panel-lobby.js';
 
 // Positive z faces the pavement. Keep the end of the bottom tread at the
@@ -18,6 +19,17 @@ export function portal(at, block, w, h, door, floor, labels) {
   at(0, -.322, 1.018, step, .386, .344, stone, 'entryStone');
   at(0, h + .157, .704, apron, .128, 1.54, block.ink, 'entryMetal');
   at(0, h + .132, 1.487, apron + .022, .144, .055, zinc, 'entryMetal');
+  // Flush coir inlay between the sill and the anti-slip strips. Use the
+  // block seed across both the economy entrance and the walkable lobby.
+  if (region().czech && block.seed%7<2 && w>=1.2) {
+    const u=(block.seed&1 ? 1 : -1)*Math.min(.22,w*.5-.48);
+    at(u,-.005,.452,.86,.012,.446,0x383531);
+    at(u,.002,.452,.791,.006,.383,0x896144);
+    if (detailed) for (const s of [-1,1]) {
+      at(u+s*.13,.006,.455,.153,.003,.258,0x74533d);
+      at(u+s*.34,.006,.452,.024,.004,.377,0x433832);
+    }
+  }
 
   // Reserve the first 24 cm beside each jamb for existing facade posts.
   const space = ((door?.entry.len ?? 5) - w) * .5;

@@ -1,3 +1,5 @@
+import { allowedChoice } from './premium/creator/model.js';
+import { hasPremium } from './premium/access.js';
 import { soloKey, soloStore } from './account-saves.js';
 import { regionKey, regionId, REGIONS } from './regions.js';
 import { FREE_SAVE_KEY } from './savegame.js';
@@ -38,7 +40,7 @@ export function freeProfiles() {
 
 export function freeChoice(profile, code, action, realistic = true) {
   const current = freeProfiles().profiles.find(p => p.stamp === profile.stamp);
-  if (!current || !(current.existing ? validLook(code) : creatorLook(code))) return null;
+  if (!current || !(current.existing ? validLook(code) : allowedChoice(code,null,hasPremium()))) return null;
   const { local, key, resume, saved, state } = current;
   const replay = action === 'replay', restart = action === 'restart';
   if (action === 'resume' ? !resume : !['start','restart','replay'].includes(action)) return null;

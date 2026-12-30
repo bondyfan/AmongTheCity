@@ -40,6 +40,14 @@ export function sameLevel(ya, yb, dist = 0) {
   return d <= gap && d >= -gap;
 }
 
+// A walker's y is relative to the pavement. Stop passengers use a world
+// transform until boarding, then a local transform inside the moving bus.
+export function pedestrianAtLevel(p, y) {
+  if (p.carried || p.state === 'ride') return false;
+  const feet = p.gy != null ? p.gy + (p.y ?? 0) : p.mesh?.position?.y ?? p.y;
+  return sameLevel(feet, y);
+}
+
 /**
  * Does a thing standing at `y` reach into the band a body occupies from
  * `base` up to `base + tall` (a mast, a hull, a tram)? Used where one of the

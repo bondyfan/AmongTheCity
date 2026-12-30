@@ -108,7 +108,7 @@ try {
   console.log('Active GPU', await page.evaluate(() => checkGPU()));
   await wait(() => {
     checkGPU();
-    window.target = __atc.parked.find(c => c.kind === 'octavia' && c.color === 0x2061aa &&
+    window.target = __atc.parked.find(c => c.parkOrigin === 'loan' && c.color === 0x2061aa &&
       Math.hypot(c.x-__atc.player.pos.x,c.z-__atc.player.pos.z) < 50);
     return !!window.target && __atc.career.welcomeReady();
   });

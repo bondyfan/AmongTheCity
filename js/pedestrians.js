@@ -181,9 +181,14 @@ import { ForestWalks } from './pedestrian-forest.js';
 import { VillageWalks } from './pedestrian-villages.js';
 import { WalkerBatches, compactWalker, detailWalker } from './pedestrian-batches.js';
 import { hearGunfire, stepFright, cancelFright } from './pedestrian-threat.js';
+import { StreetReactions } from './street-reactions.js';
+import { VehicleDodge } from './vehicle-dodge.js';
 import { stepWalker, walkHeight } from './characters/walk-cycle.js';
+import { approachTime, approachFraction, paceRoute, travel, turnWalker, stopTurning } from './pedestrian-locomotion.js';
 import { hourAt, isWeekend, crowdK, venueK } from './dayrhythm.js';
 import { DW, buildTimeline, sampleTimeline } from './dwell.js';
+import { pausePose } from './outdoor-pauses.js';
+import { benchPose, benchTiming, restMotion } from './bench-rest.js';
 import { SITE, SiteIndex, RoadIndex, stopSpot, stopBay, STOP_SPREAD, isFoodVenue } from './crowdsites.js';
 import { SEAT_H } from './furniture.js';
 import { doorsOf } from './transitbody.js';
@@ -428,13 +433,10 @@ const LAT_EASE = 3;           // m over which a walker moves in from the side of
 const FREE_HOLD = 14;          // s a walker with no schedule waits at a kerb for a gap before going anyway
 const ALONG_MAX = 30;          // m of carriageway in one run past which a beat is walking ALONG the road, not over it
 const SEAT_Y = SEAT_H;         // top of a bench seat over the paving: the bench's own number (js/furniture.js)
-const BENCH_END = 1.25;        // m from the middle of a bench somebody stands who found it full
-const SEAT_HALF = 0.42;        // two people on its 1.7 m of slats sit this far either side of the middle
 const SEAT_KEEP = 420;         // s a schedule is remembered at its bench after its generation: see _seatOf
 const BENCH_R = 6.5, STOP_R = 10, SHOP_R = 9;   // how far off the beat each is still "beside it"
 const TRAM_STOP_R = 24;           // …a tram platform (js/tramwait.js): further, as long as no carriageway is in between
 const STEP_SPEED = 1.1;        // m/s walking over to a bench or a shelter
-const SIT_BLEND = 0.45;        // s folding into the seat
 const BOARD_P = 0.28, ALIGHT_P = 0.24;  // share of walkers passing a served stop who take the bus
 const BOARD_P_TRAM = 0.5;               // …who take the tram, where the beat passes a tram platform
 // s: nobody waits longer than this for a bus. Five minutes, not two and a
@@ -589,6 +591,8 @@ export class Pedestrians {
     this.max = MAX_PEDS;
     this.groups = new WalkingGroups();
     this.batches = new WalkerBatches(scene);
+    this.reactions = new StreetReactions();
+    this.dodges = new VehicleDodge(this);
     this._movingCars = new NearbyCars();
     this._parkedCars = new NearbyCars();
     // The normalised camera, written only by setViewer(): {x, z, dx, dz, cos,
@@ -1493,6 +1497,8 @@ export class Pedestrians {
       this.sites.near(_P.x, _P.z, TRAM_STOP_R, near);
       for (const q of near) {
         if (q.kind === SITE.ZEBRA) continue;
+        // The bus queue owns the whole journey, including the walk off at the other end.
+        if (this.busPassengers && q.kind === SITE.STOP && !q.tram) continue;
         const d = dist(q.x - _P.x, q.z - _P.z);
         if (d > STOP_R && !q.tram) continue;
         const f = found.get(q);
@@ -1513,10 +1519,13 @@ export class Pedestrians {
       for (const c of s.cross) if (arc > c.g0 - 2 && arc < c.g1 + 2) onRoad = true;
       if (onRoad) continue;
       if (q.kind === SITE.BENCH) {
-        if (bd > BENCH_R) continue;
+        if (bd > BENCH_R || (s.pair && q.offset===0)) continue;
+        // Don't reserve a visit from a parallel path behind the backrest.
+        this._poseOn(s.steps, arc, _P);
+        if ((_P.x-q.x)*Math.sin(q.h)+(_P.z-q.z)*Math.cos(q.h)<-.15) continue;
         const rd = this.drive.nearest(q.x, q.z, 8);
         if (rd && rd.d < rd.hw + 0.3) continue;        // a bench mapped in the road
-        out.push({ arc, kind: DW.BENCH, p: 0.42, min: 24, vr: 44, sid: q.sid, site: q, d: bd });
+        out.push({ arc, kind: DW.BENCH, ...benchTiming(q.style), sid: q.sid, site: q, d: bd });
       } else if (q.kind === SITE.STOP) {
         // A tram platform (js/tramwait.js) can be an island: one across a lane
         // of traffic from this beat is not walked to (the step over to a stop
@@ -1555,8 +1564,7 @@ export class Pedestrians {
   // tOut, v: see sampleTimeline). Returns ONE shared scratch record: read it
   // before the next call.
   _arcAt(s, wt) {
-    if (s.flow) return groupArc(s, wt, _TL);
-    return sampleTimeline(s.tl, wt, _TL);
+    return paceRoute(s, s.flow ? groupArc(s, wt, _TL) : sampleTimeline(s.tl, wt, _TL));
   }
 
   // ------------------------------------------------------------ visibility ----
@@ -1642,7 +1650,7 @@ export class Pedestrians {
 
   // ----------------------------------------------------------------- loop ----
 
-  update(dt, focus, contact = null) {
+  update(dt, focus, contact = null, autoStep = false) {
     const wt = this.now();
     const fx = focus.x, fz = focus.z;
 
@@ -1685,12 +1693,18 @@ export class Pedestrians {
       this._parkedCars.fill(null);
     }
     this._hitPass(hitDt);
+    this.dodges?.begin(focus,contact?.player);
+    this.dodges?.stepPlayer(contact?.player,dt,wt,autoStep);
 
     // --- walk / ragdoll ---
     this.crossers.length = 0;
     this.batches.begin();
     let detailBudget = 4;
     for (const p of this.peds) {
+      p.outdoorEdit?.restore();
+      p.outside = null;
+      p.conversing = false;
+      if (p.dodge && (p.carried || p.state!=='walk')) p.dodge=null;
       if (p.carried) continue;
       if (p.hitCd > 0) p.hitCd -= dt;
       // 'held' before everything, because it is the one state this file does
@@ -1708,14 +1722,16 @@ export class Pedestrians {
         this._noteBody(p);
         continue;
       }
+      // Free walkers handed over by other systems can bypass _attach.
+      p.stride ??= { at: wt, speed: 0, metres: 0 };
       const alarm = p.fright || p.motion?.fright;
       // The batched gait has no defensive pose. Spread rig creation for a
       // crowd across frames. WalkerBatches releases it once calm again.
-      if (alarm?.until > wt && p.cit?.compact && detailBudget && (p.x-fx)**2+(p.z-fz)**2 < 36**2) {
+      if ((alarm?.until > wt || p.dodge) && p.cit?.compact && detailBudget && (p.x-fx)**2+(p.z-fz)**2 < 36**2) {
         detailWalker(this.scene,p);
         detailBudget--;
       }
-      if (!alarm || !stepFright(this,p,dt,wt)) {
+      if (!this.dodges?.stepWalker(p,dt,wt) && (!alarm || !stepFright(this,p,dt,wt))) {
         if (p.free) this._freeStep(p, dt);
         else this._schedStep(p, dt, wt, contact);
       }
@@ -1731,7 +1747,9 @@ export class Pedestrians {
     const dx = p.x - x, dz = p.z - z;
     const stride = Math.max(2.8, Math.min(7, speed * 1.5)) * dt;
     const d2 = dx * dx + dz * dz;
-    if (dt <= 0 || d2 <= stride * stride || d2 >= 9) return;
+    // A bench can be several metres off the path. On a scare, cover
+    // that distance on foot as well. Leave genuine clock resets alone.
+    if (dt <= 0 || d2 <= stride * stride || (d2 >= 9 && !(p.calm > 0 && d2 < 64))) return;
     const k = stride / Math.sqrt(d2);
     p.x = x + dx * k;
     p.z = z + dz * k;
@@ -1747,7 +1765,9 @@ export class Pedestrians {
     // _TL is one shared record: take what this frame needs before anything
     // below asks the timeline another question
     const nomArc = a.arc, sign = a.sign, kind = a.kind, ref = a.ref, visit = a.i;
-    const tIn = a.tIn, tOut = a.tOut, walked = a.walked;
+    const tIn = a.tIn, tOut = a.tOut, walked = a.walked, turnIn = a.turnIn;
+    const elapsed = wt - p.stride.at;
+    const tick = elapsed > 0 && elapsed <= .3 ? elapsed : dt;
     const nomV = a.v * s.speed;
     // The timetable says they have left (by bus). Whether a bus is really
     // standing there is this client's to see: see _depart.
@@ -1759,7 +1779,10 @@ export class Pedestrians {
       // panicking: gain ground on the nominal, in whichever direction takes
       // them away from the bang (p.fleeSign was set when they were scared)
       p.calm -= dt;
-      p.rush += (FLEE_SPEED - s.speed) * dt * p.fleeSign;
+      p.kerbStart = false;
+      const resume = sign === p.fleeSign ? nomV : 0;
+      const target = p.calm > .36 ? FLEE_SPEED : resume;
+      p.rush = p.rArc + p.fleeSign * travel(p, target, dt, true) - nomArc;
       if (p.rush > RUSH_MAX) p.rush = RUSH_MAX;
       else if (p.rush < -RUSH_MAX) p.rush = -RUSH_MAX;
     } else {
@@ -1773,12 +1796,23 @@ export class Pedestrians {
       if (Math.abs(p.rArc - nomArc) < HOLD_MAX
         && (this._kerbUnsafe(s.cross, p.rArc, sign, s.speed, levelOf(p)) || this._carInWay(p, s.cross, sign))) {
         holding = true;
+        p.kerbStart = true;
+        p.pace = 0;
         p.rush = p.rArc - nomArc;
       } else if (p.rush !== 0) {
         // pay the debt back: a little faster than their own pace while the
         // schedule walks, at a full stride while it stands waiting for them
         const step = (nomV > 0 ? Math.max(RUSH_DECAY, 0.4 * s.speed) : 1.3 * s.speed) * dt;
         p.rush -= Math.sign(p.rush) * Math.min(step, Math.abs(p.rush));
+      }
+      if (p.kerbStart && !holding && tick > 0) {
+        // Take a short first step when a car clears. Leave the unspent
+        // distance in the existing delay so the shared clock stays intact.
+        const next = nomArc + p.rush - p.rArc;
+        const step = travel(p, Math.abs(next) / tick, tick);
+        if (step < Math.abs(next) - 1e-6 && elapsed <= .3 && elapsed > 0)
+          p.rush = p.rArc + Math.sign(next) * step - nomArc;
+        else p.kerbStart = false;
       }
     }
     const extra = p.rush - prev;
@@ -1791,24 +1825,31 @@ export class Pedestrians {
     // real direction, or a fleeing walker moonwalks down the pavement — and
     // walks down the wrong side of it, since which side is "the right side"
     // depends on which way you are heading.
-    const vArc = (arc - p.rArc) / (dt || 1e-3);
+    const undisturbed = !prev && !p.rush && !holding && !(p.calm > 0);
+    const vArc = undisturbed && (elapsed > .3 || elapsed < 0)
+      ? nomV * sign : (arc - p.rArc) / (tick || 1e-3);
     p.rArc = arc;
-    const still = Math.abs(vArc) < 0.08;
-    // At a turn a frame can straddle the end of the walk. Use the actual
-    // timetable direction for an undisturbed party, even on a slow client.
-    const dirS = still || (s.flow && !prev && !p.rush) ? sign : (vArc < 0 ? -1 : 1);
+    const still = Math.abs(vArc) < .001;
+    // At a reversal the timetable knows the outgoing direction even if
+    // the frame straddled the turn. At a stop its sign looks past the
+    // whole visit, so finish the incoming step before facing the activity.
+    const dirS = still || (undisturbed && nomV > 0) ? sign : (vArc < 0 ? -1 : 1);
     if (s.flow) groupPose(s.flow, arc, dirS, _P);
     else this._walkPose(s.steps, arc, dirS, s.lat * this._latK(s.tight, arc, dirS), s.span, _P, s.bay);
     let x = _P.x, z = _P.z, dx = _P.dx, dz = _P.dz;
-    let moving = !still, sit = 0, skirt = still ? 1 : 2;
+    let moving = !still || (undisturbed && nomV > 0 && !p.pose), sit = 0, skirt = still ? 1 : 2;
     this._noteCrossing(s.cross, arc, dirS, still, x, z, levelOf(p));
 
     // ---- doing something there (js/dwell.js) ----
     if (still && nomV === 0 && kind !== DW.WALK && p.rush === 0 && !holding) {
       const d = this._dwellPose(p, s, kind, ref, tIn, tOut, visit);
       x = d.x; z = d.z; dx = d.dx; dz = d.dz; moving = d.moving; sit = d.sit;
-      if (moving) p.stepT += STEP_SPEED * dt;
+      if (moving) p.stepT += dist(x - p.x, z - p.z);
       skirt = 0;
+    } else if (kind===DW.BENCH) {
+      // Someone held up at a kerb still needs to walk to the seat.
+      p.benchLate=visit;
+      p.benchDelay=tIn;
     }
     // Stride smoothing works on the schedule. The temporary step off it
     // is applied once, after any network correction.
@@ -1826,7 +1867,7 @@ export class Pedestrians {
       p.z += (p.bz - p.z) * p.blend;
       if (p.blend > 0.05) moving = true;
     }
-    if ((this.street || s.flow || p.rejoinUntil>wt) && !sit && !p.blend) this._streetStride(p, prevX, prevZ, dt, Math.abs(vArc));
+    if (!sit && !p.blend && elapsed > 0 && elapsed <= .3) this._streetStride(p, prevX, prevZ, tick, Math.abs(vArc));
     const m = p.motion;
     // A walker can take a corner since the last packet. Keep the local
     // path while the sample is within walking distance, since extrapolating
@@ -1843,28 +1884,34 @@ export class Pedestrians {
     }
     if (sit || !contact || this.street || p.sidestep) p.passStep = null;
     else giveWay(p, contact, dx, dz, dt, moving);
-    this._face(p, dx, dz, dt);
+    // Start the pivot on the last short step. The path, passing side and
+    // crossing checks keep the direction of travel until the turn itself.
+    const pivot = undisturbed && turnIn < .24 && turnIn >= 0 && !p.sidestep && !p.blend;
+    this._face(p, dx, dz, tick, moving, pivot);
     // Stride phase from DISTANCE WALKED, so it is shared like everything else
     // and survives the turn-around at the end of the beat without a hitch.
     // `rushT` is the extra ground a panic covered — zero for everyone who has
     // not been scared, which is everyone, almost always.
     p.rushT += Math.abs(extra);
     p.walkT = (walked + p.rushT + p.stepT) * 1.6;
-    p.speed = moving ? Math.max(Math.abs(vArc), sit ? 0 : 0.6) : 0;
-    const elapsed = wt - p.stride.at;
+    p.speed = moving ? Math.min(7, skirt && !p.blend ? Math.abs(vArc)
+      : dist(p.x - prevX, p.z - prevZ) / (tick || 1e-3)) : 0;
+    if (!(p.calm > 0) && !p.kerbStart) p.pace = p.speed;
     p.stride.at = wt;
     const ground = this._feet(p);
-    const y = sit || p.pose === 2 ? ground - sit * p.sitDrop : walkHeight(p.mesh.position.y, ground, elapsed);
+    const y = sit ? ground + sit * (p.bench.y - ground - p.sitDrop)
+      : p.pose === 2 ? ground : walkHeight(p.mesh.position.y, ground, elapsed);
     p.mesh.rotation.y = p.heading;
     if (sit > 0) {
       // folded onto the seat. sitPose is a blend from standing, so easing `sit`
       // in and out is the whole animation.
       p.pose = 2;
       p.stride.speed = 0;
-      p.sitPose(sit, 0);   // 0: an upright bench seat, not the car posture (js/citizen.js)
+      p.sitPose(sit, 0, false, p.bench);
+      if (!this.view || (p.x-this.view.x)**2+(p.z-this.view.z)**2<16**2) restMotion(p,sit,tIn);
     } else if (moving) {
       if (p.pose) { p.pose = 0; p.standPose(); }
-      stepWalker(p, elapsed, nomV || STEP_SPEED, Math.abs(vArc) > .3 ? Math.abs(vArc) : STEP_SPEED);
+      stepWalker(p, elapsed, p.speed || nomV || STEP_SPEED, p.speed);
     } else if (p.pose !== 1) {
       // STANDING. Not animate() with a floor of 0.3: that is a man jogging on
       // the spot at a bus stop (the same trap 'held' documents in the header).
@@ -1909,7 +1956,8 @@ export class Pedestrians {
     for (let i = 0; i < cross.length && !on; i++) on = p.rArc > cross[i].g0 - 0.6 && p.rArc < cross[i].g1 + 0.6;
     if (!on) return false;
     // one stride ahead, the way they are facing
-    const qx = p.x - Math.sin(p.heading) * 0.9, qz = p.z - Math.cos(p.heading) * 0.9;
+    const heading = p.steering?.travelHeading ?? p.heading;
+    const qx = p.x - Math.sin(heading) * 0.9, qz = p.z - Math.cos(heading) * 0.9;
     const pc = this.playerCar, y = levelOf(p);
     if (pc && this._overCar(pc, qx, qz, y)) return true;
     const cars = this.cars;
@@ -2012,7 +2060,7 @@ export class Pedestrians {
   // their own, so two strangers whose bits agreed sat in each other's laps.
   // Now it is first come, first seated: a walker has the half they would have
   // picked unless somebody who sat down EARLIER has it, then the other half,
-  // and with both taken they stand at the end of the bench. A pair sits down
+  // and with both taken they stay on their route. A pair sits down
   // together or not at all.
   //
   // THE ANSWER IS A FUNCTION OF THE SCHEDULES AND OF NOTHING THIS CLIENT DID.
@@ -2057,7 +2105,7 @@ export class Pedestrians {
       sampleTimeline(o.tl, tA, _SL);
       // (_SL is one record and the call below writes it again: read it first)
       const oref = _SL.ref;
-      if (_SL.kind !== DW.BENCH || oref < 0 || o.stops[oref]?.site !== q) continue;
+      if (_SL.kind !== DW.BENCH || oref < 0 || o.stops[oref]?.site?.sid !== q.sid) continue;
       const tB = o.tl.t[_SL.i];
       // there before me (two who arrive in the same instant: the lower key first)
       if (!(tB < tA || (tB === tA && o.key < s.key))) continue;
@@ -2067,31 +2115,26 @@ export class Pedestrians {
     }
     const pref = this._seatPref(s, q);
     let half;
-    if (s.pair) half = (plus || minus) ? 0 : pref;
+    if (q.offset===0) half = s.pair || plus || minus ? 0 : 1;
+    else if (s.pair) half = (plus || minus) ? 0 : pref;
     else half = !(pref > 0 ? plus : minus) ? pref : !(pref > 0 ? minus : plus) ? -pref : 0;
     memo.set(tA, half);
     return half;
   }
 
   _dwellPose(p, s, kind, ref, tIn, tOut, visit) {
+    if (kind === DW.PAUSE) return pausePose(p, s.flow.pause, visit, tIn, tOut, _P, _D, this);
     const px = _P.x, pz = _P.z;
-    let tx = px, tz = pz, fx = _P.dx, fz = _P.dz, sits = false;
+    let tx = px, tz = pz, fx = _P.dx, fz = _P.dz;
     const st = ref >= 0 ? s.stops[ref] : null;
     const q = st?.site;
     if (kind === DW.BENCH && q) {
-      // furniture.js bench(): front along (sin h, cos h), slats along (cos h, -sin h)
-      const sh = Math.sin(q.h), ch = Math.cos(q.h);
-      const half = this._seatOf(s, ref, s.tl.t[visit]);
-      if (half) {
-        const so = half * SEAT_HALF;
-        tx = q.x + ch * so + sh * 0.06; tz = q.z - sh * so + ch * 0.06;
-        sits = true;
-      } else {
-        // no room: stand at the end of the bench, by whoever is on it
-        const so = (this._seatPref(s, q) > 0 ? 1 : -1) * (BENCH_END + (s.pair === 2 ? 0.6 : 0));
-        tx = q.x + ch * so + sh * 0.3; tz = q.z - sh * so + ch * 0.3;
-      }
-      fx = sh; fz = ch;
+      const arrival = s.tl.t[visit];
+      const half = this._seatOf(s, ref, arrival);
+      // A schedule can expire mid-visit. Leave before the slot turns over.
+      const left = s.t0 == null ? tOut : Math.min(tOut, s.t0 + TRIP_T - arrival - tIn);
+      const age = p.benchLate===visit ? Math.max(0,tIn-p.benchDelay) : tIn;
+      return benchPose(this,p,s,st,half,visit,age,Math.max(0,left),_P,_D);
     } else if (kind === DW.STOP && q) {
       const sp = q.spot;
       const off = (rnd01(hash32(s.seed, q.sid, 0x57a9)) - 0.5) * 2 * STOP_SPREAD;
@@ -2103,22 +2146,27 @@ export class Pedestrians {
       tx = px + (vx / d) * step; tz = pz + (vz / d) * step;
       fx = vx / d; fz = vz / d;
     } else if (kind === DW.TALK) {
+      p.conversing = true;
       // the two of a pair turn to each other across the half metre between them
       const out = s.side * (s.pair === 2 ? -1 : 1);
       fx = -_P.dz * out; fz = _P.dx * out;
     }
     const gap = dist(tx - px, tz - pz);
-    const M = Math.max(0.5, gap / STEP_SPEED);
+    const M = approachTime(gap / STEP_SPEED, .5);
     const tm = Math.min(tIn, tOut);
-    let u = tm >= M ? 1 : tm / M;
+    const u = approachFraction(tm, M);
     _D.sit = 0; _D.moving = false;
     if (u < 1 && gap > 0.25) {
       _D.moving = true;
       const out = tIn <= tOut ? 1 : -1;               // going over, or coming back
       fx = (tx - px) / gap * out; fz = (tz - pz) / gap * out;
     } else {
-      u = 1;
-      if (sits) { const k = (tm - M) / SIT_BLEND; _D.sit = k < 0 ? 0 : k > 1 ? 1 : k; }
+      if (kind === DW.STOP || kind === DW.WINDOW) {
+        p.outside = st;
+        p.pauseWeight = Math.max(0, Math.min(1, (tm-M)/.86));
+        p.pauseAge = tIn-M;
+        p.pauseVisit = visit;
+      }
       // a boarder watches for the bus (every sixteenth frame is plenty)
       if (kind === DW.STOP && s.board === ref && this.busAt && (p.checkT = (p.checkT + 1) & 15) === 0) {
         const car = this.busAt(q.x, q.z);
@@ -2236,7 +2284,7 @@ export class Pedestrians {
   // this tab's business alone, so it integrates locally along the beat it was
   // walking and is dropped as soon as nobody can see it go.
   _freeStep(p, dt) {
-    if (p.calm > 0 && (p.calm -= dt) <= 0) p.speed = SPEED_MIN + SPEED_VAR * 0.5;
+    if (p.calm > 0) p.calm -= dt;
     // SOMEBODY CUT LOOSE STILL LOOKS BEFORE STEPPING OUT. The timeline is what
     // stops a scheduled walker at the kerb, and a free one has none: they
     // walked their beat straight across every road on it without a glance, with
@@ -2253,21 +2301,27 @@ export class Pedestrians {
         p.fHold += dt;
       } else if (p.fHold > 0) p.fHold = Math.max(0, p.fHold - dt * 0.5);
     }
-    if (!hold) p.fArc += p.speed * p.fDir * dt;
+    const remaining = p.fDir > 0 ? p.fSpan - p.fArc : p.fArc - p.fLo;
+    const cruise = p.calm > 0 ? p.escapeSpeed ?? 4.2 : p.cruise ?? SPEED_MIN + SPEED_VAR * .5;
+    const goal = Math.min(cruise, Math.sqrt(Math.max(0, remaining) * 7));
+    const step = hold ? 0 : travel(p, goal, dt, p.calm > 0);
+    if (hold) p.pace = 0;
+    p.speed = p.pace;
+    p.fArc += step * p.fDir;
     // A free walker turns where the schedule turned them: at `lo`, not at 0.
     // The first metres of a beat can lie on a carriageway (_plan pulls the
     // turn-around in to the pavement and drops that crossing from the list),
     // and somebody cut loose walked back down to 0, stood in the lane that no
     // driver had been told about and was run over there. (Not a clamp: a body
     // that got up below lo walks out of it, it is not put anywhere.)
-    if (p.fArc <= p.fLo && p.fDir < 0) { if (p.fArc < 0) p.fArc = 0; p.fDir = 1; }
-    else if (p.fArc >= p.fSpan) { p.fArc = p.fSpan; p.fDir = -1; }
+    if (p.fArc <= p.fLo && p.fDir < 0) { if (p.fArc < 0) p.fArc = 0; p.fDir = 1; p.pace = 0; }
+    else if (p.fArc >= p.fSpan) { p.fArc = p.fSpan; p.fDir = -1; p.pace = 0; }
     if (p.trailFlow) groupPose(p.trailFlow, p.fArc, p.fDir, _P);
     else this._walkPose(p.steps, p.fArc, p.fDir, p.side * this._latK(p.tight, p.fArc, p.fDir), p.fSpan, _P, p.bay);
     p.x = _P.x;
     p.z = _P.z;
     let dx = _P.dx, dz = _P.dz;
-    this._noteCrossing(p.cross, p.fArc, p.fDir, false, p.x, p.z, levelOf(p));
+    this._noteCrossing(p.cross, p.fArc, p.fDir, hold, p.x, p.z, levelOf(p));
     this._skirt(p, dx, dz, dt, hold ? 1 : 2, p.speed);
     dx = _K.dx; dz = _K.dz;
     if (p.blend > 0) {
@@ -2275,18 +2329,23 @@ export class Pedestrians {
       p.x += (p.bx - p.x) * p.blend;
       p.z += (p.bz - p.z) * p.blend;
     }
+    if (!hold && !p.blend) this._streetStride(p, p.mesh.position.x - (p.sidestep?.x || 0),
+      p.mesh.position.z - (p.sidestep?.z || 0), dt, p.speed);
     if (p.sidestep) stepAside(p, dt, this);
-    this._face(p, dx, dz, dt);
-    p.mesh.position.set(p.x, this._feet(p), p.z);
+    const pivot = !hold && remaining > step && remaining < .13;
+    this._face(p, dx, dz, dt, !hold, pivot);
     p.mesh.rotation.y = p.heading;
     if (hold && !(p.blend > 0.05)) {
       // standing at the kerb: a stance, not a walk cycle on the spot
+      p.stride.speed = 0;
       if (p.pose !== 1) { p.pose = 1; p.standPose(); }
-      return;
+    } else {
+      if (p.pose) { p.pose = 0; p.standPose(); }
+      p.walkT += step * 1.6;
+      stepWalker(p, dt, p.speed, p.speed);
     }
-    if (p.pose) { p.pose = 0; p.standPose(); }
-    p.walkT += p.speed * dt * 1.6;
-    p.animate(p.walkT, Math.max(0.3, Math.min(1.3, p.speed / 1.4)), 0, p.speed);
+    const ground = this._feet(p);
+    p.mesh.position.set(p.x, walkHeight(p.mesh.position.y, ground, dt), p.z);
   }
 
   // A STANDING CAR IS SOLID TO THE CROWD TOO. A walker's place is a function
@@ -2342,11 +2401,15 @@ export class Pedestrians {
   }
 
   // heading faces the walk direction: dir = (−sin h, −cos h) ⇒ h = atan2(−dx, −dz)
-  _face(p, dx, dz, dt) {
-    const want = Math.atan2(-dx, -dz);
-    let d = want - p.heading;
-    d = ((d + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-    p.heading += d * Math.min(1, dt * 6);
+  _face(p, dx, dz, dt, moving = true, pivot = false) {
+    const want = dx*dx + dz*dz > 1e-10 ? Math.atan2(-dx, -dz) : p.heading;
+    turnWalker(p, pivot ? want + Math.PI : want, dt, p.calm > 0);
+    const t = p.steering;
+    t.travelHeading = want;
+    // The full rig fades clips in resolve(). The crowd needs the same
+    // transition, including when a walker changes detail during a stop.
+    const step = dt / .28;
+    t.idle = moving ? Math.max(0, (t.idle ?? 0) - step) : Math.min(1, (t.idle ?? 1) + step);
   }
 
   // -------------------------------------------------------------- sweep ----
@@ -2577,6 +2640,46 @@ export class Pedestrians {
     const a = this._arcAt(s, wt);
     if (s.flow) groupPose(s.flow, a.arc, a.sign, _P);
     else this._walkPose(s.steps, a.arc, a.sign, s.lat * this._latK(s.tight, a.arc, a.sign), s.span, _P, s.bay);
+    const p = this._walker(s, wt, c, arch, prop, a, _P);
+    s.body = p;
+    p.hp=this.sharedHealth?.(s)??p.hp;
+    return p;
+  }
+
+  // The driver already has a body, a voice and health. Give that same
+  // citizen the normal combat and injury state without minting a walk slot.
+  adoptDriver(c, pid, arch, hp) {
+    const {x,z} = c.group.position, h = c.group.rotation.y;
+    const p = this._walker({seed:pid, speed:1.35, lat:0}, this.now(), c, arch, NO_PROP,
+      {arc:0, walked:0, v:0}, {x, z, dx:-Math.sin(h), dz:-Math.cos(h)});
+    p.sch = null;
+    p.free = 1;
+    p.hp = hp;
+    p.fromCar = true;
+    this._driverWalk(p);
+    return p;
+  }
+
+  // A driver has no pavement itinerary. Start at the feet again after
+  // a fight or a fall, even if they finished on the other side of the car.
+  _driverWalk(p) {
+    const y = this._feet(p), band = {interior:true, yLo:y+.24, yHi:y+1.7, aboveY:y+.3};
+    let len = 0, end = [p.x,p.z];
+    for (const turn of [Math.PI, Math.PI/2, -Math.PI/2, 0]) {
+      const dx = -Math.sin(p.heading+turn), dz = -Math.cos(p.heading+turn);
+      for (let d=.5; d<=18; d+=.5) {
+        const q = {x:p.x+d*dx, z:p.z+d*dz};
+        if (this.world?.collide?.(q,.32,band) || Math.abs(this._gy(q.x,q.z)-y)>.6) break;
+        if (d>len) { len=d; end=[q.x,q.z]; }
+      }
+      if (len>=12) break;
+    }
+    p.steps = [{r:{p:[[p.x,p.z],end]}, off:0, dir:1, base:0, len}];
+    p.fSpan=len; p.fArc=p.fHold=p.rArc=p.blend=0;
+    p.fDir=1;
+  }
+
+  _walker(s, wt, c, arch, prop, a, pos) {
     // How far the figure has to come down to sit: its hip joint stands this
     // high (citizen.js hangs the legs off it), and the hips of somebody seated
     // rest a thigh's thickness over the slats.
@@ -2617,15 +2720,16 @@ export class Pedestrians {
       // what the body is doing right now: 0 walking, 1 standing, 2 seated; the
       // arc it was last drawn at; ground covered stepping off the path to a
       // bench; and the bus it is boarding, if it is
-      pose: 0, rArc: a.arc, stepT: 0, sitDrop: Math.max(0, hipY - SEAT_Y - 0.1),
+      pose: 0, rArc: a.arc, stepT: 0, sitDrop: Math.max(0, hipY - SEAT_Y - (c.human ? .145 : .1)),
       boardCar: null, boardT: 0, boardDone: false, checkT: 0, blendK: 0.8,
       lateS: null, lateT0: 0,           // the schedule whose bus is late, and since when (_depart)
       gx: 1e9, gz: 1e9, gy: null,       // where the ground was last asked, and its answer (_feet)
       // Face the right way and stand at the right point of the stride from the
-      // first frame: _face() eases over ~0.2 s, which would otherwise be a body
+      // first frame: _face() eases the turn, which would otherwise be a body
       // pirouetting into position the moment it arrives.
-      x: _P.x, z: _P.z, heading: Math.atan2(-_P.dx, -_P.dz),
+      x: pos.x, z: pos.z, heading: Math.atan2(-pos.dx, -pos.dz),
       walkT: a.walked * 1.6, speed: s.speed,
+      pace: a.v * s.speed, steering: null, kerbStart: false,
       stride: { at: wt, speed: 0, metres: 0 },
       rush: 0, rushT: 0, calm: 0, fleeSign: 1,
       // free-body state, only meaningful once released. ghostT is the seconds
@@ -2645,8 +2749,7 @@ export class Pedestrians {
       heldArc: 0, cause: null,
     };
     c.group.position.set(p.x, this._feet(p), p.z);
-    s.body = p;
-    p.hp=this.sharedHealth?.(s)??p.hp;
+    c.group.rotation.y = p.heading;
     this.peds.push(p);
     return p;
   }
@@ -2686,6 +2789,7 @@ export class Pedestrians {
     p.ghostT = 0;                       // the GHOST_MAX clock starts here
     p.fHold = 0;                        // seconds stood at a kerb waiting for a gap (see _freeStep)
     p.fSpan = s.span;
+    p.cruise = s.speed;
     p.fLo = s.lo ?? 0;                  // the near end of the beat may lie on a road: see _plan
     // carry on from where the schedule had them, in the direction they faced
     const a = this._arcAt(s, this.now());
@@ -2763,6 +2867,7 @@ export class Pedestrians {
     b.panic = soft ? 0 : PANIC_R;
     b.cause = C_CAR;
     if (!this.hurt(p,b)) return false;
+    if (!soft) this.reactions?.event('crash',p.x,p.z,20,car.y);
     (p.contactCars ??= new Set()).add(car);
     if (soft && p.state === 'walk') startSidestep(p,car,hit,true);
     return true;
@@ -2909,6 +3014,8 @@ export class Pedestrians {
     p.cit?.actStop?.();                          // a recorded fall the fight left on it
     const world = this.world ?? (vehicle && this.terrain ? {footing:this.terrain} : null);
     p.fall = startFall(p,blow,world,this._gy(p.x,p.z));
+    stopTurning(p);
+    p.pace = 0;
     p.speed = 0;
     if (!p.fall) {
       if (!vehicle || !blow.prone) p.ragdollPose();
@@ -2934,7 +3041,9 @@ export class Pedestrians {
       if (p.state !== 'walk') return false;      // only somebody on their feet
       cancelFright(p);
       detailWalker(this.scene,p);
+      stopTurning(p);
       p.state = 'held';
+      p.pace = 0;
       p.speed = 0;
       p.calm = 0;                                // frozen, not fleeing
       // Where the beat had them at the moment of the grab, debt included. The
@@ -3124,6 +3233,7 @@ export class Pedestrians {
     if (p.state === 'held') this.hold(p, false);
     if (p.state !== 'walk' && p.state !== 'brawl' && p.state !== 'ko') return false;
     cancelFright(p);
+    stopTurning(p);
     if (state === 'ko') { this._knockOut(p); return true; }
     this._release(p);
     p.state = 'brawl';
@@ -3182,6 +3292,7 @@ export class Pedestrians {
 
   // a free body back onto the beat it was walking
   _rejoin(p) {
+    if (p.fromCar) return this._driverWalk(p);
     // re-anchor to the nearest point of the beat they were walking; the slide
     // left them off the pavement, and `blend` covers the leftover gap
     let best = 0, bd = Infinity;
@@ -3269,8 +3380,8 @@ export class Pedestrians {
       if (d > r) continue;
       if (p.free) {                       // no schedule to lead: just turn and run
         this._poseOn(p.steps, Math.min(p.fSpan, p.fArc + 6 * p.fDir), _P);
-        if (dist(_P.x - x, _P.z - z) < d) p.fDir = -p.fDir;
-        p.speed = FLEE_SPEED;
+        if (dist(_P.x - x, _P.z - z) < d) { p.fDir = -p.fDir; p.pace = 0; }
+        p.escapeSpeed = FLEE_SPEED;
         p.calm = CALM_T[0] + CALM_T[1] * 0.5;
         continue;
       }
@@ -3282,7 +3393,9 @@ export class Pedestrians {
       const a = this._arcAt(s, wt);
       const ahead = Math.max(0, Math.min(s.span, a.arc + p.rush + 6 * a.sign));
       this._poseOn(s.steps, ahead, _P);
+      const previous = p.calm > 0 ? p.fleeSign : a.sign;
       p.fleeSign = (dist(_P.x - x, _P.z - z) < d ? -1 : 1) * a.sign;
+      if (p.fleeSign !== previous) p.pace = 0;
       p.calm = CALM_T[0] + CALM_T[1] * 0.5;
     }
   }

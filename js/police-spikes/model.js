@@ -6,12 +6,12 @@ import { parts } from '../police-gear-parts.js';
 export function makeStrip() {
   const links = parts(), trim = parts();
   const black = 0x171b22, steel = 0xd7e2ea, yellow = 0xffc510;
-  for (let i=0; i<12; i++) {
-    const x = (i+.5)*.25 - 1.5;
+  for (let i=0; i<2; i++) {
+    const x = (i-.5)*.25;
     for (const sign of [-1,1]) {
-      links.box(black,.39,.033,.053,x,.034+sign*.012,0,0,sign*.76);
+      links.box(black,.292,.033,.053,x,.034+sign*.012,0,0,sign*.76);
       links.plate(steel,.054,.145,.05,x+sign*.058,.115,sign*.065,.005,.006,-sign*.016);
-      links.box(i%2 ? black : yellow,.249,.058,.045,x,.036,sign*.147);
+      links.box(i%2 ? black : yellow,.25,.058,.045,x,.036,sign*.147);
     }
     links.tube(yellow,.032,.02,x,.073,0);
   }
@@ -29,9 +29,11 @@ export function makeStrip() {
   }
   const group = new THREE.Group();
   group.name = 'Police spike strip';
-  const span = new THREE.Mesh(links.geometry(),new THREE.MeshStandardMaterial({
+  const span = new THREE.InstancedMesh(links.geometry(),new THREE.MeshStandardMaterial({
     vertexColors:true, roughness:.5, metalness:.24,
-  }));
+  }),96);
+  const placement = new THREE.Matrix4();
+  let length;
   const caseMesh = new THREE.Mesh(trim.geometry(),new THREE.MeshStandardMaterial({
     vertexColors:true, roughness:.65,
   }));
@@ -42,14 +44,24 @@ export function makeStrip() {
     place(p) {
       group.position.set(p.x,p.y+.023,p.z);
       group.rotation.set(0,p.heading,p.roll,'YXZ');
-      caseMesh.position.x = p.side*p.width/2;
+      // p.width is measured horizontally. Keep the same projected footprint
+      // on a crossfall and repeat the links instead of stretching the teeth.
+      length = p.width/Math.cos(p.roll);
+      span.count = Math.min(span.instanceMatrix.count,Math.ceil(length*2));
+      for (let i=0;i<span.count;i++) {
+        span.setMatrixAt(i,placement.makeTranslation((i+.5-span.count/2)*.5,0,0));
+      }
+      span.instanceMatrix.needsUpdate = true;
+      span.computeBoundingSphere();
+      caseMesh.position.x = p.side*(length/2-.16);
     },
     extend(fraction) {
-      span.scale.x = 2*Math.abs(caseMesh.position.x)*fraction/3;
-      span.position.x = caseMesh.position.x*(1-fraction);
+      span.scale.x = 2*length*fraction/span.count;
+      span.position.x = Math.sign(caseMesh.position.x)*length*.5*(1-fraction);
     },
     dispose() {
       group.removeFromParent();
+      span.dispose();
       for (const mesh of group.children) {
         mesh.geometry.dispose();
         mesh.material.dispose();

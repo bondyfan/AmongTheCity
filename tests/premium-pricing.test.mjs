@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { openPricing } from '../js/premium/pricing/open.js';
+import { previewIndex, previews } from '../js/premium/pricing/features.js';
+import { illustration } from '../js/premium/pricing/scenes.js';
+import { billingMode } from '../js/premium/pricing/plans.js';
+import { PRICES } from '../js/premium/access.js';
+import { offerCopy } from '../js/premium/offers/catalog.js';
+
+test('pricing is inert outside a browser and imports no 3D runtime', async () => {
+  assert.equal(await openPricing(), false);
+  assert.equal(await openPricing({ feature: 'creator', source: 'menu' }), false);
+  assert.equal(typeof globalThis.document, 'undefined');
+});
+
+test('each offer has its own labelled preview and local illustration', () => {
+  assert.equal(new Set(previews.map(p => p.id)).size, 23);
+  for (const [index, item] of previews.entries()) {
+    assert.ok(offerCopy(item.id)?.title, item.id);
+    assert.equal(previewIndex(item.id), index);
+    assert.ok(item.title && item.description);
+    assert.doesNotMatch(item.description, /připravujeme|v plánu|bude v ceně/iu);
+    const art = illustration(item.art);
+    assert.match(art, /^<svg .*aria-hidden="true">/);
+    assert.doesNotMatch(art, /undefined|<script|https?:|href=/);
+  }
+  for (const invalid of ['__proto__', 'constructor', '<img>', undefined, null, {}])
+    assert.equal(previewIndex(invalid), 0);
+});
+
+test('preview never starts billing, even on a checkout-enabled server', () => {
+  assert.deepEqual(PRICES, { monthly: 99 });
+  for (const status of [null, {ready:false,active:true}, {ready:true,checkoutAvailable:true},
+    {ready:true,portalAvailable:true}]) {
+    assert.equal(billingMode(status, true), 'preview');
+    assert.equal(billingMode(status, false), 'preview');
+  }
+  assert.equal(billingMode({ready:true,active:true}), 'active');
+});
+
+test('plain menu keeps previews lazy and contains no old one-time offer', async () => {
+  const sources = await Promise.all(['menu', 'welcome/premium/index', 'welcome/premium/style',
+    'premium/pricing/open', 'premium/pricing/plans'].map(name =>
+    readFile(new URL('../js/' + name + '.js', import.meta.url), 'utf8')));
+  assert.match(sources[1], /await import\('..\/..\/premium\/pricing\/open.js'\)/);
+  assert.doesNotMatch(sources.join(''), /299 Kč|jednorázově|premium-poster|899 Kč|ročně|yearly/);
+});

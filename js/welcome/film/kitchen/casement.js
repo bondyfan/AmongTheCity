@@ -1,15 +1,19 @@
 import { Matrix4, Vector3 } from 'three';
+import { lowBack, sillEdge } from './guard.js';
 
 const kitchens = new WeakMap();
 export const kitchenWindow = ctx => kitchens.get(ctx);
 
 // The stove is in the positive-X bay. Hinge the leaf on that side so the
 // camera can leave towards negative X without crossing the open glass.
-export function registerWindow(ctx,flat,stage,seal,art) {
-  let pane, sash, closed=false;
+export function registerWindow(ctx,flat,stage,seal,art,tracking=false) {
+  let pane, sash, edge, back, closed=false;
   const check=new Matrix4();
   function restore() {
     if (!pane) return;
+    edge?.restore();
+    back?.restore();
+    edge=back=null;
     const {mesh,i,before,after}=pane;
     if (i<mesh.count) mesh.getMatrixAt(i,check);
     // A rebuild or damage can replace the instance under this index.
@@ -26,7 +30,7 @@ export function registerWindow(ctx,flat,stage,seal,art) {
     const mesh=flat.glass;
     if (pane && pane.mesh===mesh && pane.i<mesh.count) {
       mesh.getMatrixAt(pane.i,check);
-      if (pane.after.equals(check)) return pane;
+      if (pane.after.equals(check) && (!edge || edge.current()) && (!back || back.current())) return pane;
     }
     restore();
     if (!mesh) return;
@@ -68,6 +72,8 @@ export function registerWindow(ctx,flat,stage,seal,art) {
       mesh.getMatrixAt(i,after); // Instance buffers round to Float32.
       mesh.instanceMatrix.needsUpdate=true;
       pane={mesh,i,before,after,x,y,z,w,h};
+      edge=sillEdge(flat.model,stage,{left,right,base,z});
+      if(tracking) back=lowBack(flat.model,stage,flat.unit);
       return pane;
     }
   }

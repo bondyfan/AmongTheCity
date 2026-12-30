@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openFront } from './open-front.mjs';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { WALK, INTERIOR } from '../js/config.js';
@@ -70,6 +71,7 @@ test('street entrances, core, holes and doors stay clear across four real rotate
     assert.equal(p.use,'office');
     const base=p.floors[0].y;
     visit.visitRooms(model,e,base);
+    openFront(model);
     const pieces=model.pieces.filter(b=>b.office);
     assert.ok(pieces.some(b=>!b.office.fi && ['desk','reception'].includes(b.propType)),String(p.id));
     const clear=(q,y)=>!model.pushOut(q,WALK.radius,y+INTERIOR.stepUp,y+INTERIOR.headroom);

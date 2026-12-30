@@ -24,7 +24,8 @@ import {
   engineVoices, engineVoicesStop, tireSet, roadWindSet, skidSet, carAudioStop, sfx,
 } from './audio.js';
 import { CarVoices } from './carvoices.js';
-import { voiceKey } from './enginekinds.js';
+import { voiceKey, engineKind } from './enginekinds.js';
+import { makeDrivetrain, drivetrainStep } from './drivetrain.js';
 import { cobbleAt } from './roadsurface.js';
 import { stopStarter } from './starter.js';
 
@@ -36,6 +37,7 @@ let node = null, voices = null;
 let kind = null;                 // the running engine, null on foot or while coasting
 let onNew = false, onOld = false;   // which engine voice is running for the player
 let forceOld = false;
+let fallbackDrive = null;
 let player = null;               // this frame's state of the player's car
 const pl = { speed: 0, throttle: 0, slip: 0, brake: 0, cobble: 0 };
 let cob = 0, cobT = 0, probeT = 0, rr = 0;
@@ -74,6 +76,7 @@ function startVoice() {
     if (!synth) { engineStart(kind); onOld = true; }
   } else if (stage === -1 || forceOld || !synth) {
     engineStart(kind); onOld = true;
+    if (kind === 'rx7' || kind === 'silvia') fallbackDrive = makeDrivetrain(engineKind(kind).box, kind);
   }
   // stage 1 with a synthesised voice: wait for the worklet rather than start
   // the old voice and swap a second later.
@@ -91,6 +94,7 @@ export function carStart(k) {
 /** Still seated. Keep the tyres, wind, brake air and cabin on the same mix. */
 export function carEngineStop() {
   stopStarter();
+  fallbackDrive = null;
   kind = null;
   if (onNew) voices.playerCoast();
   if (onOld) engineStop();
@@ -100,6 +104,7 @@ export function carEngineStop() {
 /** The player left the car, by the door or through the windscreen. */
 export function carStop() {
   stopStarter();
+  fallbackDrive = null;
   kind = null; player = null;
   if (onNew) voices?.playerStop();
   onNew = onOld = false;
@@ -127,7 +132,9 @@ export function carDrive(dt, car, load, gas, hb, city) {
   pl.offroad = off;
   roadWindSet(vg);
   pl.flare = car.flare || 0;
-  if (onOld) engineSet(v, Math.max(load, .26 * pl.flare));
+  pl.driftPower = gas > 0 ? car.driftPower ?? 0 : 0;
+  if (fallbackDrive) drivetrainStep(fallbackDrive, v, load, dt, car.slip01, pl.driftPower);
+  if (onOld) engineSet(v, Math.max(load, .26 * pl.flare), fallbackDrive);
   else engineDuck(v);
   let brake = gas < 0 && car.speed > 0.05 ? -gas : gas > 0 && car.speed < -0.05 ? gas : 0;
   if (hb && brake < 0.5) brake = 0.5;
@@ -176,5 +183,5 @@ export function carHorn(model = kind) {
 export function carAudioForceOld(on) { forceOld = !!on; }
 /** 'loading' | 'ready' | 'none' | 'off', and the player's drivetrain when ready. */
 export function carAudioState() {
-  return { stage: ['off', 'none', 'loading', 'ready'][stage + 1], drivetrain: onNew ? voices?.player : null, voices };
+  return { stage: ['off', 'none', 'loading', 'ready'][stage + 1], drivetrain: onNew ? voices?.player : fallbackDrive, voices };
 }

@@ -40,8 +40,7 @@ function headline(ctx, text, x, y, maxWidth, px, color, italic=false) {
 
 // Re-use the original vector illustrations, including cut-outs and highlights.
 // Place the type afresh. Letterforms keep their height on the long flank.
-export function busSheet() {
-  const canvas = document.createElement('canvas');
+export function busSheet(canvas = document.createElement('canvas')) {
   canvas.width = WIDTH;
   canvas.height = HEIGHT;
   const g = canvas.getContext('2d');

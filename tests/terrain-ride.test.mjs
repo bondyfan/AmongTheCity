@@ -40,7 +40,7 @@ function rig(surface, x = 26.1, height = () => 0) {
 
 function pass(kind, speed, fps = 60, x) {
   const { c, b, step } = rig(() => kind, x);
-  const car = [], bike = [], roll = [], pitch = [], fork = [], swing = [];
+  const car = [], bike = [], roll = [], carPitch = [], pitch = [], fork = [], swing = [];
   for (let i = 0; i < Math.round(240 * fps / speed); i++) {
     c.z = b.z = -speed * i / fps;
     c.speed = b.v = speed;
@@ -49,11 +49,12 @@ function pass(kind, speed, fps = 60, x) {
     car.push(c._heave);
     bike.push(b.y);
     roll.push(c._bRoll);
+    carPitch.push(c._bPitch);
     pitch.push(b.pitch);
     fork.push(b.dive);
     swing.push(b.squat);
   }
-  return { car, bike, roll, pitch, fork, swing };
+  return { car, bike, roll, carPitch, pitch, fork, swing };
 }
 
 test('240 m straight, same line at three speeds, from a smooth deck to a rutted track', t => {
@@ -88,6 +89,46 @@ test('bumps recur at the same place with quieter stretches and short isolated hi
     const windows = Array.from({length: 23}, (_, i) => rms(rates.slice(i*60, i*60 + 60)));
     assert.ok(Math.max(...windows) > 3 * Math.min(...windows));
     assert.ok(peak(rates) > 3 * rms(rates));
+  }
+});
+
+test('a meadow gives the car a short lift without continuous chatter', () => {
+  const { car } = pass('meadow', 10);
+  // Measure travel in 100 ms. Slow undulations alone can pass an RMS test.
+  const lift = car.slice(6).map((y, i) => y - car[i]);
+  assert.ok(Math.max(...lift) > .025 && peak(lift) < .055);
+  assert.ok(lift.filter(d => Math.abs(d) < .01).length > .75 * lift.length);
+});
+
+test('one verge, opposite body roll and the same bump one wheelbase later', () => {
+  function run(side, base, speed) {
+    // Both passes put just one pair of wheels on the very same line x=0.
+    const { c, step } = rig(x => Math.abs(x) < .1 ? 'meadow' : 'asphalt', -side * .8);
+    c.wheels = Array.from({ length: 4 }, (_, i) => ({
+      position: { x: i & 1 ? .8 : -.8, z: (i < 2 ? -1 : 1) * base / 2 },
+    }));
+    const front = [], roll = [], pitch = [], wheel = side > 0 ? 1 : 0;
+    const lag = Math.round(base * 120 / speed);
+    for (let i = 0; i < 600; i++) {
+      c.speed = speed;
+      c.z = -speed * i / 120;
+      step(1 / 120);
+      const { wheels } = c._ride;
+      front.push(wheels[wheel].hub);
+      // Allow the two filters to settle from different starting points.
+      if (i > lag + 120) {
+        assert.ok(Math.abs(wheels[wheel + 2].hub - front[i - lag]) < 1e-8);
+      }
+      roll.push(c._bRoll);
+      pitch.push(c._bPitch);
+    }
+    return { roll, pitch };
+  }
+  for (const [base, speed] of [[2.4, 12], [3.2, 6]]) {
+    const left = run(-1, base, speed), right = run(1, base, speed);
+    assert.ok(peak(right.roll) > .005);
+    assert.ok(peak(left.roll.map((r, i) => r + right.roll[i])) < 1e-9);
+    assert.deepEqual(left.pitch, right.pitch);
   }
 });
 
@@ -127,7 +168,10 @@ test('a real crest still launches both vehicles and the dirt below cannot pump t
   for (let i = 0; i < 240; i++) {
     c.speed = b.v = 18;
     step(1 / 60);
-    if (c.air) flight = Math.max(flight, c.y - c._surf);
+    if (c.air) {
+      flight = Math.max(flight, c.y - c._surf);
+      assert.ok(c._ride.wheels.every(w => !w.grounded && w.hub == null));
+    }
     if (b.air) {
       bikeFlight = Math.max(bikeFlight, b.height - b.floor);
       assert.equal(b.terrain.heave, 0);
@@ -140,10 +184,15 @@ test('a real crest still launches both vehicles and the dirt below cannot pump t
 
 test('rough-ground response remains comparable on long and short frames', () => {
   const reference = pass('dirt', 20, 120);
-  for (const fps of [20, 60]) {
+  for (const fps of [20, 30, 60]) {
     const run = pass('dirt', 20, fps);
     for (const name of ['car', 'bike', 'pitch', 'roll']) {
       assert.ok(Math.abs(rms(run[name]) / rms(reference[name]) - 1) < .12, name);
+    }
+    // Compare the phase of each impulse too, at coincident sample times.
+    for (const name of ['car', 'carPitch', 'roll']) {
+      const errors = run[name].map((v, i) => v - reference[name][(i + 1) * 120 / fps - 1]);
+      assert.ok(rms(errors) < .05 * rms(reference[name]), name + ' at ' + fps);
     }
   }
 });

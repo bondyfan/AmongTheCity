@@ -142,6 +142,18 @@ export class Poles {
     return true;
   }
 
+  // A changed approach can move just one mast. Forget its collider and
+  // repair callback without affecting the other signals or damage history.
+  unregisterOne(key, x, z) {
+    const id = key10(x, z), ck = cellKey(x, z);
+    if (this.hidden.get(id)?.key === key) this.hidden.delete(id);
+    const arr = this.grid.get(ck);
+    if (!arr) return;
+    const i = arr.findIndex(p => p.id === id && p.key === key);
+    if (i >= 0) arr.splice(i, 1);
+    if (!arr.length) this.grid.delete(ck);
+  }
+
   /** Was the pole standing at (x, z) knocked down this session? */
   isFelled(x, z) { return this.felled.has(key10(x, z)); }
 

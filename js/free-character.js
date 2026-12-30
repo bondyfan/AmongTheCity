@@ -1,3 +1,5 @@
+import { allowedChoice, starterLook } from './premium/creator/model.js';
+import { hasPremium } from './premium/access.js';
 import { nativeDisplay } from './render-host.js';
 import { el, makePanel } from './panel.js';
 import { account, onAccountChange } from './account.js';
@@ -23,10 +25,11 @@ export function chooseFreeCharacter() {
     const owner = account()?.uid, person = account()?.character;
     const cz = regionId() === 'cz';
     if (!cz && !profiles.some(p => p.resume)) return resolve({redirect:true});
-    let selected = profiles[0], code, zoom, portrait, result, timer, timeout;
+    let selected = profiles[0], code, zoom, portrait, editor, result, timer, timeout;
     const stopWarm = preparePardubice();
     const panel = makePanel({ title:'Tvoje postava', onClose() {
       finishLoading();
+      editor?.dispose();
       portrait?.dispose();
       stopWarm(!!result && !result.redirect);
       clearInterval(timer);
@@ -125,6 +128,8 @@ export function chooseFreeCharacter() {
       const available = profiles.filter(p => p.existing || p === spare);
       const labels = p => !p.existing ? 'Nová postava' : p.local ? 'Moje postava' : 'Původní postava';
       function choose(p) {
+        editor?.dispose();
+        editor = null;
         if (!selected.existing) draft = creatorLook(code);
         selected = p;
         tabs.hidden=details.hidden=false;
@@ -143,8 +148,9 @@ export function chooseFreeCharacter() {
         }
         if (blocked) details.append(el('p','','Další uloženou hru nelze načíst. Její data zůstanou zachovaná.'));
         const relaxedSlot = !p.existing && p.local && profiles.find(other => !other.local && !other.existing);
-        const fromAccount = creatorLook(person?.look);
-        const fresh = creatorLook(draft) || creatorLook(p.code) || fromAccount || newPlayerLook(baseId());
+        const usable = value => allowedChoice(value,null,hasPremium()) ? value : null;
+        const fromAccount = usable(person?.look);
+        const fresh = usable(draft) || usable(p.code) || fromAccount || starterLook(baseId(),hasPremium());
         if (!p.existing && !fresh) {
           // A previous save may still be playable. Keep its tab available,
           // but never leave its preview or start action on the new slot.
@@ -174,7 +180,8 @@ export function chooseFreeCharacter() {
             const back=button('Zpět',null,'fp-back');
             const go=button('Začít v Pardubicích',null,'fp-go');
             actions.replaceChildren(back,dice,go);
-            creatorFields(fields,value,portrait,preview,{compact:true,go,back,dice,
+            editor?.dispose();
+            editor = creatorFields(fields,value,portrait,preview,{compact:true,go,back,dice,source:'creator/free',
               onStep(step) {
                 detail=step===2 ? 'torso' : 'face';
                 tabs.hidden=step!==0 || available.length===1;
@@ -182,10 +189,10 @@ export function chooseFreeCharacter() {
                 const rules=contents.querySelector('.fp-rules');
                 if (rules) rules.hidden=step!==2;
               },
-              finish:() => start('start')});
+              finish:value => { code = value; start('start'); }});
           };
           if (fromAccount) details.append(button('Použít vzhled z účtu', () => change(fromAccount),'fp-link'));
-          const other = creatorLook(relaxedSlot?.code);
+          const other = usable(relaxedSlot?.code);
           if (other && other !== fromAccount) details.append(button('Použít uložený vzhled', () => change(other),'fp-link'));
         }
         let realistic = true;
@@ -204,6 +211,7 @@ export function chooseFreeCharacter() {
         if (cz && p.saved) contents.append(button('Přehrát filmový úvod',() => start('replay'),'fp-link'));
         function start(action) {
           if (!panel.isOpen || account()?.uid !== owner) return;
+          if (!p.existing && !usable(code)) return;
           const slot = !realistic && relaxedSlot ? relaxedSlot : p;
           result = freeChoice(slot,code,action,realistic);
           if (!result) return error('Uložená hra se změnila. Zavři výběr a otevři ho znovu.');

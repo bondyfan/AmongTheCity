@@ -219,9 +219,9 @@ import * as VITALS from './vitals.js';
 import { sameLevel } from './levelsep.js';
 import { surfaceLift } from './roadpose.js';
 import { setDriver } from './cardoor.js';
-import { PatrolRecognition, PASS_RANGE, VEHICLE_RANGE, roadView, clearFootprints } from './patrol-recognition.js';
+import { PatrolRecognition, PASS_RANGE, VEHICLE_RANGE, PURSUIT_RANGE, roadView, clearFootprints } from './patrol-recognition.js';
 import { PatrolSearch } from './patrol-search.js';
-import { crewPresent, onFoot as officerOnFoot } from './police-presence.js';
+import { crewPresent, crewWatching, onFoot as officerOnFoot } from './police-presence.js';
 
 // ---- how many, and when --------------------------------------------------
 // …and two more RECORDS than that, because a unit that has given up does not
@@ -291,7 +291,7 @@ const cornerSpeed = (ang) => Math.max(2.2, Math.sqrt(31.5 / Math.max(ang, 0.06))
 // straight street plainly sees another car 170 m up it. What ends contact is
 // the BUILDING TEST below, which is the mechanic we want doing the work: you
 // break sight by turning a corner, not by inching out to 96 m.
-const SEE_R = 170;
+const SEE_R = PURSUIT_RANGE;
 const SEE_DT = 0.22;            // s between line-of-sight tests (≈4.5 Hz). The
                                 // test is the only expensive thing in the file.
 const LOS_STEP = 1;             // m between building samples on short sight lines
@@ -563,6 +563,7 @@ export class Police {
     cc.down = down;
     cc.unidentified = recognition.unknown;
     cc.lying = !!ctx.lying;        // thrown to the ground: he is not going anywhere
+    cc.detained = !!ctx.detained;
     cc.seen = groundSight;
     cc.fix = this.search.fix;
     if (tier && recognition.newSearch) {
@@ -623,7 +624,13 @@ export class Police {
     const out = this.officers.out;
     for (let i = 0; i < out.length; i++) {
       const r = out[i];
-      if (tier && !cc.unidentified && r.sees && r.state !== 'down' && r.unit && !r.unit.release) {
+      if (tier && !cc.unidentified && r.sees && officerOnFoot(r) && r.unit && !r.unit.release) {
+        // Aiming can retain a cached sight. Confirm a fresh line before
+        // that officer alone gives dispatch a position after moving.
+        if (!groundSight && !recognition.view(this,r,dist(r.x-px,r.z-pz))) {
+          r.sees = false;
+          continue;
+        }
         if (r.unit.car) { r.unit.sees = true; r.unit.seenAt = this._t; }
         this.sees = true;
         if (!groundSight && r.observedAt === this._t) {
@@ -635,7 +642,7 @@ export class Police {
 
     this.spikes.update(step,cc);
     this._sync();
-    if (tier && this.sees) this.wanted?.confirmSight?.(P,this,!!recognition.pendingSight);
+    if (tier && this.sees) this.wanted?.confirmSight?.(P,this,recognition.pendingSight);
     this._siren(px, pz);
   }
 
@@ -799,6 +806,35 @@ export class Police {
   dispatchScene(cordon) {
     if (!this.traffic?.spawnPatrol || !this.vehicles) return;
     return this._recruit(cordon.x, cordon.z, 0, cordon);
+  }
+
+  // The E interaction takes the actual hull, including its damage, attitude
+  // and turret. Detach it before retiring the slot, even for a released unit.
+  takeArmour(car) {
+    const u = car?.pursuit;
+    if (!u || u.free || u.car !== car || !this._pool.includes(u) || !car.armourKind ||
+        car.rocketWreck || car.damage >= 1 || car.ai || Math.abs(car.speed) >= 3) return false;
+    const crew = this.officers;
+    if (!u.dead && !car.driver?.dead && !crew.count(u) && !crew.allDown(u)) {
+      const doors = exitDoors(this,u,4);
+      // Leave the left flank to the person climbing aboard.
+      doors.sort((a,b) => b.across-a.across);
+      crew.deploy(u, u.kind === 'tank' ? 1 : 2, doors);
+    }
+    crew.leaveVehicle(u);
+    endResponse(this.traffic,car);
+    this.traffic.setSiren?.(car,false);
+    if (u.kind === 'tank') car.cannonReload = Math.max(0, (u.nextShot ?? 0)-this._t);
+    car.pursuit = u.car = null;
+    car.stolen = car.unlocked = true;
+    car.driver = car.crewIds = null;
+    car._driverIn = false;
+    car.armourTheft = true;
+    car.ignition = 'running';
+    setDriver(car,null);
+    this._drop(u);
+    this._sync();
+    return true;
   }
 
   releaseScene(cordon, immediate = false) {
@@ -1066,20 +1102,25 @@ export class Police {
       }
       const d = dist(u.x-px,u.z-pz);
       if (u.cordon && d > FOOT_DEPLOY_R) { u.sees = false; continue; }
-      if (u.mode !== 'parked' && (d > SEE_R || !crewPresent(u.car,u) || !sameLevel(u.y,this.P.y,d))) {
+      const crew = crewWatching(this,u);
+      if (u.mode !== 'parked' && (d > SEE_R || !crew || !sameLevel(u.y,this.P.y,d))) {
         u.sees = false;
         continue;
       }
-      if (this._t >= u.sightAt || d <= (this.P.car ? VEHICLE_RANGE : PASS_RANGE) || (u.sees && !any)) {
+      if (this._t >= u.sightAt || d <= VEHICLE_RANGE || u.mode === 'parked' || (u.sees && (!any || this.P.onFoot))) {
         u.sightAt = this._t + SEE_DT;
-        u.sees = false;
-        if (u.mode === 'parked') {
+        u.sees = crew && d <= SEE_R && this.recognition.view(this,u.car,d);
+        if (u.mode === 'parked' && !crew) {
           for (const r of this.officers.out) {
             if (r.unit !== u || !officerOnFoot(r)) continue;
             const d = dist(r.x-px,r.z-pz);
-            if (d <= SEE_R && roadView(this,r,d)) { u.sees = true; break; }
+            if (d <= SEE_R && this.recognition.view(this,r,d)) {
+              u.sees = true;
+              if (!this.P.onFoot) break;
+            }
           }
-        } else u.sees = roadView(this,u,d);
+        }
+        if (u.sees && u.cordon) this.recognition.pendingSight = u;
         if (u.sees) u.seenAt = this._t;
       }
       if (u.sees) any = true;

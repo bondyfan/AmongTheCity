@@ -5,7 +5,7 @@ import { el } from './panel.js';
 // profile but replaces the career with a disposable one.
 const key = () => soloKey('atc-car-camera-used');
 const heavyVehicles = new Set(['bus', 'trolleybus', 'truck', 'semi']);
-const hintCar = car => car && !heavyVehicles.has(car.kind);
+const hintCar = car => car && !car.armourKind && !heavyVehicles.has(car.kind);
 
 function keyboardHint() {
   const hint = el('div', 'car-camera-hint');

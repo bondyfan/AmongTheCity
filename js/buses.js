@@ -18,9 +18,8 @@
 // in. A region whose box reaches under a tile that is not loaded yet simply
 // has no buses yet (it is at least a kilometre and a half away).
 //
-// Passengers: pedestrians.js asks eta() when it plans a walker's day (so the
-// wait at the stop ends when a bus is due) and standingAt() when somebody is
-// ready to step on or off (so nobody boards a bus that is not there).
+// Passengers: transit/passengers.js asks for the next departure on each
+// line. Only a physical bus with open doors can collect its passengers.
 //
 // REAL LINES FIRST. Where the route files have the real network (Pardubice,
 // Hradec Králové, Prague and the country between), js/realtransit.js runs it:
@@ -262,10 +261,11 @@ export class Buses {
     return at;                                         // who calls here, for eta()
   }
 
-  /** The shared second the next bus is due at the stop at (x, z), at or after t. */
-  eta(x, z, t) {
-    const at = this._ensureFor(x, z);
-    let best = this.real.eta(x, z, t);
+  /** Shared second of the next call. A local queue can collect each line's
+   *  departure as the map streams in, without forcing any region to derive. */
+  eta(x, z, t, departures = null) {
+    const at = departures ? this._byStop.get(q10(x) + ',' + q10(z)) : this._ensureFor(x, z);
+    let best = this.real.eta(x, z, t, departures);
     if (!at) return best;
     for (const { line, i } of at) {
       if (line.shadow) continue;                       // retired: another line has these kerbs
@@ -274,7 +274,10 @@ export class Buses {
       for (let k = k0; k <= k0 + Math.ceil(line.maxDur / HEADWAY) + 3; k++) {
         if (!this.runs(line, k)) continue;
         const due = this._tripTimes(line, k)[i];
-        if (due >= t && due < best) { best = due; break; }
+        if (!(due >= t && Number.isFinite(due))) continue;
+        departures?.push({ line, i, due, key: 'bus:' + (line.id >>> 0) + ':' + k });
+        if (due < best) best = due;
+        break;
       }
     }
     return best;

@@ -1,74 +1,110 @@
 import * as THREE from 'three';
 import { BONE } from './bodyshape.js';
 import { SLOT } from './characters/skeletonmap.js';
-import { partGeometry } from './characters/avatars.js';
+import { garmentRows } from './characters/fabric.js';
+import { helmet, vest } from './police-outfit.js';
 import { patchPeopleMaterial } from './peoplemat.js';
 import { parts } from './police-gear-parts.js';
 
-const worn = new WeakMap(), uniforms = new Map(), fabrics = {};
+const worn = new WeakMap(), uniforms = new Map(), fabrics = new WeakMap(), bare = new WeakMap();
 let hardware;
 
-// The downloaded people's driver joints are invisible. Bind helmet and vest
-// directly to the drawn skeleton, including during a fall. The old procedural
-// citizens expose the same skeleton interface with their own bone numbers.
-function equipment(body, army) {
-  const rig = body.avatar?.rig;
-  const d = rig?.dims;
-  const head = rig ? rig.slotBone[SLOT.head] : BONE.head;
-  const chest = rig ? rig.slotBone[SLOT.chest] : BONE.chest;
-  const k = d ? d.shoulderY/1.44 : (body.arch?.h ?? 1.78)/1.78;
-  const y = d ? d.headY + .104*k : 1.666*k;
-  const z = rig ? rig.worldP[head*3+2] - .028*k : -.007*k;
-  const key = [army, head, chest, k, y, z].join('/');
-  let geometry = uniforms.get(key);
-  if (geometry) return geometry;
+// Fit each issued kit in the bind pose, before body.scale and animation.
+// The female skull sits further back on the neck. pm03 also has a thicker
+// jacket than the short-sleeved pm06 and pm07.
+function measurements(body) {
+  const av=body.avatar, rig=av?.rig, d=rig?.dims;
+  const female=(av?.sex ?? body.arch?.sex)==='f';
+  const k=d ? d.shoulderY/1.44 : (body.arch?.h ?? 1.78)/1.78;
+  return {
+    k, y:d?.shoulderY ?? 1.44*k,
+    eye:d ? d.headY+(female ? .091 : .098) : 1.676*k,
+    z:d ? (female ? .047 : -.024) : -.009*k,
+    front:d ? (female?-.114:av.id==='pm03'?-.167:-.15) : -.131*k,
+    back:d ? (female ? .16 : .152) : .113*k,
+    width:(female ? .292 : .325)*k,
+  };
+}
 
-  const a = parts();
-  const black = 0x13181d, edge = 0x535f65;
-  const fabric = army ? 0x4d5539 : 0x252f3c;
-  const strap = army ? 0x948566 : 0x425366;
-  const plate = army ? 0x343e2e : 0x18202b;
-  a.attach(head);
-  const skull = (c, w, h, depth, dy, dz) => a.oval(c, w*k, h*k, depth*k, 0, y+dy*k, z+dz*k);
-  // Knitted hood and neck, helmet shell and rim. A split amber or blue
-  // visor sits inside the heavy rubber seal, with a raised bridge.
-  skull(black, .111, .155, .134, -.017, 0);
-  skull(black, .095, .12, .103, -.136, .02);
-  skull(plate, .142, .065, .167, .063, 0);
-  skull(fabric, .14, .114, .161, .074, 0);
-  skull(black, .116, .053, .049, .003, -.107);
-  for (const s of [-1, 1]) {
-    a.box(army ? 0xb98035 : 0x537993, .082, .041, .023, s*.047*k, y, z-.148*k, 0, s*.32);
-    a.box(0xa1b7bb, .042, .006, .004, s*.051*k, y+.013*k, z-.16*k, 0, s*.32);
-    a.oval(plate, .031, .067, .055, s*.116*k, y+.006, z+.012);
-    a.box(strap, .015, .034, .084, s*.14*k, y+.048, z);
+function equipment(body,role,fit) {
+  const rig=body.avatar?.rig;
+  const head=rig ? rig.slotBone[SLOT.head] : BONE.head;
+  const chest=rig ? rig.slotBone[SLOT.chest] : BONE.chest;
+  const key=[role,head,chest,...Object.values(fit)].join('/');
+  let geometry=uniforms.get(key);
+  if (!geometry) {
+    const a=parts();
+    a.attach(head);
+    helmet(a,role,fit);
+    a.attach(chest);
+    vest(a,role,fit);
+    geometry=a.geometry();
+    uniforms.set(key,geometry);
   }
-  a.box(black, .048, .052, .023, 0, y+.092, z-.161*k);
-  a.box(edge, .025, .024, .023, 0, y+.097, z-.167*k);
-
-  a.attach(chest);
-  const vest = (c, w, h, depth, x, height, offset, rz = 0) =>
-    a.box(c, w*k, h*k, depth*k, x*k, height*k, offset*k, 0, 0, rz);
-  a.plate(plate, .311*k, .392*k, .246*k, 0, 1.252*k, 0, .35*k, .25*k);
-  vest(fabric, .288, .285, .057, 0, 1.284, -.133);
-  vest(fabric, .287, .311, .12, 0, 1.268, .138);
-  for (const s of [-1, 1]) {
-    vest(strap, .061, .165, .248, s*.103, 1.418, 0, s*.08);
-    vest(black, .06, .04, .035, s*.102, 1.401, -.127);
-    vest(strap, .032, .281, .025, s*.101, 1.265, .194);
-  }
-  for (let i = -1; i <= 1; i++) {
-    vest(strap, .084, .127, .073, i*.093, 1.18, -.178);
-    vest(fabric, .088, .041, .076, i*.093, 1.222, -.185);
-    vest(black, .079, .032, .075, i*.093, 1.267, -.177);
-  }
-  vest(black, .082, .147, .056, -.15, 1.331, -.122);
-  vest(black, .012, .135, .012, -.17, 1.455, -.128);
-  vest(army ? strap : 0xc4d2e0, .172, .043, .01, .012, 1.36, -.163);
-  vest(army ? strap : 0xc4d2e0, .181, .043, .01, 0, 1.343, .206);
-  geometry = a.geometry();
-  uniforms.set(key, geometry);
   return geometry;
+}
+
+// Two uniforms have a cap sewn into the source meshes. Remove the peak
+// and covered crown from the index only. Keep the face, jaw and neck on
+// their original joints, with the original UVs and complexion.
+function uncovered(source,av,fit) {
+  if(av && av.id!=='pm03' && av.id!=='pf01') return source;
+  if(bare.has(source)) return bare.get(source);
+  const g=new THREE.BufferGeometry(), {position:p}=source.attributes;
+  for(const [key,attr] of Object.entries(source.attributes)) g.setAttribute(key,attr);
+  const indices=[], src=source.index.array;
+  const limit=source.userData.nearCount ?? src.length;
+  const {eye,z,k}=fit;
+  for(let i=0;i<limit;i+=3) {
+    let hidden=true;
+    for(let j=i;j<i+3;j++){
+      const n=src[j], y=(p.getY(n)-eye)/k;
+      // Include long triangles joining the brim to the back of the cap.
+      // Tuck the tied hair of pf01 inside the shell, above the collar.
+      const brim=av?.id==='pm03' && y>.012 && (p.getZ(n)>z+.127*k || Math.abs(p.getX(n))>.107*k ||
+        (y>.069 && p.getZ(n)>z+.018*k));
+      const knot=av?.id==='pf01' && y>-.219 && p.getZ(n)>z+.101*k && Math.abs(p.getX(n))<.055*k &&
+        (y>-.155 || source.attributes.feature.getX(n)>0);
+      if(brim || knot) {
+        hidden=true;
+        break;
+      }
+      if(y<.027 || (y<.066 && p.getZ(n)>z-.13*k)) hidden=false;
+    }
+    if(!hidden) indices.push(src[i],src[i+1],src[i+2]);
+  }
+  if(!av){
+    // Procedural citizens share a vertex-coloured mesh between both LODs.
+    const mask=new Uint8Array(p.count);
+    for(let i=0;i<p.count;i++) if(p.getY(i)>1.51*k) mask[i]=1;
+    g.setAttribute('feature',new THREE.BufferAttribute(mask,1));
+    g.userData.nearCount=indices.length;
+  }
+  g.setIndex(indices);
+  g.boundingBox=source.boundingBox;
+  g.boundingSphere=source.boundingSphere;
+  bare.set(source,g);
+  source.addEventListener('dispose',()=>g.dispose());
+  return g;
+}
+
+function uniformMaterial(av,role,fit) {
+  const owner=av ?? hardware;
+  if(!fabrics.has(owner)) fabrics.set(owner,{});
+  const materials=fabrics.get(owner);
+  const key=av ? role : role+fit.k;
+  if(!materials[key]){
+    const m=av ? av.material.clone() : hardware.clone();
+    const rows=av ? garmentRows(av) : Array(32).fill(0);
+    if(!av) rows.splice(0,4,.915*fit.k,1.51*fit.k,.19*fit.k,.75*fit.k);
+    rows[4]=-3;
+    rows[5]=+(role==='army');
+    m.userData.garment=rows;
+    // The full portrait can arrive after a first frame using the crowd tile.
+    if(av) m.onBeforeRender=()=>{ m.map=av.material.map; };
+    materials[key]=m;
+  }
+  return materials[key];
 }
 
 export function equipOfficer(body, kind) {
@@ -86,9 +122,9 @@ export function equipOfficer(body, kind) {
   }
   if (role !== 'tactical' && role !== 'army') return;
 
-  const army = role === 'army';
+  const fit = measurements(body);
   hardware ??= patchPeopleMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8 }));
-  const gear = new THREE.SkinnedMesh(equipment(body, army), hardware);
+  const gear = new THREE.SkinnedMesh(equipment(body, role, fit), hardware);
   gear.name = 'officer-' + role;
   gear.bindMode = base.bindMode;
   gear.bind(base.skeleton, base.bindMatrix);
@@ -101,11 +137,7 @@ export function equipOfficer(body, kind) {
   const lod = force == null ? null : force ? 'far' : 'near';
   worn.set(body, { role, gear, geometry: base.geometry, material: base.material, lod });
   body.setLod?.('near');
-  base.material = fabrics[role] ??= patchPeopleMaterial(new THREE.MeshStandardMaterial({
-    color: army ? 0x656e4c : 0x303b49, roughness: .89,
-  }));
-  // Hide the peaked cap and hair with the original head, without changing
-  // the geometry or material of another officer wearing the same avatar.
-  if (body.avatar) base.geometry = partGeometry(body.avatar, 'body') ?? base.geometry;
+  base.geometry = uncovered(base.geometry, body.avatar, fit);
+  base.material = uniformMaterial(body.avatar, role, fit);
   base.add(gear);
 }

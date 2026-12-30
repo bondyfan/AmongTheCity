@@ -17,6 +17,7 @@ import { LAYER_Y } from './config.js';
 import { roadGradeY, streetOf, pointInPolygon } from './geo.js';
 import { vergeAt, vergeLift, inZone, bayAt } from './streets.js';
 import { SURF } from './surfaces.js';
+import { leafFan } from './street-details/pavement.js';
 
 const HALF = 0.78;          // half the side of a pit under a young tree, m
 const HALF_MAX = 1.5;       // ...and under the biggest plane
@@ -138,9 +139,10 @@ export function pavingUnder(cell, x, z, terrain, plates) {
  * its js/treeshapes.js spec: the pit is cut to the trunk, so the root flare of
  * an old plane does not cover a pit sized for a sapling. Absolute heights.
  */
-export function treePitsInto(sink, cell, trees, specOf, terrain, plates) {
+export function treePitsInto(sink, cell, trees, specOf, terrain, plates, col=null) {
   if (!terrain || !trees.length) return;
   const mark = sink.mark();
+  const fans=[];
   for (const t of trees) {
     if (t.bush) continue;
     const x = t.x, z = t.z, at = pavingUnder(cell, x, z, terrain, plates);
@@ -169,6 +171,7 @@ export function treePitsInto(sink, cell, trees, specOf, terrain, plates) {
     up(P(half, -half), P(half, half), P(i, i), P(i, -i), yf, r, g, b);
     up(P(half, half), P(-half, half), P(-i, i), P(i, i), yf, r, g, b);
     up(P(-half, half), P(-half, -half), P(-i, -i), P(-i, i), yf, r, g, b);
+    if (col && fans.length<5) leafFan(sink,x,z,i,P,SOIL_UP,col,fans);
   }
   sink.fixFrom(mark);
 }

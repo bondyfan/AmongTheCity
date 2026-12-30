@@ -77,7 +77,9 @@ export const DEV_PLACES = [
 // up — it just shows up under its own id until it is named here.
 const KIND_LABEL = {
   octavia: 'Škoda Octavia', fabia: 'Škoda Fabia', bmw: 'BMW',
+  silvia: 'Nissan Silvia S15 Spec-R',
   golf4: 'Volkswagen Golf IV (2002)',
+  rx7: 'Mazda RX-7 FD',
   picasso: 'Citroën Grand C4 Picasso (2009)',
   bike: 'Jízdní kolo',
   yz250f: 'Kroska · Yamaha YZ250F',

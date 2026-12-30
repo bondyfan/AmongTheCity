@@ -16,13 +16,14 @@ body.story-cinema:not(:has(.welcome-film, .journey-hud)) #game::after {
   color: #fffaf0;
   font-family: system-ui, sans-serif;
 }
-.welcome-film .wf-matte, .welcome-film .wf-in {
+.welcome-film .wf-in {
   position: absolute;
   inset: 0;
 }
 .welcome-film .wf-in { background: #080b10 }
 .welcome-film .wf-matte {
-  border-block: 4.2vh solid #080b10;
+  /* Keep the same full frame on live shots, including the final handoff. */
+  display: none;
 }
 /* Only the title needs contrast against the light paving. */
 .welcome-film .wf-title::before {

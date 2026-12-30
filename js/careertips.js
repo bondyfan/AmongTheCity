@@ -11,6 +11,7 @@ import * as fuel from './fuel.js';
 import { kc } from './prices.js';
 import { toast } from './toasts.js';
 import { foodPlaceAt } from './jobplaces.js';
+import { MOBILE } from './mobile.js';
 
 let lastTown = null;
 
@@ -27,7 +28,9 @@ export function discover(progress, town) {
 export function contextTips(tips, car) {
   if (car && !tips.fuel && fuel.frac(car) < 0.15) {
     tips.fuel = 1;
-    toast('Dochází palivo', { icon: '⛽', kind: 'warn', sub: 'Pumpy jsou na mapě (M). U stojanu zastav a drž F.', ms: 8000 });
+    toast('Dochází palivo', { icon: '⛽', kind: 'warn', ms: 8000,
+      sub: MOBILE ? 'Pumpy najdeš na mapě. U stojanu zastav a podrž Doplnit.'
+        : 'Pumpy najdeš na mapě (M). U stojanu zastav a podrž U.' });
   }
   if (!tips.hungry && vitals.energy() < 20) {
     tips.hungry = 1;

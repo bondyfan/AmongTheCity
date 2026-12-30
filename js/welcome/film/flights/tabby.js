@@ -78,7 +78,9 @@ export function tabby(mobile) {
   const geometry = skin.finish(1);
   geometry.addGroup(0,face.eyeStart,0);
   geometry.addGroup(face.eyeStart,skin.indices.length-face.eyeStart,1);
-  const eyes = new MeshStandardMaterial({vertexColors:true,roughness:.22});
+  // The pupil already has two modelled catchlights. Soften the broad
+  // daylight reflection across the iris when the cat turns towards the sun.
+  const eyes = new MeshStandardMaterial({vertexColors:true,roughness:.4});
   const mesh = new SkinnedMesh(geometry,[coat(),eyes]);
   mesh.name = 'Mackerel tabby';
   mesh.castShadow = mesh.receiveShadow = true;
@@ -103,5 +105,7 @@ export function tabby(mobile) {
     // The wildlife coat material and fibre texture are shared game assets.
   }
   pose(0,false);
-  return {animal,pose,dispose};
+  // The two corneas sit about 64 mm forward of the head joint.
+  const gaze = target => body.head.localToWorld(target.set(0,.006,.064));
+  return {animal,pose,gaze,dispose};
 }

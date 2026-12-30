@@ -1,6 +1,7 @@
 import { SERVER_URL } from '../server-config.js';
 import { setAccountDevMode } from './devaccess.js';
 import { accountSaves, useSaves } from './account-saves.js';
+import { bindPremiumAccount, invalidatePremiumAccount, refreshPremium } from './premium/access.js';
 
 const listeners = new Set();
 const marker = 'atc-account-change';
@@ -22,6 +23,7 @@ function apply(data) {
     useSaves(saves);
   }
   profile = user;
+  void bindPremiumAccount(user?.uid, user?.premiumBilling === 'test');
   lastCheck = Date.now();
   setAccountDevMode(user?.devModeMs);
   clearTimeout(refreshTimer);
@@ -36,6 +38,19 @@ function announce() {
 }
 
 export async function request(action, body = {}, credential) {
+  const switching = action === 'login' || action === 'logout' || action === 'delete';
+  if (!switching) return send(action, body, credential);
+  const previous = profile;
+  invalidatePremiumAccount();
+  try { return await send(action, body, credential); }
+  catch (error) {
+    // A failed switch still needs a fresh cookie check before restoring access.
+    if (profile === previous) void bindPremiumAccount(previous?.uid, previous?.premiumBilling === 'test');
+    throw error;
+  }
+}
+
+async function send(action, body, credential) {
   const start = generation;
   const headers = { 'Content-Type': 'application/json' };
   if (credential) headers.Authorization = 'Bearer ' + credential;
@@ -80,16 +95,19 @@ export async function request(action, body = {}, credential) {
 export function restoreAccount() {
   if (!SERVER_URL) { apply(null); return Promise.resolve(); }
   if (restoring) return restoring;
+  const start = generation;
   let previous;
   try { previous = sessionStorage.getItem('atc-multiplayer'); } catch {}
   restoring = request('profile', {}, previous).then(() => {
     try { sessionStorage.removeItem('atc-multiplayer'); } catch {}
     saves?.retry();
   }).catch(e => {
+    if (start !== generation && profile) return;
     if (e.status === 401) {
       try { sessionStorage.removeItem('atc-multiplayer'); } catch {}
     }
     if (!profile) apply(null);
+    if (e.status !== 401) invalidatePremiumAccount();
     notify(e.status === 401 ? e.message : 'Účet se nepodařilo načíst. Zkus to znovu.');
   }).finally(() => { restoring = null; });
   return restoring;
@@ -102,8 +120,14 @@ if (typeof window !== 'undefined') {
     restoreAccount();
   });
   window.addEventListener('online', () => { if (profile || message) restoreAccount(); });
-  window.addEventListener('pageshow', e => { if (e.persisted) restoreAccount(); });
+  window.addEventListener('pageshow', e => {
+    if (e.persisted) {
+      invalidatePremiumAccount();
+      restoreAccount();
+    }
+  });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && profile && Date.now()-lastCheck > 6 * 3600000) restoreAccount();
+    else if (!document.hidden && profile) void refreshPremium();
   });
 }

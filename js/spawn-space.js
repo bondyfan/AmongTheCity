@@ -10,7 +10,7 @@ import { MX } from './motocross/spec.js';
 
 // Keep the default car first and the small vehicles together in the picker.
 export const spawnKinds = [...new Set([CAR_KINDS[0], 'golf4', 'picasso', ...bikeKinds,
-  ...CAR_KINDS, 'roadster', 'heli', 'gripen'])];
+  ...CAR_KINDS, 'roadster', 'heli', 'gripen', 'silvia', 'rx7'])];
 export const aircraft = k => k === 'heli' || k === 'gripen';
 
 export function envelope(kind) {

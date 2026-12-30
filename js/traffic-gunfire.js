@@ -1,6 +1,6 @@
 import { WORLD_EPOCH_MS } from './config.js';
 import { distPointToSegment } from './geo.js';
-import { sameLevel } from './levelsep.js';
+import { pedestrianAtLevel, sameLevel } from './levelsep.js';
 import { laneSide } from './regions.js';
 
 const SIDE = laneSide();
@@ -129,7 +129,7 @@ export function guardPedestrians(tr,p,fx,fz,near) {
     for (const w of group) {
       if ((group===tr.actors && w.footId==null) || !Number.isFinite(w.x) || !Number.isFinite(w.z)) continue;
       const x=w.x-p.sx,z=w.z-p.sz;
-      if (Math.abs(x)>reach || Math.abs(z)>reach || !sameLevel(p.sy,w.y)) continue;
+      if (Math.abs(x)>reach || Math.abs(z)>reach || !pedestrianAtLevel(w,p.sy)) continue;
       const along=x*fx+z*fz,across=Math.abs(z*fx-x*fz);
       const r=w.body===true || w.state==='dead' ? 1 : .5;
       if (across>b.wid/2+r+1 || along< -b.len/2-2 || along>reach) continue;

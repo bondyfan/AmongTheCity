@@ -241,7 +241,9 @@ const S_SLOT = 0xf0e2;       // a parked car's identity, from where it stands
 const CARS = Object.freeze({
   octavia:  Object.freeze({ fuel: 'benzin',  tank: 50,  per100: 7.6 }),
   fabia:    Object.freeze({ fuel: 'benzin',  tank: 45,  per100: 7.0 }),
+  rx7:      Object.freeze({ fuel: 'benzin',  tank: 76,  per100: 15.4 }),
   picasso:  Object.freeze({ fuel: 'nafta',   tank: 60,  per100: 6.4 }),
+  silvia:   Object.freeze({ fuel: 'benzin',  tank: 65,  per100: 12.6 }),
   golf4:    Object.freeze({ fuel: 'benzin',  tank: 55,  per100: 8.1 }),
   bmw:      Object.freeze({ fuel: 'benzin',  tank: 60,  per100: 10.0 }),
   mercedes: Object.freeze({ fuel: 'benzin',  tank: 66,  per100: 10.2 }),
@@ -287,6 +289,9 @@ let _gen = 1;
 
 /** The row for a kind, resolving aliases; unknown kinds get the Octavia. */
 function specOf(kind) {
+  // The armoured variants keep their police fleet ID. Use the diesel
+  // drivetrain for the gauge, consumption and pump on those same cars.
+  if (typeof kind==='object') kind=kind?.armourKind==='tank' ? 'truck' : kind?.armourDrive?.engine ?? kind?.kind;
   const k = typeof kind === 'string' ? kind : '';
   return CARS[k] ?? CARS[ALIAS[k]] ?? CARS.octavia;
 }
@@ -325,7 +330,7 @@ export function levelOf(car) {
   const v = car._fuel;
   if (car._fuelGen === _gen && typeof v === 'number' && v >= 0) return v;
 
-  const spec = specOf(car.kind);
+  const spec = specOf(car);
   const s = seedOf(car);
   // Triangular, not uniform: the mean of two independent draws piles the mass
   // around 0.55 of a tank and makes both extremes rare. 0.12 is the floor so
@@ -341,7 +346,7 @@ export function levelOf(car) {
  *  push a needle off its dial. */
 export function frac(car) {
   if (!car) return 0;
-  const f = levelOf(car) / specOf(car.kind).tank;
+  const f = levelOf(car) / specOf(car).tank;
   return f > 0 ? (f < 1 ? f : 1) : 0;
 }
 
@@ -367,7 +372,7 @@ export function burn(car, dt) {
   // badly, only by driving fewer metres.
   const a = car._acc;
   const pen = a > 0 ? ACC_K * a : 0;
-  const spec = specOf(car.kind);
+  const spec = specOf(car);
   const used = spec.per100 * L_PER_M * d * (1 + (pen < ACC_CAP ? pen : ACC_CAP)) * speedFactor(v);
 
   const left = levelOf(car) - used;
@@ -395,7 +400,7 @@ export function speedFactor(v) {
 export function fill(car, amount) {
   if (!car || !(amount > 0)) return 0;
   const now = levelOf(car);
-  const room = specOf(car.kind).tank - now;
+  const room = specOf(car).tank - now;
   if (!(room > 0)) return 0;
   const put = amount < room ? amount : room;
   car._fuel = now + put;

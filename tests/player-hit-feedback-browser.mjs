@@ -220,7 +220,7 @@ try {
   await page.evaluate(()=>{
     checkGPU();
     const {game,player,parked}=__atc;
-    const car=parked.find(c=>c.kind==='octavia' && c.color===0x2061aa &&
+    const car=parked.find(c=>c.parkOrigin==='loan' && c.color===0x2061aa &&
       Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<48);
     if (!car) throw Error('Missing local loan car');
     player.setInCar(car);

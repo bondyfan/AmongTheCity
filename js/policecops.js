@@ -52,6 +52,7 @@ import { fleeing, validTarget } from './police-orders.js';
 import { equipOfficer } from './police-gear.js';
 import { fitPatrol } from './police-surface.js';
 import { sameLevel } from './levelsep.js';
+import { hullPushOut } from './carhull.js';
 import { ARRIVE_V } from './police-arrival.js';
 import { COP_HP, copFistStep, copFistClear } from './copfists.js';
 
@@ -272,6 +273,24 @@ export class Officers {
     if (r.body) r.body.group.visible = false;
   }
 
+  // The patrol slot can be reused immediately. Its dismounted officers
+  // keep their own bodies, health and identity and have no car to recall.
+  leaveVehicle(u) {
+    for (const r of this._rec) {
+      if (r.free || r.unit !== u) continue;
+      r.unit = {
+        kind:u.kind, dismounted:true, hull:u.car,
+        clearTarget:(x,z,ctx) => {
+          const d = dist(ctx.px-x,ctx.pz-z);
+          return d < FIRE_R + 10 && (ctx.roadView ? ctx.roadView({x,y:r.y,z},d) : !this.los || this.los(x,z,ctx.px,ctx.pz,d));
+        },
+      };
+      if (r.state === 'back') r.state = 'chase';
+      r.plan = null;
+      r.body?.patrol?.assign(null);
+    }
+  }
+
   /** Gone this instant (the unit's car is being deleted). */
   dropUnit(u) {
     for (const r of this._rec) if (!r.free && r.unit === u) this._free(r);
@@ -336,7 +355,19 @@ export class Officers {
     for (const r of this._rec) {
       if (r.free) continue;
       const u = r.unit, car = u?.car;
-      if (!car && (u?.kind !== 'transport' || tier?.stars !== 5 || ctx.down)) { this._free(r); continue; }
+      if (u?.dismounted) {
+        if (dist(r.x-ctx.px,r.z-ctx.pz) > LEASH) { this._free(r); continue; }
+        if ((!tier || ctx.down) && r.state !== 'down') {
+          this._runOver(r,ctx,dt);
+          if (r.state==='down') { this.out.push(r); continue; }
+          if (u.hull?.mesh?.parent && sameLevel(r.y,u.hull.y)) hullPushOut(r,.34,u.hull);
+          r.sees = false;
+          r.aimK = r.speed = 0;
+          this._pose(r,dt);
+          this.out.push(r);
+          continue;
+        }
+      } else if (!car && (u?.kind !== 'transport' || tier?.stars !== 5 || ctx.down)) { this._free(r); continue; }
       if (r.state === 'aboard') {
         if (u?.damage>=1) this._free(r);
         continue;
@@ -507,8 +538,10 @@ export class Officers {
     if (r.state !== 'cover') {
       r.plan = null; r.phase = ''; r.coverAt = 0; r.useEdge = false;
     }
-    if (car && v > 0) {
-      const waypoint = aroundCar(car,r,{x:goX,z:goZ},this._solid);
+    const hull=car ?? (r.unit.dismounted && r.unit.hull?.mesh?.parent && sameLevel(r.y,r.unit.hull.y) ? r.unit.hull : null);
+    if (!car && hull) hullPushOut(r,.34,hull);
+    if (hull && v > 0) {
+      const waypoint = aroundCar(hull,r,{x:goX,z:goZ},this._solid);
       goX = waypoint.x; goZ = waypoint.z;
     }
     const mx = goX - r.x, mz = goZ - r.z, md = dist(mx, mz);
@@ -529,7 +562,7 @@ export class Officers {
         }
       }
       const to = { x: nx, z: nz };
-      if (!this._blocked(nx, nz) && (!car || !crossesCar(car,to,to,.2) || crossesCar(car,r,r,.2))) {
+      if (!this._blocked(nx, nz) && (!hull || !crossesCar(hull,to,to,.2) || crossesCar(hull,r,r,.2))) {
         moved = dist(nx - r.x, nz - r.z);
         r.x = nx; r.z = nz;
       }

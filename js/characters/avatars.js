@@ -18,6 +18,7 @@ import { describeRig, SLOT } from './retarget.js';
 import { bakeClip, groundClip, rollClip, sameRig } from './clipbank.js';
 import { figureMatrices, invertRigid } from './skinpose.js';
 import { gaitTable, clipsFor, strikeFrame, GAIT_ROLES } from './animset.js';
+import { walkFeet } from './walk-feet.js';
 
 const AVATARS = new Map();     // id -> avatar
 const SOURCES = [];            // animation files: { family, rig, clips: Map }
@@ -385,6 +386,11 @@ export function roleClips(av, role) {
 export function motionSet(av) {
   if (!av.gaits) {
     av.gaits = gaitTable(ROLES, av.sex, (n) => clipFor(av, n));
+    if (av.meta?.hg) {
+      const walk = av.gaits.find(g => g.role === 'walk');
+      const source = walk && SOURCES.find(s => s.clips.has(walk.clip.name));
+      if (source && source.family !== av.family) av.walkFeet = walkFeet(source.rig, av.rig);
+    }
     av.idles = roleClips(av, 'idle');
     av.fidgets = roleClips(av, 'fidget').map((c) => { c.loop = false; return c; });
     av.talks = roleClips(av, 'talk');

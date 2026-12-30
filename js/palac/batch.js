@@ -2,11 +2,32 @@ import * as THREE from 'three';
 import { finishesByName,lighting } from './lighting.js';
 import { lettering,paving } from './street-finishes.js';
 import { streetGlass } from './street-glass.js';
-import { BASE,C,S,sides } from './plan.js';
+import { BASE,C,S,H,sides } from './plan.js';
+import { indoorProfile } from '../indoor-light/profiles.js';
+import { roomField,contact } from '../indoor-light/field.js';
+import { lightTexture } from '../indoor-light/core.js';
+import { parking } from './garage-plan.js';
 import { panels } from './breach.js';
 import { deferSheet } from '../loading/mobile-sheet.js';
 
 const interior={in:'hall',light:'strip',glass:'pane',sign:'lettering'};
+
+// Bake only ground contacts. The live circuit texture stays separate so
+// breaking a fluorescent tube never has to rebake the parked cars or walls.
+function garageFloor(batch) {
+  const field=roomField(Math.min(...parking.map(r=>r[0])),Math.min(...parking.map(r=>r[1])),
+    Math.max(...parking.map(r=>r[2])),Math.max(...parking.map(r=>r[3])));
+  const seen=new Set();
+  for(const row of batch.solids.cells.values())for(const b of row) {
+    if(b.y> -H+.18 || b.top< -H+.18 || b.kind==='slab' || b.rayOnly || b.raised || seen.has(b))continue;
+    seen.add(b);
+    contact(field.paint,b,0,b.top> -H+1.5);
+  }
+  const parkingContact=lightTexture(field.data,field.width,field.height);
+  const material=batch.materials.resin;
+  material.addEventListener('dispose',()=>parkingContact.dispose());
+  indoorProfile(material,'parking-resin',{parkingContact,parkingBounds:field.bounds,mallPower:batch.lighting.power});
+}
 
 // One atlas per visit. All text here is typeset locally, including the fasciae.
 function atlas() {
@@ -63,6 +84,10 @@ export class Batch {
     };
     this.street=streetGlass(this,world);
     this.lighting=lighting(this);
+    const power={mallPower:this.lighting.power};
+    indoorProfile(this.materials.in,'parking-concrete',power);
+    indoorProfile(this.materials.light,'parking-lights',power);
+    this.materials.parkingSign=indoorProfile(this.materials.sign.clone(),'parking-sign',power);
     this.materials.in.onBeforeCompile=shader=>interiorFinish(shader,this.lighting.power);
     this.colors=new Map();
     this.data={};
@@ -126,7 +151,8 @@ export class Batch {
       if(o.uv.length)g.setAttribute('uv',m==='in'?new THREE.Uint8BufferAttribute(o.uv,2):new THREE.Float32BufferAttribute(o.uv,2));
       g.setIndex(o.i);
       if(m==='stone'||m==='mirror'||m==='paving'||m==='enamel')g.computeVertexNormals();
-      const key=level>=0&&!(level===3&&m==='sign')?(interior[m]??m):m;
+      if(m==='resin')garageFloor(this);
+      const key=level<0 ? (m==='sign'?'parkingSign':m) : level===3&&m==='sign'?m:(interior[m]??m);
       const mesh=new THREE.Mesh(g,this.materials[key]);
       if(level>=0)this.lighting.mirror.include(g,m,shops);
       this.fittings?.bind(o,g.attributes.position,group);

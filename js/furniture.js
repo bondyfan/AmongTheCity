@@ -28,8 +28,11 @@ import { AD_COUNT } from './signfaces.js';
 import { inLandmark, landmarkProp, SWITCH } from './landmarks.js';
 import { shelterPanes } from './pardubice-shelters.js';
 import { stopPanels } from './stop-shelters/model.js';
-import { parkBench } from './praha-nadrazi/plan.js';
+import { bench, benchWidth, fitBench, SEAT_H } from './street-benches.js';
+import { forecourtY } from './pardubice-square.js';
 import { mapDraw } from './map-props/registry.js';
+import { collect, finish } from './street-details/index.js';
+import { bin, binBlocked } from './street-bins.js';
 
 // Colours are held as hex and unpacked through the caller's THREE.Color
 // scratch, so this module needs no three.js import of its own.
@@ -38,8 +41,6 @@ const C = {
   postDark: 0x53575c,
   wood: 0x8a6b45,        // bench slats, picnic tables
   woodDark: 0x6d5334,
-  bin: 0x3f4a3c,         // dark green municipal bin
-  binLid: 0x2c3329,
   bell: [0xd8b52a, 0x2f6fbc, 0x3f8f4a, 0xc0561f],  // yellow / blue / green / orange
   post_box: 0xd77a1a,    // Česká pošta orange
   bike: 0x6f757b,
@@ -84,63 +85,27 @@ function facingOf(cell, x, z, fallback = 0) {
 // (glass, posters; may be null) and rnd(i) a deterministic 0..1 for this prop.
 // They may call sink.at() to change surface class.
 
-// THE BENCH, and the contract other code sits people on: the seat is centred
-// on the mapped node (x, z), its top is SEAT_H above what the bench stands on,
-// 1.8 m wide along the prop's right, and the sitter looks along the prop's
-// FRONT, which is the world direction (sin h, cos h). The backrest is behind.
-export const SEAT_H = 0.45;
-function bench(sink, x, y, z, h, col) {
-  if (parkBench(x,z)) for (const u of [-.29,.29])
-    part(sink,x,y+SEAT_H,z,h,u,0,.053,.058,.47,...col(C.metal),true);
-  const [wr, wg, wb] = col(C.wood);
-  const [dr, dg, db] = col(C.woodDark);
-  const [mr, mg, mb] = col(C.metal);
-  // two cast side frames: a front leg, a back leg that carries on up as the
-  // back's upright, a foot rail between them and an armrest on top
-  for (const u of [-0.82, 0.82]) {
-    part(sink, x, y, z, h, u, 0.2, 0.05, SEAT_H - 0.035, 0.05, mr, mg, mb);
-    part(sink, x, y, z, h, u, -0.24, 0.05, 0.86, 0.05, mr, mg, mb);
-    part(sink, x, y + 0.06, z, h, u, -0.02, 0.045, 0.04, 0.4, mr, mg, mb);
-    part(sink, x, y + 0.63, z, h, u, 0.0, 0.055, 0.035, 0.5, mr, mg, mb);
-    part(sink, x, y + SEAT_H, z, h, u, 0.2, 0.045, 0.19, 0.045, mr, mg, mb);
-  }
-  // the seat: four slats with daylight between them
-  for (let i = 0; i < 4; i++) {
-    const v = -0.15 + i * 0.118;
-    part(sink, x, y + SEAT_H - 0.035, z, h, 0, v, 1.7, 0.035, 0.092, i & 1 ? dr : wr, i & 1 ? dg : wg, i & 1 ? db : wb, true);
-  }
-  // the back: three slats, each a little further back than the one below
-  for (let i = 0; i < 3; i++) {
-    part(sink, x, y + 0.55 + i * 0.115, z, h, 0, -0.215 - i * 0.022, 1.7, 0.09, 0.03, i & 1 ? dr : wr, i & 1 ? dg : wg, i & 1 ? db : wb, true);
-  }
-}
-
-// The municipal bin: a ribbed drum hung on a post, under a hood that keeps the
-// rain out and has the stub plate on top.
-function bin(sink, x, y, z, h, col) {
-  const [r, g, b] = col(C.bin);
-  const [lr, lg, lb] = col(C.binLid);
-  const [pr, pg, pb] = col(C.postDark);
-  const p = at(x, z, h, 0, 0.2);
-  const bx = p[0], bz = p[1];
-  post(sink, x, z, y, y + 1.08, 0.035, pr, pg, pb);
-  drum(sink, bx, bz, y + 0.3, y + 0.86, 0.165, 0.19, 10, r, g, b, 2);
-  drum(sink, bx, bz, y + 0.84, y + 0.87, 0.2, 0.2, 10, lr, lg, lb, 1);       // the rim
-  drum(sink, bx, bz, y + 1.0, y + 1.05, 0.21, 0.16, 10, lr, lg, lb, 2);      // the hood
-  part(sink, x, y + 0.86, z, h, 0, 0.09, 0.03, 0.16, 0.03, pr, pg, pb);
-}
+export { SEAT_H };
 
 // The most recognisable object on any Czech street: a row of coloured bells
 // for paper, glass and plastic. Count and colours are hashed off the position
 // so the same corner always has the same set.
 function recycling(sink, x, y, z, h, col, deco, rnd) {
-  if (onMiru(x,z)) return station(sink,x,y,z,h,col);
+  if (onMiru(x,z)) {
+    station(sink,x,y,z,h,col);
+    return {compact:true,offsets:[-.52,0,.52],paper:-.52};
+  }
   const n = 2 + ((rnd(0) * 3) | 0);
+  const row={offsets:[]};
   const [dr, dg, db] = col(0x1c1f22);
   const [wr, wg, wb] = col(C.white);
   for (let i = 0; i < n; i++) {
-    const [r, g, b] = col(C.bell[(rnd(i + 1) * C.bell.length) | 0]);
-    const p = at(x, z, h, (i - (n - 1) / 2) * 1.3, 0);
+    const colour=(rnd(i + 1) * C.bell.length) | 0;
+    const [r, g, b] = col(C.bell[colour]);
+    const offset=(i - (n - 1) / 2) * 1.3;
+    row.offsets.push(offset);
+    if (colour===1) row.paper=offset;
+    const p = at(x, z, h, offset, 0);
     const bx = p[0], bz = p[1];
     // the bell: a skirt, the body, the shoulder closing to the lifting eye
     drum(sink, bx, bz, y, y + 0.1, 0.5, 0.56, 10, dr, dg, db, 0);
@@ -152,6 +117,7 @@ function recycling(sink, x, y, z, h, col, deco, rnd) {
     box(sink, q[0], y + 1.12, q[1], 0.34, 0.12, 0.05, h, dr, dg, db);
     box(sink, q[0], y + 0.62, q[1], 0.3, 0.26, 0.03, h, wr, wg, wb);
   }
+  return row;
 }
 
 // Česká pošta: the orange box on its own post, a dark flap, a white plate.
@@ -336,14 +302,16 @@ const PROPS = {
  * @param rndAt  (x, z, i) => 0..1 deterministic
  * @param chunkOf (x, z) => key
  */
-export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, deco = null) {
+export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, deco = null, floor = null, raw = null) {
+  const details=region().czech && sink ? [] : null;
   if (SWITCH.on && terrain && deco && cell) {
     shelterPanes(deco,cell,key,terrain);
     for (const f of cell.buildings ?? []) {
-      if (f._stopShelter && f._home===key) stopPanels(deco,f,terrain);
+      if (f._stopShelter && f._home===key) stopPanels(deco,f,terrain,details &&
+        ((x,z,y,h,half)=>collect(details,{k:'shelter'},x,y,z,h,i=>rndAt(x,z,i),null,0,half)));
     }
   }
-  if (!terrain || (!cell?.furniture?.length && !cell?.paved?.some(p=>p._townLot))) return;
+  if (!terrain || (!details?.length && !cell?.furniture?.length && !cell?.paved?.some(p=>p._townLot))) return;
   // ABSOLUTE heights: every prop is placed at terrain.heightAt already, so the
   // chunk-wide drape must skip them. Without the fix mark, a 7 m lamp mast in
   // Pardubice came out 228 m tall: the drape added the ground a second time.
@@ -354,18 +322,44 @@ export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, dec
     if(p._townLot && p.o?.length>=3 && chunkOf(...p.o[0])===key)
       townParking(sink,p,terrain,col,rndAt);
   }
+  let seats, nearby;
   for (const f of cell.furniture??[]) {
     const [x, z] = f.p[0];
     if (chunkOf(x, z) !== key) continue;
+    if (f._bench==='covered') continue;
     if (f._openMetalGate) continue; // jambs belong to the ends of the open panels
     if (MAHE && (Math.hypot(x-257.2,z+99651.4)<4 || !roadClear(cell.roads,x,z,.55))) continue;
     const draw = PROPS[f.k] ?? mapDraw[f.k];
     if (!draw) continue;
     if (inLandmark(cell.buildings, x, z)) continue;   // it would stand in the gate's passage
     if (landmarkProp(x, z)) continue;                 // a landmark built there without a footprint
-    const y = terrain.heightAt(x, z);
     const h=propFacing(cell,f);
-    draw(sink,x,y,z,h,col,deco,i=>rndAt(x,z,i),plaza,f,cell,terrain);
+    const fit=f.k==='bench' ? fitBench(f,cell,h) : f;
+    if (!fit) continue;
+    if (details && f.k==='bin' && binBlocked(cell,f,x,z,h,propFacing,rndAt)) continue;
+    // Raised slabs can differ from the walking field. The anchor, rim
+    // and loose item at a basket share one survey of the drawn floor.
+    const sample=f.k==='bin' && floor ? floor.near(x,z,terrain) : null;
+    let y;
+    if (f.k==='bench' && floor) {
+      // The detailed station apron is drawn separately from the street.
+      y=raw && forecourtY(raw,x,z);
+      if (y==null) {
+        // near() gathers all surfaces in a three metre square radius.
+        if (!nearby || Math.abs(nearby.x-x)>2.8 || Math.abs(nearby.z-z)>2.8)
+          nearby={x,z,at:floor.near(x,z,terrain)};
+        y=nearby.at(x,z);
+      }
+    } else y=sample ? sample(x,z) : terrain.heightAt(x,z);
+    const rnd=i=>rndAt(x,z,i);
+    const model=draw(sink,x,y,z,h,col,deco,rnd,plaza,fit,cell,terrain);
+    if (f.k==='bench') {
+      // The worker has the drawn pavement and orientation. Pass both back
+      // with the chunk so a seat on a raised square uses that exact level.
+      (seats ??= {})[f._id]=[y,h];
+      if (fit!==f || f._bench==='divided' || benchWidth(f)<(f._bench==='park'||f._bench==='iron' ? 1.8 : 1.76)) continue;
+    }
+    if (details) collect(details,f,x,y,z,h,rnd,sample && f.k==='bin' ? {...model,sample} : model,SEAT_H);
     if (mapDraw[f.k]) sink.at(SURF.concrete);
     if(plaza && f.k==='lamp' && rndAt(x,z,88)<.54) {
       const [px,pz]=at(x,z,h,.36,0);
@@ -377,7 +371,9 @@ export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, dec
       part(sink,x,y+1.25,z,h,0,.044,.216,.285,.025,...col(0xb4a683),true);
     }
   }
+  if (details) finish(details,{sink,col,cell,stand:terrain,floor},key);
   sink.fixFrom(mark);
+  return seats;
 }
 
 /**

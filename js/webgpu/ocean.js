@@ -19,8 +19,8 @@ export function packOcean(out,k,m,eye) {
     out[k+j+3]=v.w;
   }
   out[k+32]=u.uCloud.value;
-  // Only wave phases use these coordinates. Keep the 96 km region offset
-  // out of float32 interpolation and keep them stable across grid snaps.
+  // Keep the 96 km offset out of float32 interpolation so wave phases
+  // and seabed detail stay anchored when the grid snaps.
   out[k+33]=eye.x;
   out[k+34]=eye.z+(m.defines.ATLANTIC ? 192000 : 96000);
   return m.defines.ATLANTIC ? 2 : 1;
@@ -47,6 +47,62 @@ fn oceanPhase(q:vec2f,t:f32) -> vec2f {
 fn swell(water:f32,wind:f32) -> f32 {
   return (.16*smoothstep(.2,2.,water)+.84*smoothstep(2.,11.,water))*wind;
 }
+// The depth chart describes the shelf at 20 m intervals. Resolve smaller
+// sand channels and coral heads in metres on the bottom. Only the surface
+// slopes move. A second, oblique frequency breaks up the wind streaks.
+fn flightLagoon(q:vec2f,water:f32,reef:f32,eye:vec3f,gx:vec2f,gy:vec2f,t:f32,wind:f32) -> vec3f {
+  let turn=mat2x2f(.8,.6,-.6,.8);
+  let p=turn*q;
+  let pixel=max(length(gx),length(gy));
+  let bank=noise(p*.0032);
+  let bar=noise(q*.009+bank*2.);
+  let shoal=noise(p*vec2f(.014,.031)+bar*2.7);
+  let head=mix(noise(q*.061+shoal*2.1),.5,smoothstep(5.,21.,pixel));
+  let rubble=textureSampleGrad(albedo,groundSampler,q*.009,gx*.009,gy*.009).a;
+  let bed=.36*bar+.29*shoal+.23*head+.12*rubble;
+  let deep=smoothstep(.5,4.,water);
+  let clear=smoothstep(.16,1.35,water);
+  let sand=1.-smoothstep(.26,.64,bed);
+  let depth=water*mix(1.,.51+1.23*bank+.77*(bed-.5),deep);
+  let coral=smoothstep(.55,.71,bed+.17*(head-.5)+.19*(rubble-.5))*clear*(1.-smoothstep(5.,11.,depth));
+  let path=depth*inverseSqrt(.4375+.5625*eye.y*eye.y);
+  let open=vec3f(.002,.035,.119);
+  let volume=mix(open,vec3f(.004,.48,.45),exp(-path*vec3f(.66,.256,.108)));
+  let shallows=mix(vec3f(.038,.55,.44),vec3f(.41,.89,.73),sand);
+  let bottom=mix(shallows,vec3f(.007,.164,.119),max(coral,reef*.87));
+  var col=mix(volume,bottom,exp(-path*vec3f(1.42,.32,.41)));
+  col*=.81+.35*bed;
+  // Keep the large waves resolved even when a pixel covers several
+  // metres. Choose continuous mip levels from the projected footprint.
+  let lod=log2(max(.01,pixel));
+  let swellMap=textureSampleLevel(albedo,texSampler,q*.00143+vec2f(.0024,.0008)*t,lod-1.42);
+  let ripples=textureSampleGrad(albedo,groundSampler,p*.0057+vec2f(.0039,-.0027)*t,turn*gx*.0057,turn*gy*.0057);
+  let facets=textureSampleGrad(albedo,groundSampler,q*.013-vec2f(.007,.002)*t,gx*.013,gy*.013);
+  let rough=(swellMap.rg-.5)*.22+(ripples.rg-.5)*turn*.4+(facets.rg-.5)*.38;
+  let normal=normalize(vec3f(rough.x*wind,1.,rough.y*wind));
+  let facing=saturate(dot(eye,normal));
+  let fres=.017+.67*pow(1.-facing,4.);
+  let sky=mix(islandHorizon(),frame.zenith.rgb,smoothstep(.03,.73,reflect(-eye,normal).y));
+  col=mix(col,sky,min(.48,fres)*.51);
+  col*=1.+.48*rough.y+.19*(facets.b-.5);
+  let shade=tradeShade(q,0.);
+  col*=mix(vec3f(1.),vec3f(.39,.55,.72),shade);
+  let halfRay=normalize(eye+frame.solar.xyz);
+  let spec=pow(saturate(dot(halfRay,normal)),89.);
+  let glitter=smoothstep(.092,.205,dot(rough,halfRay.xz)+.16*(facets.b-.5))
+    *(1.-smoothstep(4.,15.,pixel));
+  col+=frame.sunlight.rgb*(.62*spec+glitter*.19)*(1.-shade*.79);
+  // The mapped edge anchors the surf. Band-limit the swash towards the
+  // horizon and leave the actual intersection with the terrain intact.
+  let lace=.59*ripples.b+.41*swellMap.a;
+  let rim=water+.17*(head-.5)+.095*(lace-.5);
+  let breaker=1.-smoothstep(.09,.58,rim);
+  let froth=smoothstep(.35,.76,lace+.39*breaker);
+  let runup=sin(rim*28.+t*1.63+shoal*8.)*.5+.5;
+  let wash=breaker*mix(.51,runup,1.-smoothstep(.7,3.8,pixel));
+  let surf=saturate(froth*(reef*.85+breaker*.64)+.55*wash);
+  return mix(col,vec3f(.94,1.02,1.01)*(1.-.33*shade),surf);
+}
 @vertex fn oceanVertex(v:Vertex) -> SeaPoint {
   let item=items[v.index];
   var p=item.model*vec4f(v.position.xyz,1.);
@@ -64,12 +120,21 @@ fn swell(water:f32,wind:f32) -> f32 {
   let q=p+item.flags.yz;
   let t=item.surface.y;
   let dist=length(v.relative);
-  let pixel=max(length(dpdx(p)),length(dpdy(p)));
+  let gx=dpdx(p);
+  let gy=dpdy(p);
+  let pixel=max(length(gx),length(gy));
   let wind=item.surface.x;
   let chart=lagoon(p,item.color);
   let water=chart.x;
   let reef=chart.y;
   let atlantic=frame.aerial.w>1.5;
+  // Full daylight high above Mahé. Skip near-water refraction, rain,
+  // wakes and contact rings entirely once the crossfade has finished.
+  if (!atlantic && islandDay()>=1. && frame.eye.y>=350.) {
+    if (water<=.001) { discard; }
+    let flight=flightLagoon(q,water,reef,normalize(-v.relative),gx,gy,t,wind);
+    return vec4f(airPerspective(flight,v.relative,dist,1.),1.);
+  }
   let turn=mat2x2f(.69,-.724,.724,.69);
   let broad=textureSample(albedo,texSampler,q*.00118+vec2f(.004,.002)*t);
   let warp=textureSample(albedo,texSampler,q*.0041).ba-.5;
@@ -129,6 +194,10 @@ fn swell(water:f32,wind:f32) -> f32 {
   if (!atlantic) {
     let rim=(1.-smoothstep(.15,.55,water))*smoothstep(80.,290.,dist);
     col=mix(col,vec3f(1.,.951,.793)*(.02+.98*day),rim*.89);
+    let flight=islandDay()*smoothstep(85.,175.,dist);
+    if (flight>0.) {
+      col=mix(col,flightLagoon(q,water,reef,eye,gx,gy,t,wind),flight);
+    }
   }
   return vec4f(airPerspective(col,v.relative,dist,1.),select(1.,-1.-.75*fres,dist<350.));
 }
