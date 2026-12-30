@@ -129,3 +129,28 @@ test('touch highlights the existing camera control and leaves the keyboard promp
   frame();
   assert.equal(styles.size, 0);
 });
+
+test('each new roster character learns C independently of the original profile',t=>{
+  const {game,player,hint,create,frame,hud,doc}=fixture(t);
+  const a='a'.repeat(32),b='b'.repeat(32);
+  hint.switched(game.car);
+  hint.character(a);
+  assert.equal(frame(),1);
+  hint.update(game,player,4);
+  doc.blocked=true;
+  hint.update(game,player,8);
+  doc.blocked=false;
+  assert.equal(frame(),1);
+  hint.update(game,player,3.2);
+  assert.equal(hud.size,0);
+  assert.equal(frame(),0);
+  hint.character(b);
+  assert.equal(frame(),1);
+  hint.switched(game.car);
+  const again=create();
+  for (const id of [a,b]) {
+    again.character(id);
+    again.update(game,player,.1);
+    assert.equal(hud.size,0);
+  }
+});

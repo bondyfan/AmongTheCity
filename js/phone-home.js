@@ -182,8 +182,16 @@ function bankScreen(balance) {
   };
 }
 
-export function makePhoneHome({ phone, map, contacts, tickets, campaign, balance }) {
-  const missionsApp = campaignScreen('Kampaně', campaign, showMissions);
+export function makePhoneHome({ phone, map, contacts, tickets, campaign, balance, classic, playClassic }) {
+  const missionsApp = campaignScreen('Kampaně', campaign, (body,state,run) => {
+    const parts = !state && classic?.();
+    if (!parts) return showMissions(body,state,run);
+    // Standalone Kolín saves use the original two parts, not Kuba's memories.
+    for (const part of parts) {
+      body.append(el('h3','',part.title),el('p','',part.sub),
+        button(part.done ? 'Hrát znovu' : 'Spustit misi','ph-primary',()=>playClassic(part.id)));
+    }
+  });
   let offer;
   const messages = campaignScreen('Zprávy', campaign, showMessages, () => offer);
   const bank = bankScreen(balance);

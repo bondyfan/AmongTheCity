@@ -116,7 +116,7 @@ export function mount(ctx) {
       main.textContent = life ? 'Tipy na cestu' : 'Oslovit';
       dismiss.textContent = train || approach ? 'Později' : 'Zavřít';
       if (train) {
-        title.textContent = kind==='train' ? 'Mise 1 splněna · Vlak do Přelouče' : 'Mise 2 · Auta v Přelouči';
+        title.textContent = kind==='train' ? 'Mise 2 · Vlak do Přelouče' : 'Mise 2 · Auta v Přelouči';
         main.textContent = kind==='train' ? 'Spustit misi 2' : 'Pokračovat';
       } else if (approach) {
         title.textContent = 'Mise 3 · Závod na Dubinu';

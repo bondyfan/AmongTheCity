@@ -1,4 +1,5 @@
 import { el, makePanel } from '../panel.js';
+import { missionPassed } from '../mission-passed.js';
 import { kc } from '../prices.js';
 import { validStake } from '../welcome/organizer-bet.js';
 import { hostQuote, resultLine } from './organizer-speech.js';
@@ -40,6 +41,7 @@ export function finalePanel(receipt,{skip,proceed,retry,leave}) {
   const result=receipt ?? {};
   const {mission,outcome,balance,stake,delta}=result;
   const won=outcome==='win';
+  let victory;
   const again=['loss','forfeit','draw'].includes(outcome) && (mission || balance>0);
   let picking=false, closed=false, hiding=false, voice;
   const panel=makePanel({onClose(){
@@ -92,7 +94,14 @@ export function finalePanel(receipt,{skip,proceed,retry,leave}) {
     title(heading(result),resultLine(outcome,stake),!picking && !error);
     picking=false;
     root.dataset.outcome=outcome ?? 'error';
-    body.append(el('div','db-note',report(result)));
+    if (mission && won) {
+      // Reopening this panel after a failed return must not play another fanfare.
+      if (!victory) {
+        body.replaceChildren();
+        missionPassed('První jízda',{amount:delta,into:body});
+        victory=body.firstElementChild;
+      } else body.replaceChildren(victory);
+    } else body.append(el('div','db-note',report(result)));
     if (receipt && Number.isSafeInteger(balance)) {
       const ledger=el('dl','db-reckoning');
       for (const [label,value] of [

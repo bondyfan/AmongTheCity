@@ -176,6 +176,7 @@ try {
   assert.deepEqual(await page.evaluate(()=>actions.splice(0)),['leave']);
   for (const state of ['cancel',null,'draw','forfeit']) {
     await open(state,true,100,100);
+    assert.equal(await page.locator('.db-receipt .mission-pass').count(),0);
     assert.equal(await page.locator('.db-receipt h2').textContent(),
       state==='draw' ? 'Remíza' : state==='forfeit' ? 'Mise nesplněna' : 'Technická chyba');
   }
@@ -188,7 +189,11 @@ try {
   assert.equal(await page.evaluate(()=>__atc.player.mesh.visible),false);
   await seek(7.13,'received');
   await seek(7.93,'winner');
-  await seek(8.42,'receipt');
+  await seek(8.42);
+  await page.waitForTimeout(1000);
+  await shot('receipt');
+  assert.match(await page.locator('.db-receipt .mp-amount').textContent(),/^\+2\s891\sKč$/);
+  assert.match(await page.locator('.db-receipt .mp-guide').textContent(),/Kampaně/);
   assert.match(await page.locator('.db-reckoning').innerText(),/5\s782/);
   const played=await page.evaluate(()=>sound);
   console.log('Voice',played.filter(a=>a[0]>5),'claps',played.filter(a=>a[0]<.2).length);
@@ -209,20 +214,27 @@ try {
   assert.ok(await page.evaluate(()=>sound.length && sound.every(([duration])=>duration<.2)));
   await page.evaluate(()=>mix(.5,true));
   await page.emulateMedia({reducedMotion:'reduce'});
+  // The game deliberately suspends drawing in portrait on touch devices.
   await page.setViewportSize({width:390,height:844});
+  await page.locator('#atc-rotate[open]').waitFor();
+  await page.setViewportSize({width:844,height:390});
+  await page.locator('#atc-rotate[open]').waitFor({state:'hidden'});
   await open('win',true,0,0);
   await seek(5.7,'no-stake');
   assert.ok(!await page.evaluate(()=>__atc.scene.getObjectByName('dubina-envelope')!=null));
   assert.match(await page.locator('.db-line').innerText(),/Dobrá jízda/);
   assert.ok(await page.evaluate(()=>sound.some(([duration,offset])=>duration>5 && offset>=4.69)));
   await button('Přeskočit').tap();
-  await shot('portrait');
+  await shot('phone');
+  assert.equal(await page.locator('.db-receipt .mp-amount').count(),0);
+  assert.equal(await page.locator('.db-receipt .mp-title').textContent(),'Mise splněna');
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.setViewportSize({width:1176,height:672});
   await page.evaluate(()=>window.clean());
   console.log('After four wins',await memory());
   await open('win',false,307,47);
   await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.db-receipt .mission-pass').count(),0);
   await page.evaluate(()=>window.accept=true);
   await button('Pokračovat ve městě').tap();
   await seek(.44,'rise');

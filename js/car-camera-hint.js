@@ -1,9 +1,8 @@
 import { soloKey } from './account-saves.js';
 import { el } from './panel.js';
 
-// Keep this independent of the career slot. The station race borrows the
-// profile but replaces the career with a disposable one.
-const key = () => soloKey('atc-car-camera-used');
+// Each new roster character has a stable storage id independent of its look.
+// Keep the original account key for older saves and disposable race sessions.
 const heavyVehicles = new Set(['bus', 'trolleybus', 'truck', 'semi']);
 const hintCar = car => car && !car.armourKind && !heavyVehicles.has(car.kind);
 
@@ -16,12 +15,18 @@ function keyboardHint() {
 }
 
 export function createCarCameraHint({ touch, blocked }) {
-  let prompt, button, profile;
+  let prompt, button, profile, remaining = 7, id;
+  function character(next) {
+    if (next === id) return;
+    hide();
+    id = next;
+  }
   const learned = new Set();
   function pending() {
-    const current = key();
+    const current = soloKey(id ? 'atc-car-camera-used-' + id : 'atc-car-camera-used');
     if (profile !== current) {
       profile = current;
+      remaining = 7;
       try {
         if (localStorage.getItem(profile) === '1') learned.add(profile);
       } catch { /* Local storage may be disabled. */ }
@@ -45,9 +50,14 @@ export function createCarCameraHint({ touch, blocked }) {
     prompt = button = null;
   }
 
-  function update(game, player) {
+  function update(game, player, dt = 0) {
     if (!hintCar(game.car) || !pending() || !canSwitch(game, player)) return hide();
-    if (prompt || button) return;
+    if (prompt || button) {
+      if (document.body.querySelector?.(':scope > .mission-pass')) return;
+      remaining -= dt;
+      if (remaining <= 0) switched(game.car);
+      return;
+    }
     // The race unlocks steering while the last start cue is still on screen.
     if (document.querySelector('.db-count:not(:empty)')) return;
     if (touch) {
@@ -56,8 +66,7 @@ export function createCarCameraHint({ touch, blocked }) {
     } else prompt = keyboardHint();
   }
 
-  // Called only by the driver's actual view toggle, also when the first
-  // press happens between sitting down and the next HUD frame.
+  // A real view change acknowledges the hint immediately, even before its first frame.
   function switched(car) {
     if (!hintCar(car) || !pending()) return;
     hide();
@@ -65,5 +74,5 @@ export function createCarCameraHint({ touch, blocked }) {
     try { localStorage.setItem(profile, '1'); } catch { /* Keep it for this session. */ }
   }
 
-  return { canSwitch, update, switched };
+  return { canSwitch, update, switched, character };
 }

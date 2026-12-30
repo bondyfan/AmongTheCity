@@ -1,3 +1,4 @@
+import { missionCredit, missionPassed } from './mission-passed.js';
 import { scanClothingSigns } from './stores/clothing-signs.js';
 import { clothingPlaces, seller, visits as clothingVisits } from './stores/clothing.js';
 import { baseId as outfitOwner } from './identity.js';
@@ -268,22 +269,18 @@ function beginStory() {
 }
 export function checkpointStory(stage) {
   if (memory && (memory.part !== 1 || !partOneRunning())) return;
+  if (stage === 'done' && state.prologue === 'done') return;
   state.prologue = stage;
   if (stage === 'done') retry.clear();   // part two's films are new to him
   if (memory && stage === 'done') return leaveMemory(memory, true);
   // part one of the campaign is a mission completed: its end is a point, and
   // the one write made while part two is still ahead (only part one holds it)
   if (stage === 'done' && applied) write('mission', partOneRunning());
-  if (stage === 'done' && replaying === 'part1') {
-    replaying = null;
-    toast('Kampaň zopakována', { icon: '🎬', sub: 'Poslední vlak, část 1', ms: 7000 });
+  if (stage === 'done') {
+    if (replaying === 'part1') replaying = null;
+    const next = nextPart();
+    missionPassed(PARTS[0].title,{detail:next ? 'Další mise · ' + next.title + ' · ' + next.place : 'Kampaň zopakována'});
   }
-  if (stage === 'done') tellNext();
-}
-// The part that waits now, said once when the last one ends (js/campaignparts.js).
-function tellNext() {
-  const p = nextPart();
-  if (p) toast('Další: ' + p.title, { icon: '🎬', sub: 'Začíná: ' + p.place + ' · značka na mapě', ms: 9000 });
 }
 /** The campaign from its first frame again: a new platform, a full countdown. */
 export function restartStory() {
@@ -307,7 +304,7 @@ export function heistPending() {
   return heistOn && heistDue();
 }
 export function completeHeist() {
-  if (memory && (memory.part !== 2 || !heistPending())) return;
+  if (state.heist === 'done' || (memory && (memory.part !== 2 || !heistPending()))) return;
   retry.clear();
   if (memory) {
     heistOn = false;
@@ -319,18 +316,13 @@ export function completeHeist() {
   // time, and is told so). A save that finished part two before this existed
   // has never been paid, so its first replay pays.
   const pay = heistReward();
-  if (pay) {
-    wallet.earn(pay, 'kufřík');
-    state.heistPaid = true;
-    toast('+ ' + kc(pay), { icon: '💼', kind: 'good', sub: 'Peníze z kufříku jsou tvoje', ms: 8000 });
-  } else {
-    toast('Kampaň zopakována', { icon: '🎬', sub: 'Odměnu ' + kc(PRICE.story.briefcase) + ' už máš, podruhé se nevyplácí', ms: 9000 });
-  }
+  const amount = missionCredit(wallet,pay,'kufřík');
+  if (pay) state.heistPaid = true;
   state.heist = 'done';
   replaying = null;
   heistOn = false;
   if (applied) autosave('mission');      // part two is a mission completed too
-  tellNext();
+  missionPassed(PARTS[1].title,{amount,detail:pay ? 'Peníze z kufříku jsou tvoje.' : 'Odměnu už máš, podruhé se nevyplácí.'});
 }
 /** What finishing part two would pay now: the briefcase, or 0 once it has been paid. */
 export function heistReward() {
@@ -825,9 +817,14 @@ export function saveForMemory() {
 export function revealMemoryReturn() {
   if (memoryResult === undefined) return;
   if (state.tod !== null) setSoloTime(state.tod);
-  toast(memoryResult < 0 ? 'Vzpomínku se nepodařilo uložit' : 'Zpátky v současnosti', {
+  if (memoryResult>0) {
+    missionPassed(memoryResult===1 ? '7A · Poslední vlak' : '7B · Auto pod Kunětickou horou',{
+      detail:memoryResult===1 ? 'Zpátky v současnosti · Další vzpomínka je v telefonu.' :
+        'Peníze z kufříku patří tátovi na operaci dcery.',
+    });
+  } else toast(memoryResult < 0 ? 'Vzpomínku se nepodařilo uložit' : 'Zpátky v současnosti', {
     icon:'🎬', kind:memoryResult < 0 ? 'warn' : 'good', ms:5500,
-    sub:memoryResult > 0 ? 'Poslední vlak · část ' + memoryResult + ' dokončena' : 'Vrať se k ní přes Mobil · Kampaně.',
+    sub:'Vrať se k ní přes Mobil · Kampaně.',
   });
   memoryResult = undefined;
 }

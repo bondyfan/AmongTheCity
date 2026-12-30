@@ -111,9 +111,11 @@ try {
     const {cachedSound}=await import('/js/audio.js');
     const start=AudioBufferSourceNode.prototype.start;
     window.rideIds=[];
+    window.fanfares=0;
     AudioBufferSourceNode.prototype.start=function(...args) {
       start.apply(this,args);
       if (!this.buffer) return;
+      if (this.buffer===cachedSound('mission-passed')) fanfares++;
       const id=ids.find(name=>cachedSound('dubina/mise/'+name)===this.buffer)
         ?? invitation.find(name=>cachedSound('dubina/m2/'+name)===this.buffer);
       if (id) rideIds.push(id);
@@ -123,6 +125,14 @@ try {
   await wait(()=>__atc.worldMap?.markers?.some(m=>m.label?.startsWith('Na Dubinu!')));
   await page.keyboard.press('e');
   await wait(()=>__atc.game.car && !__atc.player.doorAnim,14000);
+  if (HANDOVER && !TOUCH) {
+    await page.locator('.car-camera-hint').waitFor();
+    await shot('camera-tip');
+    await page.keyboard.press('c');
+    await wait(()=>__atc.cam().fpView && !document.querySelector('.car-camera-hint'));
+    await page.keyboard.press('c');
+    await wait(()=>!__atc.cam().fpView);
+  }
   if (await page.evaluate(()=>__atc.game.car.ignition==='off')) await page.keyboard.press('f',{delay:700});
   await wait(()=>__atc.game.car.ignition==='running',6000);
   await page.evaluate(()=>{
@@ -189,6 +199,23 @@ async function handover() {
   const panel=page.locator('.wn-next:visible');
   await panel.waitFor();
   console.log('Arrival',await panel.innerText());
+  const pass=page.locator('body > .mission-pass:visible');
+  await pass.waitFor({timeout:4000});
+  assert.equal(await pass.locator('.mp-title').textContent(),'Mise splněna');
+  assert.match(await pass.locator('.mp-amount').textContent(),/^\+850\sKč$/);
+  assert.match(await pass.locator('.mp-guide').textContent(),TOUCH ? /Mobil.*Kampaně/ : /P.*telefon.*Kampaně/);
+  await page.waitForTimeout(960);
+  await shot('passed');
+  assert.equal(await page.evaluate(()=>fanfares),1);
+  console.log('Victory',await pass.innerText());
+  if (!TOUCH) {
+    await page.keyboard.press('p');
+    await page.getByRole('button',{name:'Kampaně',exact:true}).click();
+    await page.locator('.atc-phone').getByRole('button',{name:'Spustit misi 2',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await wait(()=>!__atc.phone.isOpen);
+    await testMap();
+  }
   await page.keyboard.press('e');
   await wait(()=>!__atc.game.car && !__atc.player.exiting && !__atc.player.doorAnim);
   await page.waitForTimeout(6000);
@@ -199,6 +226,24 @@ async function handover() {
   const train=await page.evaluate(()=>[__atc.scene.getObjectByName('Kuba')===kuba,__atc.wallet.money(),document.querySelector('.kb-objective').textContent]);
   console.log('Train',train);
   assert.ok(train[0] && train[1]===3350);
+}
+
+async function testMap() {
+  const opening=()=>wait(()=>__atc.phone.isOpen && document.querySelector('.ph-to-map') && !__atc.worldMap.open,2500);
+  for (const key of ['Escape','m']) {
+    await page.keyboard.press('m');
+    await opening();
+    await page.keyboard.press(key);
+    await page.waitForTimeout(740);
+    assert.ok(await page.evaluate(()=>!__atc.phone.isOpen && !__atc.worldMap.open && !document.body.dataset.panelOpen));
+  }
+  await page.keyboard.press('m');
+  await opening();
+  await shot('phone-map');
+  await wait(()=>__atc.worldMap.open && !__atc.phone.isOpen);
+  await page.keyboard.press('m');
+  await wait(()=>!__atc.worldMap.open && !document.body.dataset.panelOpen);
+  console.log('Map opens after phone, M and Escape cancel');
 }
 
 async function takeCall() {

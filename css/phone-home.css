@@ -315,3 +315,21 @@
 @media (prefers-reduced-motion: reduce) {
   .atc-pn.atc-phone { animation: none; }
 }
+
+/* M first lifts the actual phone, then launches the highlighted map tile. */
+.atc-pn.atc-phone.ph-to-map { animation:none; }
+.ph-to-map .ph-app[data-app=route] .ph-icon {
+  outline:3px solid #ecfff9;
+  outline-offset:3px;
+  box-shadow:0 0 24px #7fffd299;
+}
+@media (prefers-reduced-motion:no-preference) {
+  #atc-map.atc-open .atc-map-frame {
+    animation:ph-expand-map .23s cubic-bezier(.15,.83,.33,1);
+    transform-origin:82% 78%;
+  }
+  @keyframes ph-expand-map {
+    from { opacity:.45; transform:scale(.84); }
+    to { opacity:1; transform:none; }
+  }
+}

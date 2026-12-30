@@ -132,7 +132,7 @@ test('part one ends and part two does not begin: it waits at Vašek\'s door, and
   flushToasts();
   assert.equal(c.heistPending(), false, 'part two started by itself');
   assert.equal(c.nextPart()?.id, 'part2');
-  assert.ok(said.some((t) => t.includes('Další: Poslední vlak · část 2')), said.join(' | '));
+  assert.ok(said.some((t) => t.includes('Další mise · Poslední vlak · část 2')), said.join(' | '));
   assert.ok(said.some((t) => t.includes('Dražkovická 119')));
   assert.equal(onDisk().prologue, 'done');
   // free roam between the parts: the game saves at its points again

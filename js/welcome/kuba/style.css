@@ -48,8 +48,8 @@
 .kb-actions button { flex:1; min-height:50px; font-size:16px; border-radius:26px; }
 .kb-keys { display:block; white-space:pre; margin-top:12px; }
 .kb-trip, .kb-pin { pointer-events:none; }
-/* The close-up pickup label occupies the same part of the windscreen. */
-body:has(> .kb-pin:not([hidden])) .car-camera-hint { display:none; }
+/* Keep the first driving tip readable while following Kuba's pin. */
+body:has(> .kb-pin:not([hidden])) .car-camera-hint { top:calc(env(safe-area-inset-top,0px) + 108px); }
 .kb-trip b { color:#ffd082; font-size:15px; }
 .kb-trip.kb-waiting { border-color:#ffb85a; font-variant-numeric:tabular-nums; }
 .kb-pin { padding:5px 10px; white-space:nowrap; color:#ffdf9a; font-size:13px; transform:translate(-50%,-100%); }

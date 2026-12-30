@@ -58,6 +58,8 @@ import { planRings, planCarRings } from './streamplan.js';
 import { input } from './input.js';
 import { createCarCameraHint } from './car-camera-hint.js';
 import '../css/car-camera-hint.css';
+import '../css/mission-passed.css';
+import { warmVictory } from './mission-passed.js';
 import { Player, worldSeatAnchor, localSeatAnchor } from './player.js';
 import { canCover, takeCover, leaveCover, lostVehicle } from './player-cover.js';
 import { Carjack } from './carjack.js';
@@ -1928,9 +1930,14 @@ function toggleMap() {
   if (game.mode !== 'play' || !worldMap || dealer?.open || antiStrike?.open || welcome?.filming ||
       raceArrival || cityReveal || raceSession?.finished) return;
   if (document.body.dataset.panelOpen && !worldMap.open && !phone?.isOpen) return;
-  phone?.close();
   input.cancelCombat();
-  worldMap.toggle();
+  if (worldMap.open) return worldMap.toggle(false);
+  phone?.openMap(() => {
+    if (game.mode !== 'play' || document.hidden || document.body.dataset.panelOpen ||
+        dealer?.open || antiStrike?.open || welcome?.filming || raceArrival || cityReveal ||
+        raceSession?.finished || storyOver || arrest || vitals.down()) return;
+    worldMap.toggle(true);
+  });
 }
 input.onKey('KeyM', toggleMap);
 
@@ -3832,7 +3839,7 @@ function updateHud(dt) {
     : footCombat.armed ? 'armed' : 'foot',
     station && (fuel.fuelTypeOf(game.car) !== 'elektro' || pumpBrand(station.n).dc),
     !!streetDoorTarget() && !huntOffer()?.alt);
-  carCameraHint.update(game, player);
+  carCameraHint.update(game, player, dt);
   updateRadio(radioSeat(), getSettings().volume === 0, fpView);
   $id('tod-clock').textContent = todClock(tod());
   if (waterPlay?.ride) {
@@ -4634,6 +4641,7 @@ async function boot(graphicsReady, memoryLoan) {
     onAlight: () => { $id('speedo').classList.add('hidden'); tickets.alight(); },
   });
   tickets.say = (event, data) => { const t = sayText(event, data); if (t) policeToast(t.text, t); };
+  if (!net) warmVictory();
   phone = makePhone({ clock: () => $id('tod-clock')?.textContent ?? '' });
   ticketScreen = ticketApp({ tickets, trains, get express() { return express; }, player, money: wallet.money });
   // its floor, walls and doors, for the walker (js/city.js, js/railbarrier.js)
@@ -4644,6 +4652,8 @@ async function boot(graphicsReady, memoryLoan) {
   phoneHome = makePhoneHome({
     phone, map:toggleMap, contacts:() => dealer.screen, tickets:() => ticketScreen,
     balance:wallet.money, campaign:() => welcome?.campaign() ?? null,
+    classic:() => career.activeStory()==='done' ? career.campaigns().list : null,
+    playClassic:id => { phone.close(); startCampaign(id); },
   });
   initNavigation(city);   // lazy + optional; never blocks the boot
   // the pumps that have streamed in so far, and every one that arrives later
@@ -6754,6 +6764,7 @@ async function start(choice, playLoadingMusic, connectSettings) {
     stopEntry=watchEntry(raceChoice.live,cancelArrival);
   }
   career.choose(choice);
+  carCameraHint.character(choice.freeId);
   // Keep Nastavení > Kampaně reachable even during the hospital call.
   if (choice.memory) $id('atc-gear').style.visibility = 'visible';
   premiumOwner = gameAccount()?.uid ?? null;

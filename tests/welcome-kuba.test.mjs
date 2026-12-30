@@ -115,6 +115,7 @@ function start(saved,heading=1.93,origin=PALAC) {
     passenger(ctx,spot) { const a=passenger(ctx,spot); ctx.body=a.body; return a; },
     display:()=>({update:(d,h)=>ctx.hint=h,dispose(){},hide(){}}),
     notify:(text,sub)=>events.push([text,sub].join(' ')),
+    passed:(name,{amount,detail})=>events.push([name,amount+' Kč',detail].join(' ')),
   });
   const tick = (n=1)=>{
     for (let i=0;i<n;i++) {

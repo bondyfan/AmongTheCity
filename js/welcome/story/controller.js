@@ -1,5 +1,6 @@
 import { directions, distance } from '../kuba/route.js';
 import { policeFailure, watchPolice } from '../police-rule.js';
+import { missionCredit, missionPassed } from '../../mission-passed.js';
 import { toast } from '../../toasts.js';
 import { chapter, memories, progress } from './chapters.js';
 
@@ -61,6 +62,7 @@ export function createStory(ctx, loaders = files) {
   function settle(run) {
     if (current !== run || !run.result || run.police?.check()) return;
     const { n, result } = run;
+    let amount = 0;
     release();
     if (result.failure) {
       toast(result.failure, { sub:'Zkus to znovu přes Mobil · Kampaně.', ms:6800 });
@@ -76,17 +78,17 @@ export function createStory(ctx, loaders = files) {
     else if (!replay) {
       next.story = { through:n, ending:result.ending };
       if (n === 7) next.interlude = true;
-      if (result.ending === 'betray') ctx.wallet.earn(250000, 'Poslední sázka');
+      if (result.ending === 'betray') amount = missionCredit(ctx.wallet,250000,'Poslední sázka');
     }
     const saved = ctx.save();
-    const sub = !saved ? 'Postup se nepodařilo uložit.' :
+    const detail = !saved ? 'Postup se nepodařilo uložit.' :
       replay ? 'Opakování dokončeno. Původní výsledek zůstává.' :
       n === 2 ? 'Oslov pořadatele u aut, až budeš chtít závodit.' :
-      n === 7 ? 'Mobil · Kampaně · 7A · Poslední vlak' :
-      n === 'garage' ? 'Mobil · Kampaně · Návnada' :
-      n < 9 ? 'Mobil · Kampaně · ' + title(n + 1) :
+      n === 7 ? 'Další mise · 7A · Poslední vlak' :
+      n === 'garage' ? 'Další mise · Návnada' :
+      n < 9 ? 'Další mise · ' + title(n + 1) :
       result.ending === 'save' ? 'Kuba je v bezpečí.' : 'Přijal jsi nabídku pořadatele.';
-    toast(title(n) + ' · dokončeno', { sub, kind:saved ? 'good' : 'warn', ms:8200 });
+    missionPassed(title(n),{amount,detail});
   }
 
   function controls(run) {

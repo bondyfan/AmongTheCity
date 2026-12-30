@@ -22,7 +22,14 @@ const TICK = 400;      // ms between refreshes of an open screen
  */
 export function makePhone({ clock = () => '' } = {}) {
   let screen = null, home = null, timer = 0;
-  const panel = makePanel({ title: 'Mobil', narrow: true, onClose: () => { screen?.leave?.(); clearInterval(timer); timer = 0; } });
+  let launch = null;
+  function cancelLaunch() {
+    if (!launch) return;
+    launch.cancel();
+    launch = null;
+    panel.card.classList.remove('ph-to-map');
+  }
+  const panel = makePanel({ title: 'Mobil', narrow: true, onClose: () => { cancelLaunch(); screen?.leave?.(); clearInterval(timer); timer = 0; } });
   panel.root.classList.add('atc-phone-back');
   panel.root.lang = 'cs';
   panel.card.classList.add('atc-phone');
@@ -71,7 +78,30 @@ export function makePhone({ clock = () => '' } = {}) {
     get screen() { return screen; },
     setHome(next) { home = next; },
     refresh,
+    openMap(open) {
+      if (launch) return phone.close();
+      if (!home) return;
+      const held = panel.isOpen, reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      phone.show(home);
+      panel.body.scrollTop = 0;
+      const card = panel.card;
+      card.classList.add('ph-to-map');
+      // Keep the real launcher interactive during the lift. Choosing another
+      // app, closing the panel or a second M cancels this specific animation.
+      const lift = launch = card.animate(held || reduced ? [{opacity:.93},{opacity:1}] : [
+        { transform:'translate(12%,105%) rotate(9deg)',opacity:.55 },
+        { transform:'translateY(-1.3%) rotate(-1deg)',opacity:1,offset:.60 },
+        { transform:'none',opacity:1,offset:.77 },
+        { transform:'none',opacity:1 },
+      ],{duration:held ? 175 : reduced ? 240 : 650,easing:'ease-out'});
+      lift.finished.then(() => {
+        if (launch!==lift || !panel.isOpen || screen!==home) return;
+        phone.close();
+        open();
+      },()=>{ /* dismissal cancels the animation */ });
+    },
     show(next) {
+      cancelLaunch();
       if (next && next !== screen) {
         const previous = screen;
         screen = next;

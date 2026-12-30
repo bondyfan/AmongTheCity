@@ -1,0 +1,100 @@
+.mission-pass {
+  --gold:#ffd578;
+  --cash:#8bffd9;
+  color:#fff;
+  text-shadow:0 2px 6px #030910e0;
+  font:650 15px/1.26 system-ui,sans-serif;
+  text-align:center;
+}
+body > .mission-pass {
+  pointer-events:none;
+  position:fixed;
+  z-index:21;
+  inset:clamp(124px,24vh,305px) 0 auto;
+  padding:clamp(15px,3vh,30px) 14px;
+  background:linear-gradient(90deg,transparent,#04101ac9 26%,#04101ae6 50%,#04101ac9 74%,transparent);
+  animation:mp-leave .38s 5.2s ease-in both;
+}
+.mp-label,.mp-guide {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:.52em;
+}
+.mp-label {
+  font-size:clamp(11px,1.3vw,15px);
+  text-transform:uppercase;
+  letter-spacing:.14em;
+  font-weight:850;
+}
+.mp-label::before,.mp-label::after {
+  content:"";
+  background:var(--gold);
+  height:2px;
+  width:clamp(18px,4vw,70px);
+}
+.mp-title {
+  display:block;
+  color:var(--gold);
+  font:italic 1000 clamp(28px,min(7.7vw,10vh),86px)/1.07 system-ui,sans-serif;
+  text-shadow:0 .04em #793f17,0 .08em .17em #02080dc9;
+  text-transform:uppercase;
+  letter-spacing:-.055em;
+  margin:.05em 0 .11em;
+  animation:mp-land .36s cubic-bezier(.18,.75,.22,1.2) both;
+}
+.mp-amount {
+  color:var(--cash);
+  font-weight:900;
+  font-size:clamp(22px,4.2vh,40px);
+  font-variant-numeric:tabular-nums;
+  animation:mp-land .28s .28s both;
+}
+.mp-detail { margin-top:.4em; text-wrap:balance; }
+.mp-guide {
+  color:#d5e0e9;
+  font-size:clamp(12px,1.35vw,16px);
+  margin-top:.84em;
+  animation:mp-rise .28s .6s both;
+}
+.mp-guide b { color:#fff; }
+.mp-guide kbd {
+  background:#e9fff8;
+  color:#0a1c24;
+  font:850 1.07em/1.38 system-ui,sans-serif;
+  border-radius:.33em;
+  min-width:1.55em;
+  box-shadow:0 .14em #79aaac;
+  text-shadow:none;
+}
+/* Leave the city visible, with the station buttons above the result. */
+body[data-panel-open] > .mission-pass,
+body:has(> .kb-objective) > .mission-pass,
+body:has(> .mission-pass) :is(.wn-organizer,.car-camera-hint) { visibility:hidden; }
+.db-receipt:has(.mission-pass) .db-card { position:relative; }
+.db-receipt:has(.mission-pass) .atc-pn-head {
+  position:absolute; z-index:1; top:7px; right:7px;
+  min-height:0; padding:0; border:0; background:none;
+}
+.db-receipt:has(.mission-pass) .atc-pn-head :is(h2,.atc-pn-sub) { display:none; }
+.db-receipt .mission-pass {padding-top:8px}
+.db-receipt .mp-label {margin:0 36px}
+.db-receipt .mission-pass .mp-title { font-size:clamp(23px,6.6vw,43px); }
+.db-receipt .mission-pass .mp-amount { font-size:24px; }
+@keyframes mp-land {
+  from { opacity:0; transform:scale(1.13) translateY(-4px); }
+  to { opacity:1; transform:none; }
+}
+@keyframes mp-rise { from { opacity:0; transform:translateY(6px); } }
+@keyframes mp-leave { from {opacity:1} to {opacity:0;transform:translateY(-9px)} }
+@media (max-width:740px) {
+  body > .mission-pass {background:linear-gradient(90deg,#061522af,#04101ae8,#061522af);font-size:13px}
+}
+@media (max-height:520px) {
+  body > .mission-pass {inset-block-start:32vh;padding:9px;font-size:12px}
+  .mp-title {font-size:clamp(23px,8vh,38px)}
+  .mp-guide {margin-top:5px}
+}
+@media (prefers-reduced-motion:reduce) {
+  body > .mission-pass,.mission-pass * {animation:none}
+}

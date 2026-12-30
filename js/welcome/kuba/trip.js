@@ -1,5 +1,6 @@
 import { directions, distance, FARE, guidance, PALAC, PAVEMENT, roadCue, STATION, toStation } from './route.js';
 import { hullContains } from '../../carhull.js';
+import { missionCredit, missionPassed } from '../../mission-passed.js';
 import { handOff } from '../next/departure.js';
 import { conversation } from '../story/m2/invite.js';
 import { policeFailure, watchPolice } from '../police-rule.js';
@@ -43,7 +44,7 @@ function queuedBehind(car,traffic) {
   return false;
 }
 
-export function trip(ctx,{ incoming, passenger, display, notify, mobile = false,
+export function trip(ctx,{ incoming, passenger, display, notify, passed = missionPassed, mobile = false,
   speak, warmSpeech, isSpeaking, stopSpeech }) {
   const state = ctx.state.kuba, nav = directions(ctx);
   let call, hud, kuba, vehicle, last, hp, hold = 0, retryAt = 0;
@@ -226,12 +227,12 @@ export function trip(ctx,{ incoming, passenger, display, notify, mobile = false,
     state.paid = true;
     const train = !ctx.state.next.completed && ctx.state.next.transfer !== 'done';
     if (train) ctx.state.next.transfer = 'train';
-    if (pay) ctx.wallet.earn(FARE,'Kuba · odvoz na nádraží');
-    ctx.save();
+    const amount = missionCredit(ctx.wallet,pay ? FARE : 0,'Kuba · odvoz na nádraží');
+    const saved = ctx.save();
     // On a replay the driver can go straight back to the organizer.
     if (!train) speak?.('thanks');
-    notify(pay ? 'Kuba · +'+FARE+' Kč' : 'Kuba · Odvoz dokončen',
-      train ? 'Mobil · Kampaně · Jedna zastávka' : 'Vystup a oslov pořadatele u aut.');
+    passed('Hoď mě na nádraží',{amount, detail:saved === false ? 'Postup se nepodařilo uložit.' :
+      train ? 'Další mise · Jedna zastávka' : 'Vystup a oslov pořadatele u aut.'});
   }
 
   function drive(dt) {
