@@ -128,10 +128,11 @@ fn itemSeed(v:Varying) -> f32 {
     colour=gallery(v,style,slot,base,localN,view,aa);
     return vec4f(colour.rgb*gain,colour.a);
   }
-  if(style==17u || (style>=43u && style<=48u)) {
+  if(style==17u || (style>=43u && style<=49u)) {
     var surface=base.rgb;
     if(item.surface.w==GARMENT) {surface=clothFinish(v.params,item,surface,pixel).rgb;}
     if(style==48u) {return vec4f(dancePerson(slot,v.position,normal,eye,surface)*gain,base.a);}
+    if(style==49u) {return vec4f(coachColour(slot,v.position,normal,surface,vec3f(0.),true),base.a);}
     if(style!=17u) {return vec4f(indoorPerson(style,slot,v.position,normal,surface,gain),base.a);}
     return vec4f(surface*mallVisitor(v.position,normal)*gain,base.a);
   }

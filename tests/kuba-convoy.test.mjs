@@ -16,6 +16,7 @@ const { Vehicles }=await import('../js/vehicles.js');
 const { Player }=await import('../js/player.js');
 const { installDummies }=await import('../js/characters/dummy.js');
 const { mount,start }=await import('../js/welcome/story/m2/drive/index.js');
+const { companion }=await import('../js/welcome/story/m2/train/kuba.js');
 const { traffic }=await import('../js/welcome/story/m2/drive/traffic.js');
 installDummies();
 
@@ -55,7 +56,7 @@ test('the route covers the live CZ station forecourt and drivable roads to the s
   }
 });
 
-function setup(t,{hold,own=false}={}) {
+function setup(t,{hold,own=false,walking=false}={}) {
   const scene=new Scene(), camera=new PerspectiveCamera(65,1.6,.04,900);
   const world={walkY:()=>0, surfaceY:()=>({y:0,road:true}), supportY:()=>0,collide:()=>false,carHulls:()=>[]};
   const vehicles=new Vehicles(scene), game={}, parked=[], calls=[], events=[];
@@ -85,11 +86,12 @@ function setup(t,{hold,own=false}={}) {
     hint(text){state.hint=text;},target(p){state.target=p;},
     fail(reason){events.push(reason);},complete(...args){assert.deepEqual(args,[]);events.push('ok');},
   };
-  const m=mount(ctx,mission);
+  const friend=walking ? companion(ctx,{x:start.x-1,z:start.z}) : null;
+  const m=mount(ctx,mission,friend);
   const car=[...vehicles.cars].find(c=>c.kind==='rx7');
   const lead=[...vehicles.cars].find(c=>c.kind==='silvia');
   const road=course(lead);
-  t.after(()=>{m.dispose();player.dispose();});
+  t.after(()=>{m.dispose();friend?.dispose();player.dispose();});
   function tick(n=1) {
     for (let i=0;i<n;i++) {
       m.update(.05);
@@ -115,8 +117,31 @@ function setup(t,{hold,own=false}={}) {
     Object.assign(car,{x:p.x,z:p.z,heading:p.h??-1.55,speed});
     player.update(.05,{world,input,camYaw:0});
   }
-  return {ctx,car,lead,player,personal,mission,state,calls,events,m,tick,collect,drive,move,road};
+  return {ctx,car,lead,player,personal,mission,state,calls,events,m,tick,collect,drive,move,road,friend};
 }
+
+test('the walking passenger waits at the Mazda, then boards the Nissan through the driver door',t=>{
+  const {m,ctx,tick,player,lead,friend}=setup(t,{walking:true});
+  const {body}=friend.passenger;
+  assert.equal(ctx.scene.getObjectsByProperty('name','Kuba').length,1);
+  tick(180);
+  assert.ok(distance(body.pos,player.pos)<2);
+  assert.ok(!body.inCar && !body.boarding);
+  body.setInCar=assert.fail;
+  assert.ok(m.use());
+  let boarded=false;
+  for (let i=0;i<260 && !body.inCar;i++) {
+    const old={...body.pos};
+    tick();
+    if (body.boarding) boarded=true;
+    if (!boarded) assert.ok(distance(old,body.pos)<.3);
+  }
+  assert.ok(boarded);
+  assert.equal(body.inCar,lead);
+  assert.equal(lead.seats[0],body);
+  assert.equal(ctx.scene.getObjectByName('Kuba'),body.mesh);
+  assert.equal(ctx.scene.getObjectsByProperty('name','Kuba').length,1);
+});
 
 test('the Fabia parked across the street after a platform reload does not block the merge',()=>{
   const fabia={x:-13008.5854,z:-825.0287,len:4.1,speed:0,mesh:{visible:true}};

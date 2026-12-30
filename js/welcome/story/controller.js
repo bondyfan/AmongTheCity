@@ -1,4 +1,5 @@
 import { directions, distance } from '../kuba/route.js';
+import { policeFailure, watchPolice } from '../police-rule.js';
 import { toast } from '../../toasts.js';
 import { chapter, memories, progress } from './chapters.js';
 
@@ -47,6 +48,7 @@ export function createStory(ctx, loaders = files) {
     const run = current;
     if (!run) return;
     current = null;
+    run.police?.dispose();
     run.line?.stop();
     run.display('');
     nav.clear();
@@ -57,7 +59,7 @@ export function createStory(ctx, loaders = files) {
   // The canonical ending and the wallet share one welcome checkpoint.
   // Replays, including a different decision, leave both of them intact.
   function settle(run) {
-    if (current !== run || !run.result) return;
+    if (current !== run || !run.result || run.police?.check()) return;
     const { n, result } = run;
     release();
     if (result.failure) {
@@ -119,7 +121,7 @@ export function createStory(ctx, loaders = files) {
         const bank = run.n === 'garage' ? 7 : run.n;
         run.line = ctx.speakClip('dubina/m' + bank + '/' + id, [[0, who, words]], {
           transient:true,
-          done() { if (live()) done?.(); },
+          done() { if (live() && !run.police?.check()) done?.(); },
         });
         return run.line;
       },
@@ -141,11 +143,18 @@ export function createStory(ctx, loaders = files) {
     if (current || !unlocked(n) || !loader(n)) return false;
     ctx.phone.close();
     const run = current = { n, display:objective(n), marker:null };
+    if (n === 2) {
+      run.police = watchPolice(ctx.wanted, () => {
+        release();
+        policeFailure(n);
+      });
+      if (run.police.check()) return false;
+    }
     run.api = controls(run);
     run.api.hint('Načítám · ' + title(n));
     try {
       const module = await loader(n)();
-      if (current !== run) return false;
+      if (current !== run || run.police?.check()) return false;
       const start = module.entry?.(ctx) ?? module.start;
       if (!Number.isFinite(start?.x) || !Number.isFinite(start?.z) || typeof module.mount !== 'function')
         throw new Error('Neplatný začátek mise ' + n);
@@ -168,7 +177,7 @@ export function createStory(ctx, loaders = files) {
     const run = current;
     if (!run) return false;
     if (!unlocked(run.n)) { release(); return false; }
-    if (!run.module) return false;
+    if (run.police?.check() || !run.module) return false;
     let used = false;
     try {
       if (!run.scene && method === 'update' && ctx.active && canBegin(ctx, run.start)) {
@@ -231,6 +240,7 @@ export function createStory(ctx, loaders = files) {
       cancel() {
         if (!run || current !== run) return;
         ctx.phone.close();
+        if (run.police?.check()) return;
         release();
         ctx.hint('Misi můžeš spustit znovu přes Kampaně.');
       },

@@ -26,6 +26,13 @@ export function nightShift(ctx,mission,view) {
   const alert=()=>stage==='flee' || stage==='drive' || stage==='end';
   const open=()=>stage!=='meet' && stage!=='sneak';
   const clear=()=>!(wanted?.stars?.()>0);
+  // The right key triggers a police report. A star before that is a
+  // blown approach, including a report just before pressing E at the keys.
+  function compromised() {
+    if (!alert() && !clear()) end('Mise selhala · Policie tě odhalila u haly.');
+    if (stage==='drive' && !view.aboard()) end('Kuba už není v BMW.');
+    return ended;
+  }
   const close=point=>onFoot() && dist(point,player.pos)<2.05;
   const changes=(point,label)=>{
     if (pin && point && dist(point,pin)<.5 && label===pin.label) return;
@@ -160,6 +167,7 @@ export function nightShift(ctx,mission,view) {
 
   function use() {
     if (ended || !ctx.active || !onFoot()) return false;
+    if (compromised()) return true;
     const pos=player.pos, p=local(pos);
     if (stage==='meet' && close(LOOKOUT)) {
       enter('sneak');
@@ -217,6 +225,7 @@ export function nightShift(ctx,mission,view) {
   function update(dt) {
     if (ended) return;
     if (player.held!=null || ctx.vitals?.down?.()) return end('Kuba tě ztratil. Zkus to znovu u haly.');
+    if (compromised()) return;
     if (!ctx.active) { view.pause(true); return; }
     view.pause(false);
     if (car.damage>=1 || car.sinking || car.gone || !car.mesh.parent) return end('BMW je zničené.');
@@ -226,7 +235,8 @@ export function nightShift(ctx,mission,view) {
     time+=dt;
     age+=dt;
     beam=sweep(time);
-    voice.step();
+    const waiting=stage==='end' && (!onFoot() || dist(pos,car)>6);
+    if (!waiting) voice.step();
     if (inspected && voice.idle && age>3) paper(null);
     if (stage==='meet') {
       changes(LOOKOUT,'Kuba');
@@ -234,7 +244,15 @@ export function nightShift(ctx,mission,view) {
     } else if (stage==='sneak') stealth(dt,p);
     else if (!alert()) interior();
     else if (stage!=='end') getaway(dt);
-    else if (voice.idle && view.outside()) return end();
+    else if (waiting) {
+      if (dist(pos,car)>140) return end('Nechal jsi Kubu u BMW.');
+      changes(car,'Kuba u BMW');
+      hint('Kuba na tebe čeká. Vrať se k BMW.');
+    } else {
+      changes(null);
+      hint('BMW je v bezpečí · Promluv si s Kubou');
+      if (voice.idle && view.outside()) return end();
+    }
     if (ended) return;
     const cutaway=onFoot() && open() && (inside(p) || (Math.abs(p.u)<2.2 && p.v>=0 && p.v<.85));
     const previous=shot;

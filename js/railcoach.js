@@ -15,6 +15,7 @@
 import * as THREE from 'three';
 import { consist } from './railfleet/fleet.js';
 import { fleetCoach } from './railfleet/model.js';
+import { coachLight } from './railfleet/light.js';
 import { coach, running, gangway, cab, cabLamp, doorLeaf, leafAt, lettering, PITCH } from './prologue-coach.js';
 
 export const COACH = Object.freeze({
@@ -257,6 +258,8 @@ export function makeCoach(options = {}) {
     near.add(mesh);
     return { mesh, side: l.side, direction: l.direction };
   });
+  const light = coachLight(model);
+  for (const mesh of near.children) if (mesh.material === M.solid) mesh.trainLight = light;
   let shown = [-1, -1], whole = true;
   const api = {
     group, body, model, first, last,

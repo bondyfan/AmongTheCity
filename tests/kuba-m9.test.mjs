@@ -197,6 +197,7 @@ test('cancel during offer, callback during pause and stale callback after dispos
 
 test('departing alone requires a fresh press, then both reactions play once',t=>{
   const f=fixture(t);
+  f.ctx.wanted={stars:()=>1};
   f.choose();
   f.ctx.input.moveZ=-1;
   f.drive(ramp(line-2.5),12);
@@ -213,6 +214,7 @@ test('departing alone requires a fresh press, then both reactions play once',t=>
 
 test('reverse for Kuba, real right door animation, escape, cut and arrival at Palác',t=>{
   const f=fixture(t);
+  f.ctx.wanted={stars:()=>1};
   f.choose();
   f.drive(ramp(23.4),7);
   f.frame(23);
@@ -237,6 +239,17 @@ test('reverse for Kuba, real right door animation, escape, cut and arrival at Pa
   f.frame(100);
   assert.deepEqual(f.heard.slice(-2),['station','again']);
   assert.deepEqual(f.ends,['save']);
+});
+
+test('losing Kuba after pickup fails once instead of paying for a betrayal',t=>{
+  const f=fixture(t);
+  f.choose();
+  f.drive(stop);
+  f.frame(110);
+  assert.ok(f.heard.includes('tail'));
+  f.car.seats[1]=null;
+  f.frame(10);
+  assert.deepEqual(f.ends,['failed Kuba už není v autě.']);
 });
 
 test('destroyed vehicle and interrupted boarding leave no active mission objects',t=>{

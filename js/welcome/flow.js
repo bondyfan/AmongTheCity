@@ -53,11 +53,18 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
   const campaign = !!state;
   state ??= welcomeState({phase:free?.opening ? 'film' : 'explore'});
   const live = new Map(), failed = new Set();
+  let stationPassenger;
   const phases = !campaign ? { film:['film'], explore:['next'] } : launchRace ? withMeet : stages;
   let started = false, disposed = false, leaving = false, filmTime = 0, skipTime = null;
   const filming = () => !disposed && state.phase === 'film';
   const ctx = Object.assign(host, {
     state, setPhase, finishFilm,
+    startTrain() { return ctx.active && trainPending(state) && story?.select(2); },
+    takeStationPassenger() {
+      const passenger = stationPassenger;
+      stationPassenger = null;
+      return passenger;
+    },
     save() {
       return campaign && !disposed && !leaving && save();
     },
@@ -76,6 +83,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
   Object.defineProperties(ctx, {
     elapsed: { get: () => state.elapsed },
     phase: { get: () => state.phase },
+    finishingRide: { get: () => live.has('kuba') && state.phase==='station' },
     active: { get: () => started && !disposed && !leaving && !filming() && active() },
   });
   const story = campaign ? createStory(ctx, modules.story) : null;
@@ -175,7 +183,8 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       if (!trip || leaving || state.phase !== 'kuba') return null;
       const riding = state.kuba.picked && !trip.waitingForReboard;
       const dest = riding ? STATION_DROPOFF : trip.target?.();
-      return dest && { ...dest, kind:'story', label:riding ? 'Kuba · výstup na parkovišti' : 'Kuba · vyzvednutí', rim:false };
+      return dest && { ...dest, kind:'story', label:trip.waitingInCar ? 'Auto s Kubou' :
+        riding ? 'Kuba · výstup na parkovišti' : 'Kuba · vyzvednutí', rim:false };
     },
     startRace:ctx.startRace,
     update(dt, seconds = dt) {
@@ -200,10 +209,14 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       if (story?.active) {
         // A mission can use the same car park as the organizer. Only one
         // scene may own its E prompt, passengers and camera at a time.
+        if (trainPending(state) && state.next.transfer==='train' && live.has('next'))
+          stationPassenger = live.get('next').takePassenger?.();
         for (const name of live.keys()) remove(name);
+        if (stationPassenger && ctx.active) stationPassenger.update(dt,false);
         story.update(dt);
         return;
       }
+      ctx.takeStationPassenger()?.dispose();
       mount();
       call('update', dt);
     },
@@ -227,6 +240,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       const release = filming();
       disposed = true;
       story?.dispose();
+      ctx.takeStationPassenger()?.dispose();
       for (const name of live.keys()) remove(name);
       if (modules.filmSound || modules.opening) remove('film');
       if (release) cinema(false);

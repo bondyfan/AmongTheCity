@@ -9,6 +9,8 @@ if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium }=await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const errors=[];
 const checkpoints=!!process.env.CHECKPOINTS;
+const wanted=process.argv.includes('--wanted');
+assert.ok(!(checkpoints && wanted));
 // This optional test fixture skips the open road. It changes only the
 // truck's distance in the disposable browser, never the state machine.
 const seek={
@@ -28,7 +30,7 @@ const button=name=>page.getByRole('button',{name,exact:true});
 const press=key=>page.keyboard.press(key);
 const wait=(fn,timeout=30000)=>page.waitForFunction(fn,null,{timeout});
 const api=()=>page.evaluate(()=>__atc.graphicsApi==='webgpu' &&
-  !!document.getElementById('atc-webgpu')?.getContext('webgpu')?.getConfiguration()?.device);
+  document.getElementById('atc-webgpu')?.getContext('webgpu')?.getConfiguration()?.device instanceof GPUDevice);
 async function shot(name) {
   assert.ok(await api(),'Active WebGPU required');
   if (process.env.CAPTURE_DIR) await page.screenshot({path:process.env.CAPTURE_DIR+'/'+name+'.jpg',quality:86});
@@ -119,6 +121,14 @@ try {
     await park(HALL,'gate');
     await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('Sleduj červené'));
     await shot('m4-hall');
+  } else if (wanted) {
+    assert.ok(await api());
+    const stars=await page.evaluate(()=>{
+      __atc.wanted.add(25,'rychlost');
+      return __atc.wanted.stars();
+    });
+    assert.equal(stars,1);
+    await page.locator('.atc-toast').filter({hasText:/Mise selhala.*[Pp]olicie/}).first().waitFor({state:'visible'});
   } else {
     await press('p');
     await button('Kampaně').click();
@@ -137,7 +147,7 @@ try {
   });
   assert.deepEqual(result,{money:5782,won:true,through:checkpoints?4:3,van:false,truck:false,onFoot:true});
   assert.deepEqual(errors,[]);
-  console.log('M4 phone, boarding, headlights, engine',checkpoints?'patrol and warehouse':'cancellation',result);
+  console.log('M4 phone, boarding, headlights, engine',checkpoints?'patrol and warehouse':wanted?'one-star failure':'cancellation',result);
 } catch(error) {
   console.error(errors.slice(-4));
   if (page && !page.isClosed() && await api().catch(()=>false)) console.error(await page.evaluate(()=>({

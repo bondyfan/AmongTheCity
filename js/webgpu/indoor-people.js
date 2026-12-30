@@ -14,7 +14,8 @@ export function personLight(world,x,y,z) {
   // Test the actual cabin, even when it passes over other people. The
   // collision deck alone would also include the exterior boarding steps.
   if(airport?.flight?.hooks?.inside?.(x,z,y))return hall;
-  if(world.rideDeck?.inside?.(x,z,y) || world.storyCoach?.inside?.(x,z,y))return hall;
+  if(world.rideDeck?.inside?.(x,z,y))return world.rideDeck.passengerLight?.(x,z) ?? hall;
+  if(world.storyCoach?.inside?.(x,z,y))return hall;
   if(world.antiStrike?.building && inLobby({x,z},y))return hall;
   if(mall?.ready && y>=bottom-.55 && y<BASE-1.6){
     // The parking slab extends beyond the footprint of the shopping centre.
@@ -82,7 +83,7 @@ export class IndoorPeople {
     if(!root?.isCitizen)return null;
     if(!this.roots.has(root)){
       const p=root.matrixWorld.elements;
-      this.roots.set(root,indoorProfiles.get(root) ?? personLight(this.world,p[12],p[13],p[14]));
+      this.roots.set(root,root.parent?.passengerLight ?? indoorProfiles.get(root) ?? personLight(this.world,p[12],p[13],p[14]));
     }
     return this.roots.get(root);
   }

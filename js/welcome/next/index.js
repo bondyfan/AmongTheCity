@@ -7,6 +7,8 @@ import { offerLine } from '../../race/organizer-speech.js';
 import { stopSpeech, warmSpeech } from '../kuba/speech.js';
 import { choices, destinations, metres } from './choices.js';
 import { departure } from './departure.js';
+import { passenger } from '../kuba/passenger.js';
+import { STATION_HOST } from '../station-meet.js';
 import { stationMeet } from './meet.js';
 import { organizerMission, trainPending } from '../organizer-bet.js';
 import '../../race/organizer-offer.css';
@@ -20,7 +22,7 @@ function button(name, action, cls='atc-btn') {
 }
 
 export function mount(ctx) {
-  const meet = stationMeet(ctx), walk = departure(ctx);
+  const meet = stationMeet(ctx), walk = departure(ctx,passenger);
   const plan = choices(ctx,()=>meet.host?.group.position);
   const point = new Vector3();
   const tag = el('div','wn-organizer','Pořadatel');
@@ -39,9 +41,18 @@ export function mount(ctx) {
     if (!ctx.active || disposed) return;
     plan.dismiss();
     strip.hidden = true;
+    if (mode==='train' || mode==='return') ctx.hint('Až budeš chtít jet, otevři Mobil → Kampaně → Jedna zastávka.');
   }
   function open() {
-    if (!ctx.active || disposed || strip.hidden || trainPending(ctx.state)) return;
+    if (!ctx.active || disposed || strip.hidden) return;
+    if (trainPending(ctx.state)) {
+      if (mode==='train' || mode==='return') ctx.startTrain();
+      return;
+    }
+    if (mode==='race') {
+      ctx.worldMap?.setWaypoint(STATION_HOST.x,STATION_HOST.z);
+      return;
+    }
     if (mode === 'city') city();
     else if (mode === 'meet' && plan.nearby()) race();
   }
@@ -93,20 +104,41 @@ export function mount(ctx) {
     if (!kind) { mode = null; return; }
     const life = kind === 'city';
     const near = kind === 'meet';
+    const train = kind==='train' || kind==='return';
+    const approach = kind==='race';
     const use = near && !MOBILE && plan.use();
     if (mode !== kind) {
       mode = kind;
       if (near) warmSpeech(offerLine(organizerMission(ctx.state),ctx.wallet.money()));
       strip.classList.toggle('wn-meet',near);
-      title.textContent = life ? 'Pardubice' : ctx.phase === 'station' ? 'První jízda · Na Dubinu!' : 'Na Dubinu!';
+      strip.classList.toggle('wn-next',train || approach);
+      title.textContent = life ? 'Pardubice' : ctx.phase === 'station' ? 'Mise 3 · Závod na Dubinu' : 'Na Dubinu!';
       main.textContent = life ? 'Tipy na cestu' : 'Oslovit';
+      dismiss.textContent = train || approach ? 'Později' : 'Zavřít';
+      if (train) {
+        title.textContent = kind==='train' ? 'Mise 1 splněna · Vlak do Přelouče' : 'Mise 2 · Auta v Přelouči';
+        main.textContent = kind==='train' ? 'Spustit misi 2' : 'Pokračovat';
+      } else if (approach) {
+        title.textContent = 'Mise 3 · Závod na Dubinu';
+        main.textContent = 'K pořadateli';
+      }
       dismiss.hidden = near;
+    }
+    if (train || approach) {
+      const driving = ctx.game.car || ctx.player.inCar;
+      const text = approach ? (driving ? 'Vystup a oslov pořadatele u aut' : 'Dojdi k pořadateli u aut')
+        : kind==='return' ? 'Pokračuj u aut před nádražím'
+        : driving ? (MOBILE?'Akce · Vystup a jdi s Kubou na vlak':'E · Vystup a jdi s Kubou na vlak')
+        : MOBILE ? 'Vyraz s Kubou pro dvě auta' : 'E · Vyraz s Kubou pro dvě auta';
+      if (detail.textContent!==text) detail.textContent=text;
+      return;
     }
     const text = life ? 'Kam dál?' : use ? 'Pořadatel · E' : 'Pořadatel';
     const hint = ctx.input.locked && !use ? ' · Esc pro myš' : '';
     if (detail.textContent !== text+hint) detail.textContent = text+hint;
   }
   return {
+    takePassenger:walk.take,
     update(dt) {
       if (disposed) return;
       walk.update(dt);
@@ -114,14 +146,22 @@ export function mount(ctx) {
       if (picker?.isOpen && !plan.nearby()) picker.close();
       if (!picker?.isOpen) picker = null;
       else picker.refreshBalance?.();
-      present(trainPending(ctx.state) ? null : plan.update(dt));
+      present(plan.update(dt));
     },
     afterCamera() {
-      const host = meet.host;
+      const train = trainPending(ctx.state);
+      const friend = train && ctx.state.next.transfer==='train' && walk.body;
+      const host = train ? null : meet.host;
       let visible = false;
-      if (host && ctx.active && !trainPending(ctx.state) && !ctx.worldMap?.open && plan.distance()<52) {
-        point.copy(host.group.position);
-        point.y += host.headTop+.38;
+      if ((friend || host) && ctx.active && !ctx.worldMap?.open && plan.distance()<52) {
+        const label = friend ? 'Kuba · vlak do Přelouče' : 'Pořadatel';
+        if (tag.textContent!==label) {
+          tag.textContent=label;
+          tag.classList.toggle('wn-kuba',!!friend);
+        }
+        if (friend) friend.mesh.getWorldPosition(point);
+        else point.copy(host.group.position);
+        point.y += friend ? 2.12 : host.headTop+.38;
         ctx.camera.updateMatrixWorld();
         point.project(ctx.camera);
         if (Math.abs(point.z)<1 && Math.abs(point.x)<.96 && Math.abs(point.y)<.96) {
@@ -133,6 +173,11 @@ export function mount(ctx) {
       if (tag.hidden === visible) tag.hidden = !visible;
     },
     use() {
+      if (!disposed && !strip.hidden && mode==='train' && !ctx.game.car && !ctx.player.inCar &&
+          plan.update(0)==='train') {
+        open();
+        return true;
+      }
       if (disposed || picker?.isOpen || panel?.isOpen || trainPending(ctx.state) || !plan.use()) return false;
       race();
       return true;

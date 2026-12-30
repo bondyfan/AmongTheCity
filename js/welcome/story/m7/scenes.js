@@ -7,8 +7,8 @@ import { playRecording } from '../../../audio.js';
 import { bridge, garage, ground, jarda } from './route.js';
 
 const looks = {
-  Kuba: { uid:'welcome-kuba', avatar:'m06', archetype:'man' },
-  Tereza: { uid:'welcome-tereza', avatar:'f07', archetype:'woman', jacket:0x7d3731 },
+  Kuba: { uid:'welcome-kuba', archetype:'m30' },
+  Tereza: { uid:'welcome-tereza', archetype:'f30', jacket:0x7d3731 },
   Jarda: { uid:'jarda', avatar:'m16', archetype:'man', jacket:0x8a6a2c, pants:0x3c4a34, seed:4207 },
   Vašek: { uid:'vasek', jacket:0x525f4d, archetype:'man' },
 };

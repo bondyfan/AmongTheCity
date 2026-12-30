@@ -356,6 +356,13 @@ export class SceneDraws {
 
   collect(device, cache, o, g, m, group, camera, visible, shadow, indirect=false, mirror=0, air=0) {
     if (!m?.visible || !supported(m)) return;
+    // The solid proxy inside a coach casts a shadow only. Its white basic
+    // material must never cover the view through the windows.
+    const shadowOnly = o.castShadow && m.colorWrite===false && !m.depthWrite;
+    if (shadowOnly) {
+      if (!shadow) return;
+      visible=false;
+    }
     // A flat still uses its deformed geometry until it is repaired.
     if (o.rimGeometry && !o.userData.rubber) g = o.rimGeometry;
     if (o.hgDetail) {
@@ -399,7 +406,7 @@ export class SceneDraws {
     const aux = base !== g && (shadow || indirect || mirror)
       ? { ...draw, buffers:geometryBuffers(device,cache.get(base),base),
           size:base.index?.count ?? base.attributes.position.count } : draw;
-    if (shadow && m.depthWrite) {
+    if (shadow && (m.depthWrite || shadowOnly)) {
       const list = this.vehicleShadow.includes(o) ? this.vehicleShadow.casters :
         personCaster(o) ? this.peopleCasters : this.casters;
       list.push(aux);

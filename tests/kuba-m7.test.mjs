@@ -130,6 +130,7 @@ test('the service lane, cast, car and path clear mapped buildings and the matchi
 
 test('passenger times both strips, shows Jarda the photo, finds Vašek and recognises the tag before Kolín',t=>{
   const r = rig(t);
+  r.ctx.wanted={stars:()=>1};
   r.board();
   assert.ok(r.suvs.every(c=>c.kind==='compactSUV' && c.color===0x101215));
   let early=false;
@@ -148,6 +149,11 @@ test('passenger times both strips, shows Jarda the photo, finds Vašek and recog
   for(let i=0;i<80;i++) r.step();
   r.move(jarda,1.3);
   assert.ok(r.use());
+  r.move(jarda,12);
+  r.finish();
+  assert.equal(r.heard.at(-1),'farm');
+  assert.match(r.result.hint,/Jarda čeká/);
+  r.move(jarda,1.3);
   r.finish();
   assert.equal(r.heard.at(-1),'mirror');
   assert.ok(r.ctx.scene.getObjectByName('M7 · Fotka z haly'));
@@ -177,6 +183,38 @@ test('passenger times both strips, shows Jarda the photo, finds Vašek and recog
   assert.equal(r.result.done,undefined);
   for(let i=0;i<126;i++)r.step();
   assert.equal(r.result.done,true);
+  r.clean();
+});
+
+test('Kuba and Tereza wait for the player, and a missing driver cannot start the ride',t=>{
+  const r=rig(t);
+  r.move(shop,1);
+  assert.ok(r.use());
+  r.move(shop,15);
+  r.finish();
+  for(let i=0;i<800;i++) r.step();
+  assert.deepEqual(r.heard,['report']);
+  assert.match(r.result.hint,/čekají/);
+  r.move(shop,1);
+  r.step();
+  assert.equal(r.heard.at(-1),'what');
+  for(let i=0;i<6;i++) r.finish();
+  assert.equal(r.car.unlocked,true);
+  r.car.seats[0]=null;
+  r.step();
+  assert.match(r.result.failure,/Terezu/);
+  assert.ok(!r.heard.includes('shortcut'));
+  r.clean();
+});
+
+test('a missing speaker at the shop is reported before the car leaves',t=>{
+  const r=rig(t);
+  r.move(shop,1);
+  assert.ok(r.use());
+  r.ctx.scene.getObjectByName('Kuba').removeFromParent();
+  r.finish();
+  assert.match(r.result.failure,/Kuba/);
+  assert.deepEqual(r.heard,['report']);
   r.clean();
 });
 

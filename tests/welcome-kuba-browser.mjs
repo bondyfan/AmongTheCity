@@ -1,6 +1,7 @@
 // Run one anonymous, offline Welcome save via atc-heavy. The scenario starts
 // before the call on Palackého or resumes a trip on the access road
-// (RESUME=1). Only inputs move the car.
+// (RESUME=1). HANDOVER=1 uses short position fixtures for the drop-off,
+// with real inputs to leave the car, reboard and start the train mission.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { createServer } from 'vite';
@@ -10,7 +11,8 @@ import { lines } from '../js/welcome/kuba/dialogue.js';
 import { invitation } from '../js/welcome/story/m2/invite.js';
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
-const { CAPTURE_DIR:dir,TOUCH,CALLBACK,RESUME,QUIET_ROADS } = process.env;
+const { CAPTURE_DIR:dir,TOUCH,CALLBACK,HANDOVER,QUIET_ROADS } = process.env;
+const RESUME = HANDOVER || process.env.RESUME;
 let server, browser, page;
 const errors = [];
 const gpu = () => page.evaluate(()=>window.__atc?.graphicsApi==='webgpu' &&
@@ -87,11 +89,11 @@ try {
     if (u.includes('/dubina-v1/')) return r.fulfill({json:{top:[],best:null}});
     return u.startsWith(url) ? r.continue() : r.abort();
   });
-  await page.addInitScript(({resume,entry,quiet})=>{
+  await page.addInitScript(({resume,entry,quiet,handover})=>{
     if (sessionStorage.getItem('kb')) return;
     sessionStorage.setItem('kb','1');
     for (const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,
-      JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:.5,chatVoice:true,v:2,
+      JSON.stringify({...(handover ? {} : {preset:'low'}),mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:.5,chatVoice:true,v:2,
         ...(quiet ? {traffic:0,peds:0,police:0} : {})}));
     const welcome=resume ? {phase:'kuba',elapsed:240,kuba:{called:120,deadline:300,picked:true}} :
       {phase:'explore',elapsed:109};
@@ -100,7 +102,7 @@ try {
     localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2500,played:welcome.elapsed,savedAt:10,
       look:'1-m01-m01',freeCharacter:{name:'Petr Novák'},welcome:{v:1,revision:'kuba-test',...welcome},pos,
       car:{kind:'octavia',...car,color:0x2061aa,fuel:40}}));
-  },{resume:!!RESUME,entry:ENTRY,quiet:!!QUIET_ROADS});
+  },{resume:!!RESUME,entry:ENTRY,quiet:!!QUIET_ROADS,handover:!!HANDOVER});
   await page.goto(url+(QUIET_ROADS?'?devmode':''),{waitUntil:'domcontentloaded',timeout:85000});
   await play();
   await page.evaluate(async ([ids,invitation])=>{
@@ -130,8 +132,11 @@ try {
   await page.waitForTimeout(2100);
   await log('Before');
   await shot('before');
-  if (!RESUME) await takeCall();
-  if (!TOUCH) await driveAndReload();
+  if (HANDOVER) await handover();
+  else {
+    if (!RESUME) await takeCall();
+    if (!TOUCH) await driveAndReload();
+  }
   assert.deepEqual(errors,[]);
 } catch (err) {
   await log('Failure').catch(()=>{});
@@ -146,6 +151,54 @@ try {
   await page?.close().catch(()=>{});
   await browser?.close().catch(()=>{});
   await server?.close();
+}
+
+async function handover() {
+  await wait(()=>__atc.game.car?.seats?.[1]?.inCar===__atc.game.car && !!__atc.game.car && !__atc.player.doorAnim && !__atc.game.car.seats[1].doorAnim,48000);
+  const seat = await page.evaluate(()=>{
+    window.car=__atc.game.car;
+    window.b=car.seats[1];
+    window.kuba=b.mesh;
+    return {uid:b.uid,body:b._cit?.avatar?.id,sex:b._cit?.avatar?.meta?.sex,visible:b.mesh.visible,seat:b.seat};
+  });
+  console.log('Seat',seat);
+  assert.equal(seat.sex,'m');
+  assert.equal(seat.seat,1);
+  await page.keyboard.press('e');
+  await wait(()=>!__atc.game.car && !__atc.player.exiting && !__atc.player.doorAnim);
+  const out=await page.evaluate(()=>({seat:car.seats?.[1]===b,mesh:!!b.mesh.parent,visible:b.mesh.visible,phase:__atc.career.welcome().phase,outcome:__atc.career.welcome().kuba.outcome,hint:document.querySelector('.kb-trip')?.textContent}));
+  console.log('Out',out);
+  assert.ok(out.seat && out.mesh && out.visible && out.phase==='kuba');
+  assert.match(out.hint,/Kuba čeká v autě.*s do konce/);
+  await page.keyboard.press('e');
+  await wait(()=>__atc.game.car===car && !__atc.player.doorAnim && !document.querySelector('.kb-waiting'));
+  assert.ok(await page.evaluate(()=>car.seats[1]===b && b.mesh===kuba));
+  console.log('Reboard OK');
+  for(const p of [{x:110,z:-96},{x:110,z:-77},stop]){
+    await page.evaluate(p=>{
+      Object.assign(car,{x:p.x,z:p.z,y:__atc.world.surfaceY(p.x,p.z).y,heading:-Math.PI/2,speed:0,yaw:0,_lat:0});
+      Object.assign(__atc.player.pos,p);
+      car.mesh.position.set(p.x,car.y,p.z);
+      car.mesh.rotation.y=car.heading;
+    },p);
+    await page.waitForTimeout(380);
+  }
+  await wait(()=>document.querySelector('.kb-trip')?.textContent.includes('přeskočit'),25000);
+  await page.keyboard.press('e');
+  await wait(()=>__atc.career.welcome().kuba.outcome==='delivered',22000);
+  const panel=page.locator('.wn-next:visible');
+  await panel.waitFor();
+  console.log('Arrival',await panel.innerText());
+  await page.keyboard.press('e');
+  await wait(()=>!__atc.game.car && !__atc.player.exiting && !__atc.player.doorAnim);
+  await page.waitForTimeout(6000);
+  assert.ok(await page.evaluate(()=>__atc.scene.getObjectByName('Kuba')===kuba));
+  if (TOUCH) await panel.getByRole('button',{name:'Spustit misi 2'}).tap();
+  else await page.keyboard.press('e');
+  await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('vchodu'),35000);
+  const train=await page.evaluate(()=>[__atc.scene.getObjectByName('Kuba')===kuba,__atc.wallet.money(),document.querySelector('.kb-objective').textContent]);
+  console.log('Train',train);
+  assert.ok(train[0] && train[1]===3350);
 }
 
 async function takeCall() {

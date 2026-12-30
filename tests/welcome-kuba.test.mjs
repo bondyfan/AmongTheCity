@@ -132,6 +132,7 @@ function start(saved,heading=1.93,origin=PALAC) {
       for (let i=n;i>0;i--) {
         car.x+=(point.x-car.x)/i;
         car.z+=(point.z-car.z)/i;
+        if (player.inCar===car) Object.assign(player.pos,{x:car.x,z:car.z});
         tick();
       }
     }
@@ -354,7 +355,75 @@ test('a detour and a stop during the drive never time out the fare',()=>{
   mod.dispose();
 });
 
-for (const why of ['wreck','injury','reset','left','dispose']) {
+function leaveDriver(ctx,car) {
+  car.seats[0]=null;
+  ctx.player.inCar=ctx.game.car=null;
+  Object.assign(ctx.player.pos,{x:car.x+2,z:car.z});
+}
+
+test('Kuba keeps the same seat through the countdown, a pause and the driver returning',()=>{
+  const {ctx,car,state,accept,tick,mod,speech} = start();
+  accept(); tick(160);
+  const passenger = car.seats[1];
+  leaveDriver(ctx,car);
+  tick();
+  assert.match(ctx.hint,/30 s/);
+  assert.ok(mod.waitingInCar && mod.waitingForReboard);
+  assert.deepEqual(ctx.worldMap.waypoint,PALAC);
+  ctx.active=false;
+  tick(700);
+  ctx.active=true;
+  tick(580);
+  assert.match(ctx.hint,/1 s/);
+  assert.equal(car.seats[1],passenger);
+  assert.equal(passenger.mesh.parent,car.mesh);
+  assert.equal(state.phase,'kuba');
+  ctx.player.inCar=ctx.game.car=car;
+  car.seats[0]=ctx.player;
+  tick(180);
+  assert.equal(car.seats[1],passenger);
+  assert.equal(mod.waitingInCar,false);
+  assert.deepEqual(ctx.worldMap.waypoint,TURN);
+  assert.equal(speech.ids.at(-1),'reboard');
+  assert.equal(wallet.money(),2500);
+  mod.dispose();
+});
+
+test('another car cannot stop the countdown, timeout keeps the map and offers a callback',()=>{
+  const {ctx,car,state,accept,tick,mod,events} = start();
+  accept(); tick(160);
+  ctx.worldMap.setWaypoint(-22,88);
+  leaveDriver(ctx,car);
+  tick();
+  ctx.game.car=ctx.player.inCar={...car,seats:[ctx.player]};
+  tick(599);
+  assert.equal(state.phase,'kuba');
+  assert.equal(car.seats[1],ctx.body);
+  tick(2);
+  assert.equal(state.phase,'explore');
+  assert.equal(ctx.saved.welcome.kuba.outcome,'missed');
+  assert.equal(car.seats[1],null);
+  assert.deepEqual(ctx.worldMap.waypoint,{x:-22,z:88});
+  assert.match(events.at(-1),/Jízda skončila.*Zavolat zpět/);
+  assert.equal(wallet.money(),2500);
+  assert.ok(mod.begin());
+  mod.dispose();
+});
+
+test('both can get out at the destination without starting a return timer',()=>{
+  const {ctx,car,state,accept,tick,mod,drive} = start();
+  accept(); tick(160);
+  drive(parking(),12);
+  car.heading=-Math.PI/2;
+  leaveDriver(ctx,car);
+  tick(82);
+  assert.equal(state.kuba.outcome,'delivered');
+  assert.equal(state.next.transfer,'train');
+  assert.equal(wallet.money(),2500+FARE);
+  mod.dispose();
+});
+
+for (const why of ['wreck','injury','reset','dispose']) {
   test(why+' releases the passenger and preserves a new personal waypoint',()=>{
     const {ctx,car,state,accept,tick,mod} = start();
     accept();
@@ -366,7 +435,6 @@ for (const why of ['wreck','injury','reset','left','dispose']) {
     if (why==='wreck') car.damage=1;
     if (why==='injury') { ctx.health=0; ctx.active=false; }
     if (why==='reset') car.x+=100;
-    if (why==='left') ctx.game.car=null;
     if (why==='dispose') mod.dispose();
     tick();
     assert.equal(car.seats[1],null);
@@ -436,6 +504,11 @@ test('real boarding, restored checkpoint, organizer and one serialized fare, hea
   }
   assert.ok(atDoor>2 && distance(ctx.body.pos,host)<1.5,JSON.stringify(ctx.body.pos));
   for (let i=0;i<210;i++) walk.update(.05);
+  assert.ok(ctx.scene.getObjectByName('Kuba')===ctx.body.mesh);
+  const toTrain=walk.take();
+  walk.dispose();
+  assert.ok(toTrain.body===ctx.body && ctx.body.mesh.parent===ctx.scene);
+  toTrain.dispose();
   assert.equal(ctx.scene.getObjectByName('Kuba'),undefined);
   ctx.save();
   for (const snapshot of [atExit,ctx.saved]) {

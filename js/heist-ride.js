@@ -24,7 +24,8 @@ export function rideScript({ hud, talk, farmer, host, player, goal }) {
     beat = 0, // where the talk has got to in `ride`
     wait = 3.5,
     far = 1,
-    said = false;
+    said = false,
+    returning = false;
   const van = farmer.van;
   const onFoot = () => !player.inCar && !player.boarding && !player.exiting;
   const then = (seconds, next) => () => {
@@ -55,17 +56,30 @@ export function rideScript({ hud, talk, farmer, host, player, goal }) {
     get skippable() {
       return stage === 'ride' && !farmer.hopped && farmer.stage === 'ride' && beat < 6;
     },
-    // E: nobody gets out of a van that is moving
+    // E still lets the player vacate the passenger seat. Keep the driver's
+    // door unavailable until Jarda has made it round the bonnet.
     use() {
-      return stage === 'ride';
+      return stage === 'ride' || (stage === 'swap' && !player.inCar && farmer.stage === 'swap');
     },
     update(dt) {
+      if (van.damage >= 1 || van.gone || van.sinking || !van.mesh.parent) {
+        host.fail('van');
+        return false;
+      }
+      if (player.inCar !== van && dist(player.pos, van) > 95) {
+        host.fail('jarda');
+        return false;
+      }
       age += dt;
       if (stage === 'ride') {
         storyClock.to(lerp(hours.farm, hours.drop, age / 130));
         hud.guide('', '', '');
         if (farmer.stage === 'stopped') return enter('drop'), false;
         if (farmer.stage === 'swap') return enter('swap'), false;
+        if (player.inCar !== van || van.seats?.[0] !== farmer.man) {
+          host.fail('jarda');
+          return false;
+        }
         if (farmer.hopped) return false; // the skipped ride says nothing more
         wait -= dt;
         // 0 the track → 1 on the road, the first swerves → 2 "I'll drive" → 3 worse → 4 "stop" → 5 pulling over
@@ -79,23 +93,38 @@ export function rideScript({ hud, talk, farmer, host, player, goal }) {
       }
       if (stage === 'swap') {
         const out = player.inCar !== van;
-        hud.guide('Silnice na Ráby', 'Sedni si za volant', out ? 'Obejdi dodávku ke dveřím řidiče a stiskni E' : 'E: vystup a obejdi dodávku');
+        if (out && farmer.stage === 'swap') hud.guide('Silnice na Ráby', 'Počkej na Jardu', 'Obchází dodávku ke spolujezdci.');
+        else hud.guide('Silnice na Ráby', 'Sedni si za volant', out ? 'Obejdi dodávku ke dveřím řidiče a stiskni E' : 'E: vystup a obejdi dodávku');
         if (out) goal(van, 'Dodávka', false);
         if (host.driving() === van && farmer.stage === 'shotgun') enter('drive');
         return false;
       }
       if (stage === 'drive') {
         const left = dist(van, END);
+        if (van.seats?.[1] !== farmer.man) {
+          host.fail('jarda');
+          return false;
+        }
+        if (host.driving() !== van && left >= 45) {
+          if (!returning) goal(van, 'Jardova dodávka', false);
+          returning = true;
+          hud.guide('Ráby', 'Vrať se do dodávky', 'Jarda čeká · ' + km(dist(player.pos, van)));
+          return false;
+        }
+        if (returning) goal(END, 'Les u Ráb');
+        returning = false;
         storyClock.to(lerp(hours.farm + 0.12, hours.drop, 1 - left / far));
         hud.guide('Ráby', left < 45 ? 'Zastav u lesa a vystup' : 'Dojeď k lesu', km(left));
         if (!said && age > 3) (said = true), talk.run(driveTalk, { gap: 3.5 });
-        if ((van.damage ?? 0) >= 1) host.fail('wreck');
-        // stopped by the forest, or out of the van anywhere near it
-        else if (left < 45 && (host.driving() !== van ? onFoot() : Math.abs(van.speed) < 0.9 && left < 30)) enter('drop');
+        if (left < 45 && (host.driving() !== van ? onFoot() : Math.abs(van.speed) < 0.9 && left < 30)) enter('drop');
         return false;
       }
       // drop: he gets out; Jarda takes his van back
-      hud.guide('Ráby', 'Vystup', 'E');
+      if (dist(van, END) >= 45 && farmer.stage === 'shotgun') {
+        enter('drive');
+        return false;
+      }
+      hud.guide('Ráby', onFoot() ? 'Odstup od dodávky' : 'Vystup', onFoot() ? 'Nech Jardovi místo na otočení.' : 'E');
       if (onFoot() && dist(player.pos, van) > 2.2) {
         if (farmer.hopped) farmer.leave();
         else {

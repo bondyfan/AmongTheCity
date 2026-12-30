@@ -167,11 +167,12 @@ function setup(t,own=false) {
     player.dispose();
     for (const c of fleet.cars) fleet.remove(c);
   });
-  return {player,game,world,car,scene,traffic,fleet,camera,state,m,calls,events,tick,board,park,leave,hide};
+  return {ctx,player,game,world,car,scene,traffic,fleet,camera,state,m,calls,events,tick,board,park,leave,hide};
 }
 
 test('voluntary exit, real BMW door and trunk, two officers, getaway and handoff',t=>{
-  const {player,game,car,traffic,scene,camera,fleet,state,m,tick,calls,events,board,hide}=setup(t);
+  const {ctx,player,game,car,traffic,scene,camera,fleet,state,m,tick,calls,events,board,hide}=setup(t);
+  ctx.wanted={stars:()=>1};
   hide();
   assert.equal(traffic.patrols.size,0);
   assert.equal(traffic._sirens.size,1);
@@ -212,6 +213,11 @@ test('voluntary exit, real BMW door and trunk, two officers, getaway and handoff
   assert.deepEqual(events,[]);
   player.setInCar(null);
   game.car=null;
+  player.pos.x=car.x+20;
+  tick();
+  assert.match(state.hint,/Vrať se k BMW/);
+  assert.deepEqual(events,[]);
+  player.pos.x=car.x+2;
   tick(20);
   assert.deepEqual(events,['ok']);
   assert.deepEqual(calls,Object.keys(lines));
@@ -304,6 +310,14 @@ test('pause consumes no time, cancel during the inspection restores the avatar a
   assert.equal(traffic._sirens.size,0);
   assert.equal(fleet.cars.size,0);
   assert.deepEqual(events,[]);
+});
+
+test('leaving the BMW at the first stop does not strand a mission on the map',t=>{
+  const {player,car,tick,events}=setup(t);
+  player.pos.x=car.x+102;
+  tick(3);
+  assert.equal(events.length,1);
+  assert.match(events[0],/BMW/);
 });
 
 test('own vehicle stays in place and retains its driver on cancellation',t=>{

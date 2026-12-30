@@ -155,7 +155,8 @@ export function stationMeet(ctx) {
     const [dx,dz,h,avatar,role] = friends[index];
     const x = hostSpot.x+dx, z = hostSpot.z+dz;
     const host = role==='wave';
-    const cit = makeCitizen({avatar, seed:920+index, prop:role==='phone'?'phone':null}, {faceDetail:host});
+    const cit = makeCitizen({avatar, archetype:avatar.startsWith('f')?'f30':'m30',
+      seed:920+index, prop:role==='phone'?'phone':null}, {faceDetail:host});
     if (host) cit.group.name = 'dubina-organizer';
     guests.push({cit,role,index,x,z});
     cit.group.position.set(x,ground(x,z),z);

@@ -1,4 +1,5 @@
-import { STATION_HOST as hostSpot } from '../station-meet.js';
+import { STATION_HOST as hostSpot, STATION_DROPOFF } from '../station-meet.js';
+import { trainPending } from '../organizer-bet.js';
 import { gates, worldAt } from '../../palac/plan.js';
 import { DOG } from '../../clubs/plan.js';
 import { villa } from '../../heist-route.js';
@@ -24,7 +25,7 @@ export function destinations(ctx) {
 // of the trip are independent of talking to the organizer.
 export function choices(ctx, host = () => hostSpot) {
   const next = ctx.state.next;
-  let delay = 2, remaining = next.offered ? 0 : 20, starting = false;
+  let delay = 2, remaining = next.offered ? 0 : 20, starting = false, later = false;
   const distance = () => metres(ctx.player.pos, hostSpot);
   const grounded = () => {
     const p = ctx.player;
@@ -51,6 +52,7 @@ export function choices(ctx, host = () => hostSpot) {
     return false;
   }
   function use() {
+    if (trainPending(ctx.state)) return false;
     if (!ctx.active || starting || ctx.worldMap?.open || ctx.phone?.isOpen ||
         !nearby() || ctx.bikes?.nearest?.()) return false;
     // E still opens car doors, even if somebody parked beside the host.
@@ -64,7 +66,15 @@ export function choices(ctx, host = () => hostSpot) {
   function update(dt) {
     if (!ctx.active || starting || ctx.worldMap?.open || ctx.phone?.isOpen) return null;
     if (!grounded()) return null;
+    const gap = metres(ctx.player.pos,STATION_DROPOFF);
+    if (gap>40) later=false;
+    if (trainPending(ctx.state)) {
+      if (later || gap>=12 || !slow() || ctx.finishingRide) return null;
+      return next.transfer==='train' ? 'train' : 'return';
+    }
     if (nearby()) return 'meet';
+    if (ctx.phase==='station' && !later && gap<12 && slow() && ctx.state.kuba?.outcome==='delivered')
+      return 'race';
     if (ctx.phase !== 'life' || remaining <= 0 || !ctx.worldMap?.setWaypoint || !slow()) return null;
     if (!next.offered) {
       delay -= dt;
@@ -75,5 +85,8 @@ export function choices(ctx, host = () => hostSpot) {
     remaining -= dt;
     return remaining > 0 ? 'city' : null;
   }
-  return { update, start, nearby, use, distance, dismiss() { remaining = 0; } };
+  return { update, start, nearby, use, distance, dismiss() {
+    if (ctx.phase==='station') later=true;
+    else remaining = 0;
+  } };
 }

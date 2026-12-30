@@ -4,18 +4,18 @@ import { fare } from '../../../../tickets.js';
 import { distance } from '../../../kuba/route.js';
 import { board, entrance, departure, doors, nearest, onPlatform, passage, DESTINATION, ORIGIN } from './station.js';
 import { connection, entitlement, here, open } from './connection.js';
-import { companion, pair } from './kuba.js';
+import { pair } from './kuba.js';
 import { guide } from './guide.js';
 
 const action = MOBILE ? 'Akce' : 'E';
 const conversation = ['whose','races','why','curious'];
 
-export function mount(ctx,mission) {
+export function mount(ctx,mission,kuba) {
   const {player,trains,express} = ctx;
   const trip = {ready:false, train:null, sat:false, talked:false, fast:false};
   let hall = false, asked = false, announced, seat, spoke = 0, arrived = false, off = false;
   let current, ended = false, disposed = false, waiting = 0, stuck = 0, exit;
-  let view, kuba, service;
+  let view, service;
   const walking = () => !player.inCar && !ctx.game.car && !player.bike && !player.transitRide &&
     !player.boarding && !player.exiting && !ctx.game.heli && !ctx.game.jet;
   function say(id) {
@@ -60,14 +60,15 @@ export function mount(ctx,mission) {
     if (!walking()) return show('Vystup a jdi s Kubou do nádražní haly',entrance(p),'Hlavní vchod');
     if (!hall && distance(p,board)<6.5) hall = true;
     const dep = hall && departure(express,train);
-    kuba?.follow(dt,dep?.platform,here(train) ? train : null);
     if (!hall) {
       const goal = entrance(p);
+      kuba?.follow(dt,goal);
       return goal === board ? show('Najdi odjezdy nad schody do podchodu',goal,'Odjezdy') :
         show('Jdi s Kubou k hlavnímu vchodu',goal,'Hlavní vchod');
     }
     const cover = entitlement(ctx,train);
     trip.ready = !!cover;
+    if (!trip.ready || !dep) kuba?.follow(dt,board);
     if (!trip.ready) {
       if (!asked) { say('ticket'); asked = true; }
       return show(action+' · Mobil → Jízdenky → Rychlík ('+fare('r')+' Kč)',board,'Odjezdy');
@@ -83,6 +84,7 @@ export function mount(ctx,mission) {
     const route = 'R Praha · '+platform.n+'. nástupiště · kolej '+track;
     const turn = passage(ctx,platform,track);
     const door = open(train) && nearest(doors(train),p);
+    kuba?.follow(dt,turn?.at ?? door?.outside);
     // On the last step the player's feet have already left the island,
     // but the train does not carry them until they cross the threshold.
     const gap = door && toLocal(door.f,p.x,p.z);
@@ -173,12 +175,17 @@ export function mount(ctx,mission) {
         if (!trip.sat || !exit || !walking()) return fail('Nestihl jsi cestu s Kubou.');
         const {u,v} = toLocal(exit.f,player.pos.x,player.pos.z);
         if (Math.abs(u-exit.u)>3 || Math.abs(v)>8 || v*exit.f.side<1.3) return fail('Nevystoupil jsi na nástupiště.');
-        if (v*exit.f.side<2.66) return show('Sejdi ze schůdků na nástupiště',exit.outside,'Nástupiště');
+        kuba?.leave(exit);
+        if (v*exit.f.side<2.66) {
+          kuba?.follow(dt,exit.outside);
+          return show('Sejdi ze schůdků na nástupiště',exit.outside,'Nástupiště');
+        }
         ended = true;
         mission.complete();
         return;
       }
       if (!here(trip.train)) return fail('Kuba zůstal ve vlaku.');
+      kuba?.leave(nearest(doors(trip.train),player.pos));
       trip.train = null;
       trip.boarded = null;
       trip.sat = false;
@@ -191,14 +198,10 @@ export function mount(ctx,mission) {
     disposed = true;
     service?.dispose();
     stop();
-    kuba?.dispose();
     view?.dispose();
   }
   try {
-    if (typeof document !== 'undefined') {
-      view = guide(ctx,mission,skip);
-      kuba = companion(ctx);
-    }
+    if (typeof document !== 'undefined') view = guide(ctx,mission,skip);
     service = connection(ctx,trip);
   } catch (error) {
     dispose();

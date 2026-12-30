@@ -1,6 +1,8 @@
 import { STATION_DROPOFF } from '../../station-meet.js';
 import { trainPending } from '../../organizer-bet.js';
 import { mount as train } from './train/index.js';
+import { companion } from './train/kuba.js';
+import { besidePlayer } from './walk.js';
 import { guide } from './train/guide.js';
 import { towardsCars } from './forecourt.js';
 import { start as forecourt, mount as drive } from './drive/index.js';
@@ -19,6 +21,8 @@ export function entry(ctx) {
 export function mount(ctx, mission, legs = { train, drive }) {
   let phase = returning(ctx.state.next) ? 'walk' : 'train';
   let scene, voice, foot, advance = false, disposed = false;
+  // Legs borrow Kuba. Only the mission owns the passenger and releases him.
+  const kuba = ctx.scene && companion(ctx,phase==='walk' ? besidePlayer(ctx,towardsCars(ctx.player.pos)) : null);
   function clear() {
     foot?.dispose();
     foot = null;
@@ -28,10 +32,10 @@ export function mount(ctx, mission, legs = { train, drive }) {
     scene = null;
     previous?.dispose();
   }
-  function walk() {
+  function walk(dt) {
     const goal = towardsCars(ctx.player.pos);
     const cars = goal === forecourt;
-    const hint = cars ? 'Najdi obě auta před nádražím v Přelouči' : 'Obejdi nádražní budovu po chodníku';
+    const hint = cars ? 'Dojdi s Kubou k autům před nádražím' : 'Obejdi s Kubou nádražní budovu po chodníku';
     const label = cars ? 'Auta před nádražím' : goal.label;
     if (typeof document !== 'undefined') foot ??= guide(ctx,mission,()=>{});
     if (foot) foot.show(hint,goal,label);
@@ -39,6 +43,8 @@ export function mount(ctx, mission, legs = { train, drive }) {
       mission.target(goal,label);
       mission.hint(hint);
     }
+    if (!dt || ctx.player.inCar || ctx.game.car || ctx.player.bike || ctx.trains?.riding) return false;
+    if (kuba && !kuba.follow(dt,goal)) return false;
     return cars;
   }
   function launch(key) {
@@ -64,19 +70,20 @@ export function mount(ctx, mission, legs = { train, drive }) {
         phase = 'failed';
         mission.fail(reason);
       },
-    });
+    },kuba);
     if (!scene) throw new Error('Chybí část mise ' + key);
   }
   function update(dt) {
     if (disposed) return;
     if (phase === 'walk') {
-      const {player,game} = ctx;
-      if (!ctx.active || !walk() || player.inCar || game.car || player.bike || ctx.trains?.riding ||
+      const {player} = ctx;
+      if (!ctx.active || ctx.phone?.isOpen || !walk(dt) ||
           Math.hypot(player.pos.x-forecourt.x,player.pos.z-forecourt.z) > 12) return;
       clear();
       mission.target(null);
       mission.hint('');
       launch('drive');
+      return;
     }
     if (!advance) scene?.update(dt);
     if (!advance || phase !== 'train') return;
@@ -88,7 +95,10 @@ export function mount(ctx, mission, legs = { train, drive }) {
     if (!ctx.save()) ctx.hint('Postup v Přelouči se nepodařilo uložit.');
     walk();
   }
-  if (phase === 'train') launch(phase);
+  if (phase === 'train') {
+    try { launch(phase); }
+    catch (error) { kuba?.dispose(); throw error; }
+  }
   return {
     update,
     use: () => !disposed && !advance && scene?.use?.() === true,
@@ -100,7 +110,8 @@ export function mount(ctx, mission, legs = { train, drive }) {
     dispose() {
       if (disposed) return;
       disposed = true;
-      clear();
+      try { clear(); }
+      finally { kuba?.dispose(); }
     },
   };
 }

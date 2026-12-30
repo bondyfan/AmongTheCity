@@ -70,10 +70,13 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
     called = false,
     rang = false,
     fading = -1,
+    returning = false,
+    failed = false,
     lastFail = '',
     over = false;
   const here = () => player.pos;
   const onFoot = () => !player.inCar && !player.boarding && !player.exiting;
+  const unavailable = car => car.damage >= 1 || car.gone || car.sinking || !car.mesh.parent;
   function goal(p, label = '', gps = true) {
     mark.set(p ? { x: p.x, y: world.heightAt(p.x, p.z), z: p.z } : null, label);
     map.setWaypoint(p && gps ? p.x : null, p?.z);
@@ -87,6 +90,7 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
   const villaIsHere = () => (job ??= villaJob({ scene, world, player, input, hud, lights, host, talk, mask, goal }));
   function enter(next) {
     stage = next;
+    returning = false;
     age = 0;
     hud.action();
     if (next === 'wake') {
@@ -163,6 +167,16 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
     // day breaks on the way in: seven on třída Míru, later at the lock-up
     storyClock.to(toCentre > city.callAt && !called ? lerp(hours.away, hours.centre, 1 - (toCentre - city.callAt) / (far - city.callAt)) : lerp(hours.garage, hours.centre, left / 900));
     if (driving) police.update(dt, merc.bare);
+    if (failed) return;
+    if (!driving) {
+      if (dist(here(), car) > 240) return host.fail('left');
+      if (!returning) goal(car, 'Mercedes');
+      returning = true;
+      hud.guide('Pardubice', 'Vrať se k Mercedesu', km(dist(here(), car)));
+      return;
+    }
+    if (returning) goal(city.garage, 'Garáž');
+    returning = false;
     if (!called && driving && toCentre < city.callAt) {
       called = true;
       hud.phone('Vašek', 'Probíhá hovor');
@@ -182,8 +196,6 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       lights.b.position.set(garageOut.bulb.x, garageOut.bulb.y, garageOut.bulb.z - 1.2);
     }
     if (driving && !hot && left < 4.6 && Math.abs(car.speed) < 0.9) return finale();
-    if ((car.damage ?? 0) >= 1) host.fail('wreck');
-    else if (!driving && onFoot() && dist(here(), car) > 240) host.fail('left');
   }
   // out on the street at noon, the money in his hand, and it is saved
   function saved() {
@@ -248,6 +260,7 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
     stopRadio() { police?.stopRadio(); },
     // E. True when the story took the key.
     use() {
+      if (failed) return true;
       if (film?.running) return film.use();
       if (stage === 'ride') return ride.use();
       if (stage === 'theft' && job) return job.use();
@@ -264,7 +277,12 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       return true;
     },
     update(dt) {
-      if (over) return;
+      if (over || failed) return;
+      // The villa is the covert part. After the engine catches, the plate
+      // camera and the roadblock are supposed to trigger a real pursuit.
+      if (stage === 'theft' && wanted.stars() > 0) return host.fail('spotted');
+      if ((stage === 'theft' || stage === 'run') && unavailable(job.car.car)) return host.fail('wreck');
+      if ((stage === 'wake' || stage === 'tofarm') && unavailable(estate)) return host.fail('estate');
       age += dt;
       mask.update();
       near();
@@ -281,6 +299,15 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
         if (host.driving() === estate) enter('tofarm');
       } else if (stage === 'tofarm') {
         const left = dist(p, farm.yard);
+        if (host.driving() !== estate && dist(estate, farm.yard) > 45) {
+          if (dist(p, estate) > 240) return host.fail('abandoned');
+          if (!returning) goal(estate, 'Vaškův kombík');
+          returning = true;
+          hud.guide('Brozany', 'Vrať se k Vaškovu kombíku', km(dist(p, estate)));
+          return;
+        }
+        if (returning) goal(farm.yard, 'Statek');
+        returning = false;
         storyClock.to(lerp(hours.leave, hours.farm, 1 - left / far));
         hud.guide('Brozany', 'Dojeď na statek za Jardou', km(left));
         if (vasek.group.visible && dist(p, start) > 70) vasek.group.visible = false;
@@ -290,15 +317,18 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
         }
         if (farmer && dist(p, farmer.stand) < 24 && Math.abs(host.driving()?.speed ?? 0) < 4) enter('farm');
       } else if (stage === 'farm') {
+        if (unavailable(farmer.van)) return host.fail('van');
+        if (!farmer.man.group.parent || dist(p, farmer.van) > 95) return host.fail('jarda');
         lights.a.color.setHex(0xffe2a8);
         lights.a.distance = 16;
         lights.a.decay = 1.5;
         lights.a.intensity = 6;
         lights.a.position.set(farmSet.lamp.x, farmSet.lamp.y, farmSet.lamp.z);
         const seated = farmer.stage === 'seated';
+        if (seated && farmer.van.seats?.[0] !== farmer.man) return host.fail('jarda');
         hud.guide('Brozany • statek', seated ? 'Nasedni k Jardovi do dodávky' : 'Vystup za Jardou', seated ? 'E u dveří spolujezdce' : '');
         if (seated) goal(farmer.van, 'Dodávka', false);
-        if (player.inCar === farmer.van && !player.boarding) enter('ride');
+        if (seated && player.inCar === farmer.van && player.seat === 1 && !player.boarding && !player.doorAnim) enter('ride');
       } else if (stage === 'ride') {
         if (ride.update(dt)) enter('walk');
       } else if (stage === 'walk') {
@@ -369,11 +399,20 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
     },
     failText(why) {
       lastFail = why;
-      const head = { camera: 'Natočila tě kamera', laser: 'Spustil jsi alarm', plate: 'Dostali tě', busted: 'Zatkli tě', death: 'Zemřel jsi', wreck: 'Auto je na odpis', left: 'Auto zůstalo stát' }[why] ?? 'Konec';
+      failed = true;
+      const head = {
+        camera: 'Natočila tě kamera', laser: 'Spustil jsi alarm', plate: 'Dostali tě',
+        spotted: 'Mise selhala · Policie tě odhalila u vily', busted: 'Zatkli tě', death: 'Zemřel jsi',
+        wreck: 'Mercedes je na odpis', left: 'Nechal jsi Mercedes za sebou',
+        estate: 'Vaškův kombík je na odpis', abandoned: 'Opustil jsi Vaškův kombík',
+        van: 'Jardova dodávka je na odpis', jarda: 'Ztratil jsi Jardu s dodávkou',
+      }[why] ?? 'Konec';
       const reason = why === 'camera' ? 'Bez kukly tě poznají. ' : why === 'laser' ? 'Paprsek tě našel. ' : why === 'plate' || (why === 'busted' && police?.known) ? 'Poznali auto podle značky. ' : '';
       return [head, reason + (checkpoint === 'villa' ? 'Zpátky k vile' : 'Zpátky na Dražkovickou')];
     },
     rewind() {
+      failed = returning = false;
+      hud.veil(false);
       talk.stop();
       hud.phone();
       hud.action();

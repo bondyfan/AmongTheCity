@@ -75,7 +75,7 @@ function setup(tilesReady=()=>true) {
     assert.equal(scene.use(),true);
     step(33);
   }
-  return {scene,ctx,player,game,own,log,step,board,arrive,choose};
+  return {scene,ctx,player,game,own,log,step,board,arrive,choose,trucks,bait};
 }
 
 test('At the meet, cancelling stops speech even if an old callback arrives',()=>{
@@ -165,6 +165,40 @@ test('GPS, signal loss, a mistaken tag and a full tail to the auction in the sam
   assert.ok(distance(own,AUCTION)<46);
   scene.dispose();
   assert.equal(log.disposed,1);
+});
+
+test('the GPS leg allows a star but covertly following truck 47 does not',()=>{
+  const t=setup();
+  let stars=1;
+  t.ctx.wanted={stars:()=>stars};
+  t.arrive();
+  assert.deepEqual(t.log.failures,[]);
+  stars=0;
+  t.choose(47);
+  t.player.inCar=t.game.car=t.own;
+  t.step();
+  assert.equal(t.log.lead.number,47);
+  stars=1;
+  t.step(3);
+  assert.equal(t.log.failures.length,1);
+  assert.match(t.log.failures[0],/Policie/);
+  assert.equal(t.log.done,0);
+});
+
+test('a missing bait or a lost truck ends the mission before the trail can advance',()=>{
+  for (const stage of ['bait','inspect','ready']) {
+    const t=setup();
+    if (stage==='bait') { t.step();t.bait.gone=true; }
+    else {
+      t.arrive();
+      if (stage==='ready') t.choose(47);
+      t.trucks.find(c=>c.number===47).sinking=true;
+    }
+    t.step(5);
+    assert.equal(t.log.failures.length,1);
+    assert.match(t.log.failures[0],stage==='bait'?/Fabii/:/47/);
+    assert.equal(t.log.done,0);
+  }
 });
 
 test('Losing the truck or sitting on its bumper provokes warning then failure',()=>{

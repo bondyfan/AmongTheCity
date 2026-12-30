@@ -11,6 +11,7 @@ import { vasekHouse, house, doorAt } from './prologue-house.js';
 import { tableScene } from './prologue-table.js';
 import { storyClock } from './prologue-clock.js';
 import { retry, besideCar } from './story-retry.js';
+import { atHouse, walkHome } from './prologue-walk.js';
 
 // The Pardubice half of part one. Vašek waits by his estate car in front of
 // the station; they talk, he gets in, and the player drives him home to
@@ -37,8 +38,14 @@ export function meetVasek(car, scene, world, map, complete, player) {
   friend.group.rotation.y = facing;
   scene.add(friend.group);
   map.setWaypoint(car.x, car.z);
-  let voice;
+  let voice, walk, pin;
   const distance = (p) => Math.hypot(player.pos.x - p.x, player.pos.z - p.z);
+  function point(at, label) {
+    if (pin?.label === label && Math.hypot(pin.x - at.x, pin.z - at.z) < 2) return;
+    pin = { x: at.x, z: at.z, label };
+    mark.set({ ...pin, y: world.heightAt(at.x, at.z) }, label);
+    map.setWaypoint(at.x, at.z);
+  }
   // The talk at the car runs by itself once he walks up, and goes on while
   // he gets in and drives: nothing waits for a key. After his first line
   // Vašek takes the passenger seat and the car is the player's.
@@ -84,19 +91,14 @@ export function meetVasek(car, scene, world, map, complete, player) {
       stop();
     };
   }
-  // Vašek out of the car and at his own door, waiting to let him in.
+  // Both of them have arrived in the estate. Walk the last few metres together.
   function toDoor() {
     stage = 'walk';
     if (car.seats?.[1] === friend) car.seats[1] = null;
     setPassenger(car, null);
     scene.add(friend.group);
-    const p = doorAt(0.9, -0.9);
-    friend.standPose();
-    friend.group.position.set(p.x, world.heightAt(p.x, p.z), p.z);
-    friend.group.rotation.y = house.h + 0.5;
-    const d = set.door;
-    mark.set({ x: d.x, y: set.ground, z: d.z }, 'Vchod');
-    map.setWaypoint(d.x, d.z);
+    walk = walkHome(friend, player, car, world, set.door);
+    point(set.door, 'Vchod');
   }
   hud.button.onclick = () => api.use(player);
   hud.skip.onclick = () => api.skip();
@@ -111,7 +113,7 @@ export function meetVasek(car, scene, world, map, complete, player) {
     },
     use() {
       if (film?.running) return film.use();
-      if (stage === 'walk' && !player.inCar && distance(set.door) < 2.6) {
+      if (stage === 'walk' && walk.canEnter()) {
         stage = 'fade';
         fade = 0;
         hud.action();
@@ -135,7 +137,23 @@ export function meetVasek(car, scene, world, map, complete, player) {
       return true;
     },
     update(player_, dt = 0.016) {
-      if (over) return;
+      if (over || stage === 'lost') return;
+      if (stage === 'talk' || stage === 'drive' || stage === 'walk') {
+        const wreck = stage !== 'walk' && (car.damage >= 1 || car.gone || car.sinking || !car.mesh.parent);
+        if (wreck || !friend.group.parent || (stage !== 'walk' && ready && car.seats?.[1] !== friend)) {
+          stage = 'lost';
+          line = parkingLines.length;
+          voice?.stop();
+          hud.say();
+          hud.offer();
+          hud.action();
+          mark.set(null);
+          map.setWaypoint(null);
+          hud.guide('Mise selhala', wreck ? 'Vaškův kombík je na odpis' : 'Ztratil jsi Vaška',
+            'Ukonči tuto část v Nastavení · Kampaně a zkus ji znovu.');
+          return;
+        }
+      }
       hud.offer(retry.on && (film?.running || talking()) ? (film?.running ? 'Přeskočit film' : 'Přeskočit rozhovor') : '');
       if (stage === 'talk') {
         storyClock.flow(dt, 20.7);
@@ -156,6 +174,13 @@ export function meetVasek(car, scene, world, map, complete, player) {
       const left = distance(house.kerb);
       if (!set && left < 320 && world.terrain.ready(house.x, house.z)) set = vasekHouse(scene, world);
       if (stage === 'drive') {
+        if (set && atHouse(player, car, house.kerb)) return toDoor();
+        if (player.inCar !== car) {
+          point(car, 'Vaškův kombík');
+          hud.guide('Pardubice', 'Vrať se k Vaškovi do kombíku', Math.round(distance(car)) + ' m');
+          return;
+        }
+        point(house.kerb, 'Dražkovická 119');
         // the evening goes by on the way: ten o'clock as they pull up
         storyClock.to(20.7 + (22 - 20.7) * Math.min(1, Math.max(0, 1 - left / far)));
         const close = left < 26;
@@ -164,9 +189,12 @@ export function meetVasek(car, scene, world, map, complete, player) {
           close ? 'Zastav a vystup' : 'Odvez Vaška domů',
           'Dražkovická 119 · ' + (left < 950 ? Math.round(left / 10) * 10 + ' m' : (left / 1000).toFixed(1).replace('.', ',') + ' km'),
         );
-        if (set && close && !player.inCar && !player.exiting) toDoor();
       } else if (stage === 'walk') {
-        hud.guide('Dražkovická 119', 'Pojď za Vaškem dovnitř', '');
+        const waiting = walk.step(dt);
+        if (waiting) point(friend.group.position, 'Vašek');
+        else point(set.door, 'Vchod');
+        hud.guide('Dražkovická 119', waiting ? 'Vašek na tebe čeká' :
+          distance(set.door) < 2.6 && !walk.canEnter() ? 'Počkej na Vaška' : 'Dojdi s Vaškem ke dveřím');
         // the porch lamp is one of the story's two real lights
         const lamp = doorAt(0.6, -0.7);
         lights.b.color.setHex(0xffd9a6);
@@ -174,8 +202,7 @@ export function meetVasek(car, scene, world, map, complete, player) {
         lights.b.decay = 1.6;
         lights.b.intensity = 7;
         lights.b.position.set(lamp.x, set.ground + 2.2, lamp.z);
-        hud.action(!player.inCar && distance(set.door) < 2.6 ? 'Vejít' : '');
-        friend.walk(0, 0, 0, 0);
+        hud.action(walk.canEnter() ? 'Vejít' : '');
       } else if (stage === 'fade') {
         if ((fade += dt) > 0.95) {
           stage = 'table';
@@ -232,12 +259,12 @@ export function meetVasek(car, scene, world, map, complete, player) {
       far = Math.max(60, distance(house.kerb));
       hud.say();
       hud.action();
-      map.setWaypoint(house.kerb.x, house.kerb.z);
-      mark.set({ x: house.kerb.x, y: world.heightAt(house.kerb.x, house.kerb.z), z: house.kerb.z }, 'Dražkovická 119');
+      point(house.kerb, 'Dražkovická 119');
       return true;
     },
     // The campaign ended or started again: everything of this half goes.
     close() {
+      over = true;
       voice?.stop();
       film?.dispose();
       if (car.seats?.[1] === friend) car.seats[1] = null;

@@ -42,7 +42,7 @@ function campaignScreen(title, campaign, draw, extra = () => null) {
       // Keep the focused button and scroll position stable between phone ticks.
       const message = extra();
       const story = current?.continuation;
-      const key = [current?.stage, current?.message, current?.reboard, current?.replaying, current?.paid,
+      const key = [current?.stage, current?.message, current?.reboard, current?.waitingInCar, current?.replaying, current?.paid,
         current?.won, !!current?.cancel, message?.text, story?.through, story?.number,
         story?.hint, story?.ready, story?.ending, story?.past?.completed, story?.past?.required,
         story?.past?.returned, current?.returning, current?.trainDone].join('|');
@@ -78,7 +78,8 @@ function showMissions(body, state, run) {
     const copy = el('div');
     copy.append(el('strong', '', title));
     if (i === step.index) {
-      const objective = state.reboard ? 'Kuba čeká tam, kde jste naposledy zastavili. Nech ho znovu nastoupit.'
+      const objective = state.waitingInCar ? 'Kuba čeká v autě. Vrať se za volant, než vyprší čas.'
+        : state.reboard ? 'Kuba čeká tam, kde jste naposledy zastavili. Nech ho znovu nastoupit.'
         : state.stage === 'drive' ? 'Sleduj navigaci k hlaváku. Na parkovišti vpravo zastav a počkej, až Kuba vystoupí.'
         : state.stage === 'train' && state.returning ? 'Auta jsou před nádražím v Přelouči. Dostaň je s Kubou zpátky na hlavák v Pardubicích.'
         : detail;
@@ -125,7 +126,8 @@ function showMessages(body, state, run, offer) {
     ringing: 'Volám ti kvůli odvozu z Paláce. Můžeš?',
     missed: 'Čau, jsem u Paláce. Hodíš mě na nádraží? Ozvi se, až budeš moct.',
     pickup: 'Čekám u Paláce na Palackého třídě. Nech mi prosím místo u pravých dveří.',
-    drive: state.reboard ? 'Počkám, kde jsme zastavili. Přijeď pro mě.'
+    drive: state.waitingInCar ? 'Sedím pořád v autě. Pospěš si, musím na nádraží.'
+      : state.reboard ? 'Počkám, kde jsme zastavili. Přijeď pro mě.'
       : 'U nádraží mě vyhoď na parkovišti vpravo. U těch aut je pořadatel závodu.',
     train: state.returning ? 'Počkám u aut před nádražím v Přelouči.' : 'Sejdeme se na parkovišti u hlaváku. Vezmeme to rychlíkem do Přelouče.',
     race: 'Pořadatel u aut tě vyzve na závod. Kdo bude první u Lidlu, vyhrává.',

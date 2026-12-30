@@ -51,19 +51,20 @@ export function display(ctx) {
   });
   const point = {};
   return {
-    update(dest,text,body) {
+    update(dest,text,body,waiting=false) {
       box.hidden = false;
-      write(mission,'Hoď mě na nádraží');
+      box.classList.toggle('kb-waiting',waiting);
+      write(mission,waiting?'Kuba čeká v autě':'Hoď mě na nádraží');
       const metres = distance(dest,ctx.player.pos);
       // The trip HUD already shows the road distance to the next waypoint.
       write(hint,text);
       // At street scale distinguish the man from the roadside GPS pin.
-      if (body?.inCar || metres>(dest===STATION ? 20 : 140)) return marker.set(null);
+      if (body?.inCar || !waiting && metres>(dest===STATION ? 20 : 140)) return marker.set(null);
       const {x,z} = body?.pos ?? dest;
       point.x = x;
       point.z = z;
-      point.y = body?.y ?? ctx.world.walkY(x,z);
-      marker.set(point,dest===STATION?'Zastav tady':'Kuba');
+      point.y = body?.y ?? dest.y ?? ctx.world.walkY(x,z);
+      marker.set(point,waiting?'Auto s Kubou':dest===STATION?'Zastav tady':'Kuba');
     },
     hide() { box.hidden = true; marker.set(null); },
     frame(dt) {

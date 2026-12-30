@@ -109,6 +109,7 @@ function play(mobile=false) {
     shot(){},
   };
   const rider={body:{inCar:van},update(){}};
+  van.seats=[null,rider.body];
   const trip=drive(ctx,mission,van,rider,view,mobile);
   trip.begin();
   const input=bindIgnition(new EventTarget(),()=>van,()=>null,c=>toggleIgnition(c,now),c=>toggleHeadlights(c,0));
@@ -131,7 +132,7 @@ function play(mobile=false) {
   }
   function until(fn,follow=true) {
     for(let i=0;i<4000 && !fn() && !mission.failures.length;i++) tick(follow);
-    assert.ok(fn(),JSON.stringify({text:mission.text,failures:mission.failures,van,truck:view.truck}));
+    assert.ok(fn(),JSON.stringify({text:mission.text,failures:mission.failures,van:[van.x,van.z],truck:view.truck}));
   }
   function hide() {
     until(()=>mission.pin===SHELTER);
@@ -173,6 +174,19 @@ for (const mobile of [false,true]) test('tail, hide, restart, observe the wareho
     assert.equal(mission.voices.filter(id=>id===line).length,1,line);
   assert.deepEqual(mission.voices.slice(-3),['breakers','go','return']);
   trip.dispose();
+});
+
+test('one police star or losing the passenger ends the tail once',()=>{
+  for (const reason of ['star','seat']) {
+    const {ctx,van,tick,mission,until}=play();
+    until(()=>mission.voices.includes('bmw'));
+    if (reason==='star') ctx.wanted={stars:()=>1};
+    else van.seats[1]=null;
+    tick();tick();
+    assert.equal(mission.failures.length,1);
+    assert.match(mission.failures[0],reason==='star'?/Policie/:/Kuba/);
+    assert.equal(mission.wins,0);
+  }
 });
 
 test('the patrol detects a running engine, lights switched back on, and an early getaway',()=>{

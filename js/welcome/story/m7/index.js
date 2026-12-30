@@ -23,6 +23,7 @@ export function mount(ctx,mission) {
   let state = 'shop', age = 0, ended = false, disposed = false;
   let friend, mechanic, farmer, mechanicCar, chase, props, shot, visit;
   let directing = false;
+  let waiting = false;
   let bay, suvs, deck, shop, kuba;
   const action = globalThis.document?.getElementById?.('action-hint');
   let priorVisibility;
@@ -161,10 +162,38 @@ export function mount(ctx,mission) {
 
   function update(dt) {
     if (ended || !(dt > 0) || !ctx.active) return;
+    if (state !== 'city') {
+      if (mechanicCar.damage >= 1 || mechanicCar.gone || mechanicCar.sinking || !mechanicCar.mesh.parent)
+        return fail('Přišel jsi o Terezino auto.');
+      if (mechanicCar.seats?.[0] !== mechanic || !mechanic.group.parent)
+        return fail('Ztratil jsi Terezu.');
+      if ((state === 'shop' || state === 'truth' || state === 'board') && !friend.group.parent)
+        return fail('Kuba zmizel od dílny.');
+      if ((state === 'farm' || state === 'photo') && !farmer.group.parent)
+        return fail('Ztratil jsi Jardu na statku.');
+      if (state !== 'ride' && dist(ctx.game.car ?? player.pos,mechanicCar)>120)
+        return fail('Nechal jsi Terezu s kombíkem za sebou.');
+    }
+    // Let the current line finish, but keep the next line, the photo and
+    // the keys for the player who is actually standing with the speakers.
+    if (state === 'truth' || state === 'photo') {
+      const byShop = state === 'truth', at = byShop ? shop : jarda;
+      if (!near(at,waiting ? 4 : 6)) {
+        face(byShop ? friend : farmer,player.pos,dt);
+        if (byShop) face(mechanic,player.pos,dt);
+        if (!waiting) mission.target(at,byShop ? 'Tereza' : 'Jarda');
+        waiting = true;
+        hint(byShop ? 'Kuba a Tereza čekají. Vrať se k dílně.' : 'Jarda čeká. Vrať se k němu s fotkou.');
+        return;
+      }
+      if (waiting) {
+        waiting = false;
+        mission.target(null);
+        hint(byShop ? 'Cos mi neřekl?' : 'Fotka z haly · Mercedes 017');
+      }
+    }
     age += dt;
     speech.update(dt);
-    if (mechanicCar.damage >= 1 && ['shop','truth','board','ride','farm','photo'].includes(state))
-      return fail('Terezino auto je zničené.');
     switch (state) {
       case 'shop':
       case 'truth':
@@ -174,6 +203,7 @@ export function mount(ctx,mission) {
         else if (speech.idle) board();
         break;
       case 'board':
+        face(friend,player.pos,dt);
         if (player.inCar === mechanicCar && !player.doorAnim && player.seat === 1) startRide();
         break;
       case 'ride':
@@ -210,7 +240,7 @@ export function mount(ctx,mission) {
       direct(false);
       return visit.afterCamera();
     }
-    if (ended || !ctx.active) return direct(false);
+    if (ended || !ctx.active || waiting) return direct(false);
     let cut = false;
     if (state === 'ride') {
       cut = chase.camera(camera);

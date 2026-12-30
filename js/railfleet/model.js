@@ -3,6 +3,7 @@ import { Batch, sides } from './geometry.js';
 import { Labels, destinationBoard, printMaterial } from './lettering.js';
 import { boarding, shell } from './body.js';
 import { interior } from './interior.js';
+import { coachLight } from './light.js';
 
 const common={vertexColors:true,side:THREE.DoubleSide};
 const enamel=new THREE.MeshPhongMaterial({...common,specular:0x242c35,shininess:39});
@@ -107,6 +108,7 @@ export function fleetCoach(spec,destination,first,last) {
   model.rotation.y=Math.PI/2;
   model.position.set(0,spec.rise,spec.mid);
   const G=parts(spec);
+  const light=spec.passenger && coachLight(model,spec);
   const far=add(model,G.far.body,distant,'distant');
   const lowBeam=add(model,G.far.lamps,head,'lamps');
   const highBeam=add(model,G.far.high,head,'top lamp');
@@ -118,14 +120,19 @@ export function fleetCoach(spec,destination,first,last) {
     if (built) return;
     built=true;
     const g=G.near;
-    add(near,g.body,enamel,'shell');
+    const shell=add(near,g.body,enamel,'shell');
     add(near,g.labels,printMaterial(),'markings');
     const glass=add(near,g.glass,glazing,'windows');
     if(glass) glass.renderOrder=2;
     add(room,g.room,furnishing,'saloon'); add(room,g.seats,textile,'seats'); add(room,g.glow,glow,'lighting');
+    if(light) {
+      shell.trainLight=light;
+      for(const mesh of room.children) if(mesh.material!==glow) mesh.trainLight=light;
+    }
     for (const [j,x] of spec.doors.entries()) {
       for (const [i,t] of sides.entries()) {
         const leaf=add(near,g.doors[i].leaf,enamel,'door');
+        leaf.trainLight=light;
         const step=add(near,g.doors[i].step,distant,'steps');
         step.position.x=x;
         leaves.push({x,j,t,leaf,step});

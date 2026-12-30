@@ -136,7 +136,8 @@ test('the player and every peer are cast by uid; a pedestrian by its shared seed
 
 test('the two-choice menu preserves both saved looks and free play selects before boot', () => {
   const main = src('main.js'), menu = src('menu.js');
-  assert.match(main, /if \(opening && !validLook\(loadMyLook\(\)\)\) \{\s*music\.pause\(\);\s*await showCreator\(\);\s*playLoadingMusic\(\);\s*\}/);
+  assert.match(main, /if \(opening && !choice\.memory && !validLook\(loadMyLook\(\)\)\) \{\s*music\.pause\(\);\s*await showCreator\(\);\s*playLoadingMusic\(\);\s*\}/);
+  assert.match(main, /if \(choice\.memory\) wearLook\(fatherLook\(choice\.memory\.presentLook\)\);/);
   assert.match(main, /wearLook\(myLook\(\)\);/);
   assert.match(menu, /const choice = await chooseFreeCharacter\(\);[\s\S]*pick\('single',choice\)/);
   assert.doesNotMatch(menu, /(?:freeStore|store)\.clear\(|saveMyLook\(\s*''/);

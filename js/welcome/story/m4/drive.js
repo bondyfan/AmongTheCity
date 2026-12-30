@@ -171,7 +171,9 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
 
   function update(dt) {
     shot=null;
-    if (!ctx.active || finished) return;
+    if (finished) return;
+    if (ctx.wanted?.stars?.()>0) return fail('Mise selhala · Policie vás odhalila při sledování odtahovky.');
+    if (!ctx.active) return;
     if (ctx.vitals?.down?.()) return fail('Odvoz se nepodařil.');
     if (van.damage>=1 || van.gone || van.sinking || !van.mesh.parent)
       return fail('Servisní dodávka je mimo provoz.');
@@ -179,9 +181,14 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
     elapsed+=dt;
     kuba.update(dt,false);
     const driving=ctx.game.car===van;
+    const aboard=kuba.body.inCar===van;
+    if ((aboard && van.seats?.[1]!==kuba.body) || (!aboard && phase!=='pickup'))
+      return fail('Kuba už není v dodávce.');
     if (phase==='pickup') {
       view.place(truck,0,0,dt,true);
-      if (kuba.body.inCar!==van) {
+      if (!driving && distance(ctx.game.car ?? ctx.player.pos,van)>120)
+        return fail('Nechal jsi Kubu s dodávkou u Lidlu.');
+      if (!aboard) {
         boardWait+=dt;
         if (!kuba.body.boarding && (boardRetry-=dt)<=0 && stopped(van)) {
           kuba.board(van);
@@ -190,7 +197,7 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
         if (boardWait>16 || distance(van,kuba.body.pos)>12) return fail('Kuba se nedostal do dodávky.');
       }
       if (!driving) return locateVan();
-      if (kuba.body.inCar!==van || voice.busy) return hint('Počkej na Kubu');
+      if (!aboard || kuba.body.doorAnim || voice.busy) return hint('Počkej na Kubu');
       enter('spot');
       mission.target(truck,'Červené BMW');
       voice.say('bmw','follow');
@@ -200,9 +207,9 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
     if (!driving) {
       if (phase==='patrol') return fail('Hlídka tě viděla vystoupit.');
       away+=dt;
-      if (away>18 || distance(ctx.player.pos,van)>48) return fail('Nechal jsi Kubu v dodávce.');
-      locateVan();
-      return;
+      if (away>18 || distance(ctx.game.car ?? ctx.player.pos,van)>48) return fail('Nechal jsi Kubu v dodávce.');
+      mission.target(van,'Servisní dodávka');
+      return hint('Vrať se ke Kubovi do dodávky · '+Math.ceil(18-away)+' s');
     }
     if (away) {
       away=nextPin=0;

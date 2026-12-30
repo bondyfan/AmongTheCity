@@ -59,7 +59,7 @@ function torch(scene, hand) {
 
 function officer(ctx,car,unit,i) {
   const side=i ? 1 : -1;
-  const body=makeCitizen({archetype:'m30',role:'police',avatar:i?'pm06':'pm03'});
+  const body=makeCitizen({uid:i?'welcome-patrol-2':'welcome-patrol-1',archetype:'m30',role:'police'});
   let uniform, flash;
   function dispose() {
     flash?.dispose();

@@ -226,8 +226,29 @@ export function avatarForRole(role, seed, sex = 'm') {
   return p.length ? p[mix32(seed >>> 0, SALT_BODY + 1) % p.length] : null;
 }
 
-/** A named person of the story, or null. */
-export const avatarForName = (uid) => (uid != null && NAMED[uid] && entry(NAMED[uid]) ? NAMED[uid] : null);
+// Scripted roles must survive a partial catalogue download. In particular a
+// Player used as an NPC must never inherit the creator's random default.
+const storyRoles = new Map([
+  ['welcome-kuba', ['m06','m','adult']],
+  ['welcome-tereza', ['f08','f','adult']],
+  ['vasek', ['m07','m','adult']],
+  ['jarda', ['m16','m','adult']],
+  ['kupec', ['bm02','m','adult']],
+  ['kolin-dcera', ['cf01','f','child']],
+  ['kolin-pruvodci', ['pi01','m','conductor']],
+  ['welcome-patrol-1', ['pm03','m','police']],
+  ['welcome-patrol-2', ['pm06','m','police']],
+]);
+
+export function avatarForName(uid) {
+  const role = storyRoles.get(uid);
+  if (!role) return uid != null && entry(NAMED[uid]) ? NAMED[uid] : null;
+  const [preferred,sex,kind] = role;
+  const fits = a => a?.sex === sex && a.kind === kind;
+  if (fits(entry(NAMED[uid]))) return NAMED[uid];
+  if (fits(entry(preferred))) return preferred;
+  return CATALOG.find(fits)?.id ?? null;
+}
 
 /** A player nobody has an appearance code for yet: an adult, by their uid. */
 export function avatarForUid(uid, sex = null) {
@@ -244,6 +265,10 @@ export function avatarForUid(uid, sex = null) {
  */
 export function castFor(look = {}, seed = 0, code = null) {
   if (!CATALOG.length) return null;
+  if (storyRoles.has(look.uid)) {
+    const body = avatarForName(look.uid);
+    return body ? { body, head:null } : null;
+  }
   if (look.avatar && entry(look.avatar)) return { body: look.avatar, head: null };
   const sex = sexOf(look.archetype);
   if (look.role && look.role !== 'adult' &&

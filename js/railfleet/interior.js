@@ -10,6 +10,8 @@ const styles = {
   rychlik:[0x12558b,0x185885,0xc0c4c6,0xcab493,0x555c66,0xfff9dd],
   regiojet:[0x363844,0xffc732,0x282e35,0xa37252,0x48464a,0xffecc4],
 };
+export const lampColour = spec => styles[spec.family][5];
+export const stripOffset = spec => spec.family==='regiojet' ? 0 : spec.family==='pendolino' ? .245 : .51;
 
 function chair(k,s,x,z,f,first) {
   const {seats:b} = k;
@@ -109,9 +111,9 @@ export function interior(k,s) {
       b.box(x-step*0.48,2.384,z,0.035,0.329,0.526,alloy);
       b.box(x,2.164,z,0.474,0.049,0.138,shell);
       for (const f of sides) glow.box(x+f*0.11,2.135,z,0.062,0.019,0.058,light);
-      if (!reg) glow.box(x,2.661,t*(pend?0.245:0.51),step-(pend?0.026:0.265),0.066,pend?0.195:0.101,light);
+      if (!reg) glow.box(x,2.661,t*stripOffset(s),step-(pend?0.026:0.265),0.066,pend?0.195:0.101,light);
     }
-    if (!reg) b.box(m,2.669,t*(pend?0.245:0.51),span,0.051,0.226,alloy);
+    if (!reg) b.box(m,2.669,t*stripOffset(s),span,0.051,0.226,alloy);
   }
   if(reg) glow.box(m,2.629,0,span,0.12,0.408,light);
   for (const f of sides) {

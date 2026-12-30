@@ -1,5 +1,6 @@
 import { indoorProfiles } from '../indoor-light/profiles.js';
 import { GARMENT } from './garments.js';
+import { TRAIN_BODY, packTrain } from './train-light.js';
 import { DOOR, level, stage } from '../clubs/duplex/plan.js';
 
 // One extra pipeline family. The outdoor fragment and the shadow caster
@@ -18,6 +19,7 @@ const types=new Map([
   ['club-stage',36],['club-shadow',37],['dance-person',48],
   ['parking-concrete',38],['parking-resin',39],['parking-lights',40],['parking-sign',41],
   ['station-passage',42],
+  ['train-person',49],['train-body',TRAIN_BODY],
   ['dx-ribbons',24],['dx-wall',25],['halo',26],['shaft',27],['dx-fan',28],
   ['tenement-hall',34],['dx-ball',29],['dx-steel',30],['dx-stanchion',31],['dx-shelf',32],
 ]);
@@ -31,6 +33,7 @@ const shopWindow={profile:'shop-window'};
 types.set(mirror.profile,33);
 
 export function venueOf(o,m) {
+  if(o?.trainLight) return o.trainLight;
   if(o?.userData?.shopWindow) return shopWindow;
   // Both body LODs are direct children, bags and phones use a hand socket.
   const visitor=o?.parent?.galleryVisitor ?? o?.parent?.parent?.galleryVisitor;
@@ -70,11 +73,13 @@ export class VenueData {
       this.slots.set(u,slot);
       const dance=type===36 || type===48;
       const contacts=u.dealerCars?.value;
-      const size=dance ? 96 : u.dxSource ? 64 : contacts ? 16*Math.ceil((7+contacts.length)/4) : u.shopOrigin ? 32 : 16;
+      const size=dance ? 96 : u.dxSource ? 64 : contacts ? 16*Math.ceil((7+contacts.length)/4) : u.shopOrigin || u.train ? 32 : 16;
       draws.boneCount+=size;
       const data=draws.bones=reserve(draws.bones,draws.boneCount);
       data.fill(0,start,start+size);
-      if(u.shopOrigin) {
+      if(u.train) {
+        packTrain(data,start,u,draws.camera.position);
+      } else if(u.shopOrigin) {
         u.shopOrigin.value.toArray(data,start);
         data[start+3]=u.shopExposure.value*u.shopPower.value;
         u.indoorBounds.value.toArray(data,start+4);
@@ -133,6 +138,16 @@ export class VenueData {
           u.dxHit.value[j].toArray(data,start+40+4*j);
         }
       }
+    }
+    if(type===TRAIN_BODY) {
+      // The untextured solid batches keep their outdoor materials. Use the
+      // spare UV offset to share one lighting frame with the passengers.
+      draw.kind=TRAIN_BODY;
+      for(let i=0,k=draw.first*stride;i<draw.count;i++,k+=stride) {
+        draws.instances[k+27]=TRAIN_BODY;
+        draws.instances[k+30]=slot;
+      }
+      return;
     }
     draw.kind=VENUE;
     if(type===34) draw.poster=o.material.uniforms.poster.value;

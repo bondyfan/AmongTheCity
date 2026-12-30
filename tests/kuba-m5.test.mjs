@@ -88,7 +88,7 @@ function trial() {
     move(at(0,-1.2));
     assert.equal(state.frame.overhead,true);
   }
-  function heist(){
+  function heist(beforeKey){
     gate();
     use(at(-4,-5.7));
     use(at(3,-4.7));
@@ -98,11 +98,12 @@ function trial() {
     use(KEYS[(correct+1)%3]);
     assert.equal(car.unlocked,undefined);
     assert.ok(state.say.includes('other'));
+    if (beforeKey) return beforeKey(KEYS[correct]);
     use(KEYS[correct]);
     assert.equal(car.unlocked,true);
     assert.ok(state.alarm);
   }
-  return Object.assign(state,{run,step,use,move,gate,heist,clear(){heat=0;},
+  return Object.assign(state,{run,step,use,move,gate,heist,view,clear(){heat=0;},
     drive(c=car){ ctx.game.car=ctx.player.inCar=c;step(); },
     foot(p){ctx.game.car=ctx.player.inCar=null;move(p);},
   });
@@ -136,6 +137,46 @@ test('papers, phone contact, photo, wrong then matching key, escape, lose police
   assert.deepEqual(t.results,['ok']);
   t.run.dispose(); t.run.dispose();
   assert.equal(t.mark,null);
+});
+
+test('a star before the alarm also fails between the last frame and turning the key',()=>{
+  for (const atKey of [true,false]) {
+    const t=trial();
+    if (atKey) t.heist(key=>{
+      t.move(key);
+      t.ctx.wanted.stars=()=>1;
+      assert.equal(t.run.use(),true);
+    });
+    else {
+      t.gate();
+      t.ctx.wanted.stars=()=>1;
+    }
+    t.step(5);
+    assert.equal(t.results.length,1);
+    assert.match(t.results[0],/Policie/);
+    assert.ok(!t.alarm && !t.car.unlocked);
+  }
+});
+
+test('Kuba must stay aboard through the escape and waits by the locked BMW for the driver',()=>{
+  const first=trial();
+  first.heist();first.drive();
+  first.view.aboard=()=>false;
+  first.step(3);
+  assert.equal(first.results.length,1);
+  assert.match(first.results[0],/Kuba/);
+  const t=trial();
+  t.heist();t.drive();t.clear();
+  Object.assign(t.car,HIDEOUT);
+  t.step(22);t.foot(HIDEOUT);
+  assert.ok(t.run.use());
+  t.move({...HIDEOUT,x:HIDEOUT.x+15});
+  t.step(100);
+  assert.deepEqual(t.results,[]);
+  assert.equal(t.mark,t.car);
+  assert.match(t.hint,/čeká/);
+  t.move(HIDEOUT);t.step(5);
+  assert.deepEqual(t.results,['ok']);
 });
 
 test('the player cannot use the mission while paused, walk through a wall to search or ignore the scanner',()=>{

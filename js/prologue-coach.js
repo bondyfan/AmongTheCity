@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { scenery } from './prologue-kit.js';
+import { coachLight } from './railfleet/light.js';
 import { makeCitizen } from './citizen.js';
 export const offsets = [-26.7, 0, 26.7];
 export const carriageAt = (u) =>
@@ -203,6 +204,13 @@ export function trainBody(scene) {
   for (const offset of offsets) running(shell, offset);
   for (const x of [-36.8, 42.8]) shell.box(x, 1.42, 0, 0.12, 2.56, 1.24, 0xadb3b0);
   shell.finish();
+  const light = coachLight(group);
+  const lightBatch = mesh => {
+    if (mesh.isInstancedMesh && mesh.material.isMeshLambertMaterial && !mesh.material.transparent)
+      mesh.trainLight = light;
+  };
+  group.children.forEach(lightBatch);
+  for (const { panel } of leaves) panel.children.forEach(lightBatch);
   scene.add(group);
   const walker = makeCitizen({ uid: 'kolin-pruvodci', jacket: 0x263e51, archetype: 'man' });
   walker.group.position.set(-34, 0.165, 0.05);

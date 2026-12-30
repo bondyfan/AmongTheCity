@@ -7,12 +7,12 @@ import { choices, destinations, hostSpot } from '../js/welcome/next/choices.js';
 
 function fixture(outcome='delivered',pos=STATION_DROPOFF,phase='station') {
   const saves = [], starts = [];
-  const state = {kuba:Object.freeze({outcome}),next:{},discovery:Object.freeze({})};
+  const state = {phase,kuba:Object.freeze({outcome}),next:{},discovery:Object.freeze({})};
   const ctx = {
     state, phase, active:true, elapsed:200, player:{pos:{...pos},y:221}, game:{},
     world:{walkY:()=>221,clubs:{}}, worldMap:{setWaypoint:()=>assert.fail('automatic routing')},
     vehicles:{cars:new Set()}, wallet:Object.freeze({money:()=>2891}),
-    setPhase(p) { this.phase = p; },
+    setPhase(p) { this.phase = state.phase = p; },
     save() { saves.push([this.phase,structuredClone(state.next)]); return true; },
     startRace() { starts.push(this.phase); return true; },
   };
@@ -23,7 +23,7 @@ test('drop-off never interrupts the trip, spends money, routes or takes over the
   const {ctx,plan,starts,saves} = fixture();
   const car = Object.freeze({speed:0,kind:'fabia',fuel:19,damage:.13});
   ctx.game.car = ctx.player.inCar = car;
-  assert.equal(plan.update(.1),null);
+  assert.equal(plan.update(.1),'race');
   assert.equal(plan.start({name:'Test'}),false);
   assert.equal(plan.use(),false);
   assert.deepEqual(starts,[]);
@@ -43,6 +43,30 @@ test('drop-off never interrupts the trip, spends money, routes or takes over the
   plan.dismiss();
   assert.equal(plan.update(1),null);
   assert.equal(choices(ctx).update(5),null);
+});
+
+test('the first arrival offers a train while stopped, never the race, including after reload',()=>{
+  const {ctx,plan,saves,starts}=fixture();
+  ctx.state.next.transfer='train';
+  ctx.game.car=ctx.player.inCar={speed:0};
+  assert.equal(plan.update(.1),'train');
+  assert.equal(plan.update(55),'train');
+  ctx.player.inCar=ctx.game.car=null;
+  Object.assign(ctx.player.pos,hostSpot);
+  assert.equal(plan.use(),false);
+  assert.equal(plan.update(.1),'train');
+  plan.dismiss();
+  assert.equal(plan.update(1),null);
+  assert.equal(choices(ctx).update(1),'train');
+  ctx.player.pos.x+=60;
+  assert.equal(plan.update(1),null);
+  ctx.player.pos.x-=60;
+  assert.equal(plan.update(1),'train');
+  ctx.state.next.transfer='drive';
+  assert.equal(plan.update(1),'return');
+  ctx.state.next.transfer='done';
+  assert.equal(plan.update(1),'meet');
+  assert.deepEqual([saves,starts],[[],[]]);
 });
 
 for (const [phase,outcome] of [['explore',null],['kuba',null],['station','missed'],

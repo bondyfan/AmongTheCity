@@ -6,6 +6,7 @@ import { driver, pursuit } from './pursuit.js';
 import { AUCTION } from './site.js';
 
 const stopped = car => car && !car.air && !car.airborne && Math.hypot(car.speed, car._lat??0)<.42;
+const lost = car => car && (car.damage>=1 || car.gone || car.sinking || (car.mesh && !car.mesh.parent));
 const action = 'E / Akce';
 const cutAvailable = (ctx,car) => stopped(car) && ctx.player.inCar===car && !ctx.player.doorAnim &&
   !ctx.player.exiting && !ctx.player.boarding && distance(car,start)<155 && !car.trailer;
@@ -154,7 +155,6 @@ export function run(ctx,mission,set,tilesReady) {
     }
     if (distance(truck,AUCTION)<160) set.garage();
     if (result.failure) return fail(result.failure);
-    if (truck.damage>=1) return fail('Kamion je zničený. Stopa končí tady.');
     stuck=limit<.4 && !result.arrived ? stuck+dt : 0;
     if (stuck>65) return fail('Kamion zůstal zablokovaný.');
     if (result.warn && !speech.busy && !result.arrived) speech.add(result.warn);
@@ -173,7 +173,14 @@ export function run(ctx,mission,set,tilesReady) {
   }
 
   function step(dt) {
-    if (bait?.damage>=1) return fail('Návnada je zničená.');
+    if (lost(bait)) return fail('Přišel jsi o červenou Fabii s lokátorem.');
+    // The D11 leg uses the beacon. Only following the identified truck
+    // requires keeping out of sight, until we have found the auction.
+    if (stage==='ready' || stage==='tail') {
+      if (lost(selected.car)) return fail('Přišel jsi o kamion č. 47. Stopa končí tady.');
+    }
+    if (stage==='inspect' && lost(convoy.find(row=>row.bay.number===LOT)?.car))
+      return fail('Kamion č. 47 už není na parkovišti.');
     switch (stage) {
       case 'meet':
         bait=set.meet();
@@ -223,7 +230,7 @@ export function run(ctx,mission,set,tilesReady) {
       case 'ready':
         if (!game.car) return hint('Vrať se za volant a sleduj vybraný kamion');
         if (distance(game.car,selected.car)>120) return hint('Vrať se k vybranému kamionu');
-        hint('Vyčkej, až kamion vyjede');
+        hint('Vyčkej, až kamion vyjede · Nevzbuď pozornost policie');
         if (!speech.busy && !player.doorAnim && age>2) {
           chase=pursuit(selected.bay);
           set.depart(selected.car);
@@ -308,6 +315,8 @@ export function run(ctx,mission,set,tilesReady) {
   catch (error) { dispose(); throw error; }
   return {
     update(dt) {
+      if (!dead && !ended && (stage==='ready' || stage==='tail') && ctx.wanted?.stars?.()>0)
+        return fail('Mise selhala · Policie tě prozradila při sledování kamionu.');
       if (!active()) return;
       age+=dt;
       elapsed+=dt;

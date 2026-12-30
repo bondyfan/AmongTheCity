@@ -1,7 +1,6 @@
 import { storyRecording } from '../../../audio.js';
 import { parkMotion } from '../../../carcontrol.js';
 import { hullContains } from '../../../carhull.js';
-import { lookCodeFor, setLookFor } from '../../../characters/appearance.js';
 import { tilesReady } from '../../../startplace.js';
 import { passenger } from '../../kuba/passenger.js';
 import { distance, PALAC } from '../../kuba/route.js';
@@ -12,17 +11,6 @@ import { dialogue } from './dialogue.js';
 import { card, morning, shotHud } from './ending.js';
 
 export const start = AUCTION;
-
-// Player otherwise hashes the passenger uid against the current creator
-// catalogue. Pin only this NPC for its synchronous construction, then
-// immediately return the in-memory registry to its previous state.
-function pickUpKuba(ctx) {
-  const uid='welcome-kuba', previous=lookCodeFor(uid);
-  try {
-    setLookFor(uid,'1-m06-m06');
-    return passenger(ctx,pillar);
-  } finally { setLookFor(uid,previous); }
-}
 
 export function mount(ctx, mission) {
   const {world, player, game, storyCars, camera} = ctx;
@@ -141,7 +129,7 @@ export function mount(ctx, mission) {
     room=null;
     releaseCamera();
     exit=exitSet(ctx);
-    kuba=pickUpKuba(ctx);
+    kuba=passenger(ctx,pillar);
     kuba.body.heading=bay.h+Math.PI/2;
     stage('choice');
     mission.target(stop,'Kuba · pravé dveře');

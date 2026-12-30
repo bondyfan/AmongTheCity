@@ -35,7 +35,7 @@ function dialogue(mission) {
   };
 }
 
-export function mount(ctx,mission) {
+export function mount(ctx,mission,companion) {
   const {player,game,storyCars}=ctx;
   const voice=dialogue(mission);
   let car,lead,kuba,keys,second,trip,meet;
@@ -131,7 +131,7 @@ export function mount(ctx,mission) {
       body.boardVehicle(lead,0);
       retry=1;
     }
-    if (board>9) {
+    if (board>9 && !companion) {
       // Another door or a pedestrian may repeatedly block the walk-up.
       body.cancelBoarding();
       body.setInCar(lead);
@@ -152,9 +152,19 @@ export function mount(ctx,mission) {
       (phase==='drive' && driving && trip.offering));
     meet.update(dt,distance(player.pos,STATION_HOST));
     age+=dt;
-    driver(dt);
-    const approaching=(phase==='exit' || phase==='greet') && !kuba.body.exiting && !kuba.body.doorAnim;
-    kuba.update(dt,approaching);
+    if (companion && phase==='keys' && !taken) {
+      if (walk() && !ctx.phone?.isOpen) companion.follow(dt,wheel());
+    } else if (companion && !kuba.body.boarding && !kuba.body.inCar &&
+        (phase==='keys' || phase==='tag' || phase==='service' || phase==='board') &&
+        distance(kuba.body.pos,lead)>3) {
+      // Only part company once the player has picked up the Mazda keys.
+      // Approach along the driver's side before claiming the Nissan seat.
+      companion.move(dt,offset(lead,-1.7,-1.35));
+    } else {
+      driver(dt);
+      const approaching=(phase==='exit' || phase==='greet') && !kuba.body.exiting && !kuba.body.doorAnim;
+      kuba.update(dt,approaching);
+    }
     if (phase==='keys' || phase==='tag' || phase==='service') return collect();
     if (phase==='board') {
       if (!driving) return direct();
@@ -256,7 +266,7 @@ export function mount(ctx,mission) {
     if (cut || phase==='greet') storyCars.camReset();
     keys?.dispose();
     second?.dispose();
-    kuba?.dispose();
+    if (!companion) kuba?.dispose();
     remove(lead);
     remove(car);
   }
@@ -270,8 +280,8 @@ export function mount(ctx,mission) {
       // collision passes. Only the Mazda unlocks after taking the keys.
       keys=keyring(car,'032',kindOf(car.kind).axle);
       second=keyring(lead,'033',kindOf(lead.kind).axle);
-      kuba=passenger(ctx,offset(lead,-1.7,-1.35));
-      kuba.body.heading=Math.atan2(kuba.body.pos.x-player.pos.x,kuba.body.pos.z-player.pos.z);
+      kuba=companion?.passenger ?? passenger(ctx,offset(lead,-1.7,-1.35));
+      if (!companion) kuba.body.heading=Math.atan2(kuba.body.pos.x-player.pos.x,kuba.body.pos.z-player.pos.z);
       // The welcome flow suspends the organizer's interactive scene during
       // a mission. Bring back only its cast, flags and reserved parking.
       meet=stationMeet(ctx);

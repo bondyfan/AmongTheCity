@@ -1,8 +1,8 @@
-import { makeCitizen } from '../../../../citizen.js';
-import { toWorld, FLOOR } from '../../../../traindeck.js';
-import { indoorProfile } from '../../../../indoor-light/profiles.js';
+import { passenger as createPassenger } from '../../../kuba/passenger.js';
+import { walking } from '../walk.js';
+import { toWorld, toLocal, FLOOR, DOOR_OPEN } from '../../../../traindeck.js';
 import { distance } from '../../../kuba/route.js';
-import { walkIn, platformPath, point, coords, doors, nearest, DESTINATION } from './station.js';
+import { doors, nearest, DESTINATION } from './station.js';
 
 // The player sits at +v. In the opposite bank the regular passengers only
 // take +u cushions, so the -u seat facing the player is always available.
@@ -13,111 +13,100 @@ export function pair(t,at) {
   return { f, seat, door, u:seat-1.68, v:-.66 };
 }
 
-export function companion(ctx) {
-  const person = makeCitizen({uid:'welcome-kuba'});
-  const body = person.group;
-  body.name = 'Kuba';
-  ctx.scene.add(body);
-  const pos = {x:125,z:-73.7};
-  let index = 0, stride = 0, floor = ctx.world.walkY(pos.x,pos.z);
-  body.position.set(pos.x,floor,pos.z);
-  body.rotation.y = Math.atan2(pos.x-ctx.player.pos.x,pos.z-ctx.player.pos.z);
-  let stairs, number, cushion, seated = 0, age = 0;
-  let indoors = false, aisle, step;
-  function walk(dt,to,below) {
-    const d = distance(pos,to);
-    const speed = d < .1 ? 0 : Math.min(d/dt, distance(pos,ctx.player.pos)>13 ? 3.9 : 2.45);
-    if (speed) {
-      body.rotation.y = Math.atan2(pos.x-to.x,pos.z-to.z);
-      pos.x += (to.x-pos.x)*speed*dt/d;
-      pos.z += (to.z-pos.z)*speed*dt/d;
-    } else body.rotation.y = Math.atan2(pos.x-ctx.player.pos.x,pos.z-ctx.player.pos.z);
-    const sp = ctx.world.stationPassages;
-    const bottom = sp?.nearby(pos.x,pos.z)?.bottom;
-    const limit = below && Number.isFinite(bottom) ? bottom + 1 : floor + .7;
-    floor = sp?.floor(pos.x,pos.z,limit) ?? ctx.world.walkY(pos.x,pos.z);
-    body.position.set(pos.x,floor,pos.z);
-    stride += speed*dt*1.6;
-    person.walk(stride,Math.min(1,speed/3.5),0,speed);
-    return distance(pos,to)<.18;
+// One passenger for all three legs, including a restart on the platform.
+export function companion(ctx,resume) {
+  const {player} = ctx;
+  const passenger = ctx.takeStationPassenger?.() ?? createPassenger(ctx,resume ?? {x:125,z:-73.7});
+  const actor = passenger.body;
+  const {pos,mesh:body,_cit:person} = actor;
+  const walk = walking(ctx,actor);
+  let cushion, seated = 0, age = 0, aisle, step, exit;
+  if (resume) walk.wait();
+
+  // Capture an open door in world space. If the player steps out first,
+  // the last steps still belong to Kuba after the train scene is released.
+  function leave(door) {
+    if (exit || !door) return;
+    const {f,u,inside,outside} = door;
+    const wait = toWorld(f,u-1.1,f.side*3.85);
+    exit = {inside,outside,wait,deck:f.y+FLOOR,stage:step>0 ? 1 : 0};
+    seated = 0;
+    cushion = null;
   }
-  function follow(dt,platform,train) {
-    if (cushion) {
-      // The player stepped straight back out in Pardubice.
-      cushion = null;
-      seated = 0;
-      index = walkIn.length+(stairs?.length ?? 0);
-      Object.assign(pos,(train && nearest(doors(train),ctx.player.pos)?.outside) || ctx.player.pos);
+  function alight(dt) {
+    const {inside,outside,wait,deck,stage} = exit;
+    if (stage===0) {
+      if (walk.move(dt,inside,2.35,deck)) exit.stage++;
+    } else if (stage===1) {
+      const floor = walk.floor(outside);
+      const blend = Math.min(1,distance(pos,outside)/2);
+      if (walk.move(dt,outside,2.35,floor+(deck-floor)*blend)) exit.stage++;
+    } else if (walk.move(dt,wait)) exit.stage = 3;
+  }
+  function follow(dt,goal) {
+    if (exit) {
+      if (exit.stage<3 || distance(player.pos,exit.outside)<1.45) {
+        alight(dt);
+        return false;
+      }
+      exit = null;
     }
-    if (index < walkIn.length) {
-      if (walk(dt,walkIn[index],false) && (index < walkIn.length-1 || platform)) index++;
-      return;
-    }
-    if (!platform) return;
-    if (platform.n !== number) {
-      number = platform.n;
-      stairs = platformPath(number);
-      const {u,v} = coords(stairs.at(-1));
-      stairs.push(point(u,v-3.5));
-    }
-    const step = index-walkIn.length;
-    if (step < stairs.length) {
-      if (walk(dt,stairs[step],step === 2)) index++;
-      return;
-    }
-    const landing = stairs.at(-1), {u,v} = coords(landing);
-    const door = train && nearest(doors(train),landing);
-    const wait = door ? toWorld(door.f,door.u-1.2,door.f.side*4.05) : point(u+1.6,v);
-    walk(dt,wait,false);
+    return walk.follow(dt,goal);
   }
 
   // Walk in the coach's frame. Forward motion and the change of side
   // between the two stations don't drag a passenger down the aisle.
   function ride(dt,seat) {
-    if (!indoors) {
-      indoorProfile(body,'hall-person');
-      indoors = true;
-    }
-    if (!cushion) {
-      cushion = seat;
-      step = 2.95;
-      aisle = seat.door;
-    }
-    const { f,u,v } = cushion;
     const train = ctx.trains.riding;
     const leaving = train.stopName === DESTINATION && train.halted;
-    const door = leaving && !f.enabled?.[f.spec.doors.indexOf(cushion.door)]
-      ? f.spec.doors.find((_,i)=>f.enabled?.[i]) : cushion.door;
+    if (exit && leaving) return alight(dt);
+    // The WebGPU pass resolves the light from the moving deck at his feet.
+    // A fixed hall profile would also follow him onto the platform.
+    if (!cushion) {
+      exit = null;
+      cushion = seat;
+      const at = toLocal(seat.f,pos.x,pos.z);
+      step = Math.max(0,at.v*seat.f.side);
+      aisle = at.u;
+      walk.wait();
+    }
+    const { f,u,v,door } = cushion;
     age += dt;
-    if (leaving) seated = Math.max(0,seated-dt*1.25);
-    if (!seated && (leaving && door != null || !leaving && (step>0 || aisle!==u))) {
+    if (leaving) {
+      seated = Math.max(0,seated-dt*1.25);
+      if (!seated && train.closed<DOOR_OPEN) {
+        leave(nearest(doors(train),player.pos));
+        if (exit) return alight(dt);
+      }
+    } else if (step>0 || aisle!==u) {
       const old = toWorld(f,aisle,step*f.side);
       const move = dt*2.35;
-      if (!leaving && step>0) step = Math.max(0,step-move);
-      else if (leaving && aisle===door) {
-        if (train.closed<.2) step = Math.min(3.65,step+move);
-      } else {
-        const goal = leaving ? door : u;
+      if (step>0 && aisle===door) step = Math.max(0,step-move);
+      else {
+        const goal = step>0 ? door : u;
         aisle = Math.abs(goal-aisle)<=move ? goal : aisle+Math.sign(goal-aisle)*move;
       }
       const p = toWorld(f,aisle,step*f.side);
       const d = distance(p,old);
-      body.position.set(p.x,f.y+FLOOR-Math.min(.7,Math.max(0,step-1.25)*.56),p.z);
-      if (d) body.rotation.y = Math.atan2(old.x-p.x,old.z-p.z);
-      stride += d*1.6;
-      person.walk(stride,d ? .67 : 0,0,d ? 2.35 : 0);
+      actor.y = f.y+FLOOR-Math.min(.7,Math.max(0,step-1.25)*.56);
+      Object.assign(pos,p);
+      body.position.set(p.x,actor.y,p.z);
+      if (d) body.rotation.y = actor.heading = Math.atan2(old.x-p.x,old.z-p.z);
+      actor.walkT += d*1.6;
+      person.walk(actor.walkT,d ? .67 : 0,0,d ? 2.35 : 0);
       return;
-    }
-    if (!leaving) seated = Math.min(1,seated+dt*1.1);
+    } else seated = Math.min(1,seated+dt*1.1);
     const k = seated*seated*(3-2*seated);
     const p = toWorld(f,u,v*k);
-    body.position.set(p.x,f.y+FLOOR-.425*k,p.z);
-    body.rotation.y = Math.atan2(-f.c,-f.s) - .38*k;
+    Object.assign(pos,p);
+    actor.y = f.y+FLOOR-.425*k;
+    body.position.set(p.x,actor.y,p.z);
+    body.rotation.y = actor.heading = Math.atan2(-f.c,-f.s) - .38*k;
     person.sitPose(k,0);
     if (person.parts?.head) {
       person.parts.head.rotation.y = k*(-.23+.085*Math.sin(age*.8));
       person.parts.head.rotation.x = k*.04*Math.sin(age*2.7);
     }
   }
-  return {follow,ride,dispose:()=>person.dispose()};
+  return {passenger,follow,ride,leave,move:walk.move,dispose:()=>passenger.dispose()};
 }

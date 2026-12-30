@@ -75,7 +75,7 @@ export function campaignCard(ctx, trip) {
     if (!trip?.begin()) ctx.hint('Zavolej Kubovi na ulici nebo za volantem');
   }
   return {
-    stage, action, organizer, reboard, replaying,
+    stage, action, organizer, reboard, waitingInCar:!!trip?.waitingInCar, replaying,
     won: next.won, paid: !!kuba.paid,
     cancel: ctx.phase === 'kuba' || replaying ? () => {
       ctx.phone.close();

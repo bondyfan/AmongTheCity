@@ -7,6 +7,7 @@ import { mudWGSL } from '../mud-surface.js';
 import { tankPaint } from './tank-paint.js';
 import { roomFields, roomLight } from './room-light.js';
 import { venueShader, venueVertex } from './venue-shader.js';
+import { TRAIN_BODY, trainShader } from './train-light.js';
 import { windowShader } from './window-pass.js';
 import { passageShader } from './passage.js';
 import { wetlandWGSL } from '../water/wetland-light.js';
@@ -638,6 +639,7 @@ override alphaTest:bool = false;
 override blended:bool = false;`}
 ${roomLight}
 ${mudWGSL}
+${trainShader}
 ${venueShader}
 ${exhaustShader}
 override surfaceKind:f32 = -1.;
@@ -1338,6 +1340,9 @@ fn shade(v:Varying, front:bool) -> vec4f {
   if (frame.flatOrigin.w>0. && (kind==0. || kind==7. || kind==GARMENT || kind==HELD_WEAPON)) { rgb=flatShade(v.position,n,base,rgb); }
   if (frame.liftLamp.w>0.) { rgb+=liftFill(v.position,n,base); }
   rgb=underRoof(v.position,rgb);
+  if (kind==${TRAIN_BODY}.) {
+    rgb=coachColour(u32(item.uv.z),v.position,n,base,rgb,false);
+  }
   if (!blended && night>.33 && patrol.lamps[0].source.w>0.) { rgb+=patrolMist(-eye,distance); }
   // The roof removes outdoor irradiance. A lamp inside that room does
   // not shine through the roof, and follows the camera's adapted iris.

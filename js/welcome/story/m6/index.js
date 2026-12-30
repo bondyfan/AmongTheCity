@@ -261,7 +261,7 @@ export function mount(ctx, mission) {
     if (bmw.damage>=1 || bmw.gone || bmw.sinking || !bmw.mesh.parent) return fail('BMW už do servisu nedojede.');
     if (ctx.vitals?.down?.()) return fail('Nedostal ses do servisu.');
     dawn?.tick(dt);
-    if (phase!=='meet' && phase!=='service' && distance(player.pos,bmw)>95 && game.car!==bmw)
+    if (game.car!==bmw && distance(game.car ?? player.pos,bmw)>95)
       return fail('Nechal jsi Terezino BMW za sebou.');
     speech.update();
     trunk.update(dt,tail.car);
@@ -284,6 +284,10 @@ export function mount(ctx, mission) {
     } else if (phase==='escape') escape();
     else if (phase==='service') {
       if (!arrived(bmw)) { phase='escape'; return; }
+      if (game.car!==bmw && distance(game.car ?? player.pos,bmw)>=12) {
+        target(bmw,'Terezino BMW');
+        return mission.hint('Vrať se k BMW u dílny. Kuba je na cestě.');
+      }
       if (!player.inCar && !game.car && !player.doorAnim && distance(player.pos,bmw)<12 && speech.idle) {
         ended=true;
         mission.complete();

@@ -40,6 +40,11 @@ export function installRide(Trains) {
      */
     get deck() {
       return (this._deck ??= {
+        passengerLight: (x, z) => {
+          const t = this.riding;
+          const at = t && locate(t.frames, x, z);
+          return at && t.cars?.[at.i]?.coach?.model?.passengerLight;
+        },
         inside: (x, z, y) => {
           const t = this.riding;
           if (!t || this.locked || !near(t, x, z)) return false;
