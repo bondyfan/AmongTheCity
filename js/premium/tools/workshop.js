@@ -122,7 +122,7 @@ export function mount(body,model,busy,showGear) {
 
   function update(note = '') {
     if (disposed) return;
-    const { active, ready, checkoutAvailable } = premiumStatus();
+    const { active, ready } = premiumStatus();
     looks.setAttribute('aria-pressed',String(!diagnostic));
     stats.setAttribute('aria-pressed',String(diagnostic));
     badge.textContent = active ? 'Premium' : 'Náhled Premium';
@@ -139,7 +139,8 @@ export function mount(body,model,busy,showGear) {
     action.disabled = !info || (!missing && (!info.readable || (locked && !ready) || (!diagnostic && wearing)));
     message.textContent = note || (!info ? 'Dílna není pro tento profil dostupná.' : !info.readable ? storageError :
       missing ? 'Nejdřív si nástroj pořiď u Romana.' :
-      locked ? (!ready ? 'Premium teď nelze ověřit.' : checkoutAvailable ? 'Premium je v testování.' : 'Premium se připravuje.') :
+      locked && !ready ? 'Premium teď nelze ověřit.' :
+      locked ? (diagnostic ? 'Diagnostiku výbavy odemkneš s Premium.' : 'Vlastní vzhled nářadí uložíš s Premium.') :
       'Nasazeno · ' + finish(info.current).name);
     history.replaceChildren();
     if (diagnostic) {

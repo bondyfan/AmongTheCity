@@ -159,6 +159,14 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
     // Account API uses a local fixture. No external URL can be opened.
     await click(entry);
     await dialog.waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /připravujeme/iu);
+    await click(dialog.getByRole('button',{name:'Zaplatit'}));
+    assert.match(await dialog.locator('.premium-status').textContent(), /Platby připravujeme/);
+    await click(back);
+    await closed();
+    await click(entry);
+    await dialog.waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /připravujeme/iu);
     const refresh = () => page.evaluate(async () =>
       (await import('/js/premium/access.js')).bindPremiumAccount('pricing-test', true));
     status = {active:false, checkoutAvailable:true};

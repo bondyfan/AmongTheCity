@@ -165,7 +165,7 @@ export function clubScreen({ ctx, session, motion, rooms, valid, available, canD
 
   function openRooms() {
     if (ctx.isBusy()) return 'Světy otevři ve volné hře.';
-    if (rooms.openRooms() === false) return 'Soukromé světy se připravují.';
+    if (rooms.openRooms() === false) return 'Soukromé světy teď nelze otevřít.';
   }
 
   function home(status, room) {

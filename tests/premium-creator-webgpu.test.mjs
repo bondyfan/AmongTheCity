@@ -175,7 +175,9 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   await click('Nová postava');
   await page.locator('.fp-name input').fill('Jana Testovací');
   await click('Vybrat vzhled');
-  assert.match(await page.locator('.atc-cr-access').innerText(),/Premium/);
+  const intro=await page.locator('.atc-cr-access').innerText();
+  assert.match(intro,/Vlastní úpravy uložíš s Premium\./);
+  assert.doesNotMatch(intro,/připravujeme/iu);
   await view(390,844);
   await button('Žena').tap();
   await button('Gwen').tap();

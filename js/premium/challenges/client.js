@@ -30,7 +30,7 @@ export function challengeClient(signal, send = fetch) {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', abort);
     }
-    throw Error(messages[status] || 'Server výzev je v přípravě nebo není dostupný.');
+    throw Error(messages[status] || 'Server výzev teď není dostupný.');
   }
   async function share(action, data) {
     const result = await post(action, data);

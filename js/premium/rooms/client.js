@@ -11,7 +11,7 @@ const errors = {
   region: 'Nejdřív se přesuň do regionu hostitele.',
   busy: 'Nejdřív dokonči současnou aktivitu.',
   login: 'Přihlas se v nabídce Účet.',
-  offline: 'Soukromé světy se připravují. Testovací server není dostupný.',
+  offline: 'K serveru soukromých světů se teď nelze připojit.',
   account: 'Ověř přihlášení a zavři Světy v ostatních kartách.',
   lost: 'Spojení se světem skončilo. Pokračuješ ve volné hře.',
   public: 'Soukromý svět otevřeš ve volné hře mimo veřejný server.',

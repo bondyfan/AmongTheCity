@@ -87,9 +87,8 @@ export function creatorFields(box, initial, stage, changed, controls) {
     if (premium) return go.removeAttribute('aria-describedby');
     go.setAttribute('aria-describedby',message.id);
     const intro = free.length===8 ? '8 předvoleb zdarma.' : 'Načteno '+free.length+' z 8 předvoleb.';
-    const saving = status.checkoutAvailable ? 'Úpravy uložíš s Premium.' : 'Uložení úprav s Premium připravujeme.';
     const text = step===0
-      ? intro+' Obličej a tělo si můžeš upravit na zkoušku. '+saving
+      ? intro+' Obličej a tělo si můžeš upravit na zkoušku. Vlastní úpravy uložíš s Premium.'
       : skip ? 'Ponecháš si zvolený vzhled bez dalších úprav.'
       : locked ? 'Náhled · Vlastní úpravy uložíš s Premium.'
       : saved === value ? 'Uložený vzhled ti zůstává. Další úpravy uložíš s Premium.'

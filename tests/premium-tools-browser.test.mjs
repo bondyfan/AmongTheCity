@@ -121,6 +121,7 @@ test('Roman, workshop, door puzzle and diagnostic history in one WebGPU page',
       await tap('Laguna');
       await tap('Pruhy');
       await check('free');
+      assert.match(await page.locator('.tw-footer').innerText(),/Vlastní vzhled nářadí uložíš s Premium\./);
       await tap('O Premium');
       await page.locator('.atc-offer[open]').waitFor();
       await page.keyboard.press('Escape');
@@ -163,6 +164,7 @@ test('Roman, workshop, door puzzle and diagnostic history in one WebGPU page',
       await tap('Nasadit');
       await tap('Diagnostika');
       assert.equal(await page.locator('.tw-report').count(),0);
+      assert.match(await page.locator('.tw-footer').innerText(),/Diagnostiku výbavy odemkneš s Premium\./);
       active = true;
       await page.evaluate(() => fx.access.refreshPremium());
       assert.equal(await page.locator('.tw-report tbody tr').count(),5);
