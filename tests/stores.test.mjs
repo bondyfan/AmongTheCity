@@ -76,9 +76,9 @@ test('the chains are recognised by name, and only a store that stands alone is r
   assert.ok(!standalone({ ...box, h: 19.8 }, chainOfName('Lidl')), 'a six-storey block is not a shed');
   assert.ok(!standalone({ ...box, o: [[0, 0], [10, 0], [10, 10], [0, 10]] }, chainOfName('Lidl')), 'a hundred square metres is a kiosk');
   assert.ok(!standalone({ ...box, u: 'fast_food' }, chainOfName('Lidl')));
-  // Pardubice as shipped: the Lidl, both McDonald's, the Albert, the Kaufland and the Globus of tile -1_-1
+  // The actual chain halls of Pardubice, including the DIY store.
   const ids = storesOf('-1_-1').map((s) => s.chain.id).sort();
-  assert.deepEqual(ids, ['albert', 'globus', 'kaufland', 'lidl', 'mcdonalds', 'mcdonalds']);
+  assert.deepEqual(ids, ['albert', 'globus', 'kaufland', 'lidl', 'mcdonalds', 'mcdonalds', 'unihobby']);
   assert.ok(PRG.length >= 10, `only ${PRG.length} standalone stores found in central Prague`);
   // the Lidl in an office block on Wenceslas Square is a tenant, not a hall
   const wenceslas = tile('-20_-2').buildings.find((b) => b.n === 'Lidl' && (b.h ?? 0) > 15);
@@ -298,7 +298,7 @@ test("the McDonald's by Pardubice station has its drive-through where the map ha
 // ---- inside ----------------------------------------------------------------------
 test('a supermarket is laid out inside its own walls, with tills, aisles and a way through', () => {
   for (const { f, site, chain } of ALL) {
-    if (chain.kind === 'fast') continue;
+    if (chain.kind !== 'market' && chain.kind !== 'hyper') continue;
     const L = marketLayout(site), { W, D } = L.room, r = shopRect(site);
     assert.ok(W > 8 && D > 8, `${f.n}: a ${W.toFixed(0)} x ${D.toFixed(0)} m room`);
     for (const [u, v] of [[r.u0, r.v0], [r.u1, r.v0], [r.u1, r.v1], [r.u0, r.v1]]) {
@@ -347,7 +347,7 @@ test('a restaurant has a counter, kiosks and chairs to sit on, inside its walls'
 });
 
 test('the people in a shop are a function of the store, the slot and the clock, and nothing else', () => {
-  for (const { f, site, chain } of ALL.slice(0, 14)) {
+  for (const { f, site, chain } of ALL.filter(s => s.chain.kind !== 'hobby').slice(0, 14)) {
     const L = chain.kind === 'fast' ? eatLayout(site) : marketLayout(site), plan = chain.kind === 'fast' ? S.fastPlan : S.marketPlan;
     const P = S.periodOf(L), n = S.slotCount(L), { W, D } = L.room;
     assert.ok(n >= 2 && n <= 12);

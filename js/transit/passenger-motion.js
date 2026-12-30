@@ -3,14 +3,13 @@ import { PLAYER_SCALE } from '../config.js';
 import { hash32, rnd01 } from '../crowdsites.js';
 import { pickOutfit } from '../wardrobe.js';
 import { ARCH_SALT, archetypeAt } from '../people.js';
-import { doorsOf } from '../transitbody.js';
+import { doorsOf, BUS_FLOOR as FLOOR } from '../transitbody.js';
 import { distance, door, onward } from './platform.js';
 
 // Low floor seats in saloon.js, leaving the two display passengers and the
 // driver's cabin alone. No entry in car.seats or the player's ride system.
 export const places=[[.819,-1.56],[.819,1.19],[-.819,.19],[-.819,-.63],[-.819,-1.56],[-.819,2.27]];
 const smooth=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
-const FLOOR=.48;
 
 export function passenger(peds,ticket,place,now) {
   const pid=ticket.pid;
@@ -87,14 +86,16 @@ export function walk(p,peds,to,speed,dt,threshold=null) {
   if (threshold) {
     const {at,car}=threshold;
     const out=(p.x-at.x)*at.dx+(p.z-at.z)*at.dz;
+    p.mesh.userData.transitDeck=out<.58;
     y+=smooth((.58-out)/.9)*(car.y+FLOOR-y);
-  }
+  } else p.mesh.userData.transitDeck=false;
   p.mesh.position.set(p.x,y,p.z);
   return step>=d;
 }
 
 export function board(p,car,seat,alreadySeated=false) {
   p.state='ride';
+  p.mesh.userData.transitDeck=true;
   p.seat=seat;
   p.place=p.outside=null;
   p.heading-=car.heading;
@@ -160,6 +161,7 @@ export function alight(p,peds,car,target) {
 
 export function leave(p,peds,now) {
   p.state='leave';
+  p.mesh.userData.transitDeck=false;
   p.since=now;
   p.place=p.outside=p.threshold=null;
   p.to=onward(peds,p);

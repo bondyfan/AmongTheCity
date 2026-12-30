@@ -1,5 +1,3 @@
-import { allowedChoice, starterLook } from './premium/creator/model.js';
-import { hasPremium } from './premium/access.js';
 import { nativeDisplay } from './render-host.js';
 import { el, makePanel } from './panel.js';
 import { account, onAccountChange } from './account.js';
@@ -7,10 +5,14 @@ import { baseId } from './identity.js';
 import { fmtPlayed } from './savegame.js';
 import { kc } from './prices.js';
 import { regionId } from './regions.js';
-import { freeChoice, freeProfiles } from './free-profiles.js';
+import { soloKey } from './account-saves.js';
+import { NAME_LIMIT, characterName } from './free-slots.js';
+import { createFreeCharacter, freeChoice, freeProfiles, nameFreeProfile } from './free-profiles.js';
 import { preparePardubice } from './free-preload.js';
 import { loading } from './loading/screen.js';
-import { creatorLook, defaultLook, missingModel, newPlayerLook, validLook } from './characters/appearance.js';
+import { creatorLook, decodeLook, defaultLook, missingModel, validLook } from './characters/appearance.js';
+import { allowedChoice, starterLook } from './premium/creator/model.js';
+import { hasPremium } from './premium/access.js';
 
 const button = (label, click, cls = '') => {
   const b = el('button', cls, label);
@@ -21,13 +23,14 @@ const button = (label, click, cls = '') => {
 
 export function chooseFreeCharacter() {
   return new Promise(resolve => {
+    const scope = soloKey('');
     const {profiles,blocked} = freeProfiles();
     const owner = account()?.uid, person = account()?.character;
     const cz = regionId() === 'cz';
     if (!cz && !profiles.some(p => p.resume)) return resolve({redirect:true});
-    let selected = profiles[0], code, zoom, portrait, editor, result, timer, timeout;
+    let selected = profiles[0], code, zoom, portrait, result, timer, timeout, editor;
     const stopWarm = preparePardubice();
-    const panel = makePanel({ title:'Tvoje postava', onClose() {
+    const panel = makePanel({ title:'Moje postavy', onClose() {
       finishLoading();
       editor?.dispose();
       portrait?.dispose();
@@ -42,7 +45,7 @@ export function chooseFreeCharacter() {
       if (account()?.uid !== owner) panel.close();
     });
     panel.root.classList.add('fp');
-    panel.card.setAttribute('aria-label','Tvoje postava');
+    panel.card.setAttribute('aria-label','Moje postavy');
     panel.sub.textContent = owner ? 'Přihlášený hráč' : 'Host';
     panel.card.addEventListener('keydown', e => {
       if (e.key !== 'Escape') e.stopPropagation();
@@ -106,144 +109,219 @@ export function chooseFreeCharacter() {
       const view = button('Detail tváře',() => preview(code,!zoom),'fp-view');
       canvas.setAttribute('aria-label','Náhled postavy');
       stage.append(canvas,hint,view);
-      let detail='face';
+      const caption = el('strong','fp-caption');
+      stage.append(caption);
+      let detail='face', worn=0;
       function preview(next,closeup=zoom) {
         code = next;
         zoom = closeup;
         view.textContent = zoom ? 'Celá postava' : detail==='torso' ? 'Detail těla' : 'Detail tváře';
-        portrait.setLook(code);
+        portrait.setLook(worn ? {...decodeLook(code),worn} : code);
         portrait.focus(zoom ? detail : 'body');
       }
       portrait = makeStage(canvas);
-
-      const form = el('div','fp-form'), tabs = el('div','fp-tabs'), details = el('div','fp-details');
-      const actions = el('div','fp-actions');
-      const contents = el('div','fp-scroll');
-      const noRoster = el('p','fp-status','Nové postavy se nepodařilo načíst.');
-      noRoster.setAttribute('role','status');
+      const form = el('div','fp-form'), contents = el('div','fp-scroll'), actions = el('div','fp-actions');
       form.append(contents,actions);
       panel.body.replaceChildren(stage,form);
-      let draft;
-      const spare = profiles.find(p => !p.existing);
-      const available = profiles.filter(p => p.existing || p === spare);
-      const labels = p => !p.existing ? 'Nová postava' : p.local ? 'Moje postava' : 'Původní postava';
-      function choose(p) {
+      const source = local => local || !owner ? (nativeDisplay ? 'Na tomto počítači' : 'V tomto prohlížeči') : 'Na účtu';
+      const active = () => panel.isOpen && soloKey('') === scope && account()?.uid === owner;
+      function redirect() { result = {redirect:true}; panel.close(); }
+      function heading(title) {
         editor?.dispose();
-        editor = null;
-        if (!selected.existing) draft = creatorLook(code);
-        selected = p;
-        tabs.hidden=details.hidden=false;
-        contents.replaceChildren(tabs,details);
-        for (const [i,b] of tabs.querySelectorAll('button').entries()) b.setAttribute('aria-pressed',String(available[i] === p));
-        const source = p.local || !owner ? (nativeDisplay ? 'Na tomto počítači' : 'V tomto prohlížeči') : 'Na účtu';
-        details.replaceChildren(el('p','',p.saved ? source : source+' · Pardubice'));
-        if (p.saved) {
-          const stats = el('dl','fp-stats');
-          for (const [label,value] of [['Odehráno',fmtPlayed(p.state.played)],['Herní peníze',kc(p.state.money)]]) {
-            const stat = el('div');
-            stat.append(el('dt','',label),el('dd','',value));
-            stats.append(stat);
+        editor=null;
+        panel.setTitle(title);
+        panel.card.setAttribute('aria-label',title);
+        detail='face';
+        contents.replaceChildren();
+        contents.scrollTop=0;
+        actions.replaceChildren();
+      }
+      function rules(checked, change) {
+        const label = el('label','fp-rules');
+        const check = el('input');
+        check.type = 'checkbox';
+        check.checked = checked;
+        check.onchange = () => change(check.checked);
+        label.append(check,'Realistická pravidla');
+        contents.append(label);
+        return label;
+      }
+      function nameField(title,submit,value='') {
+        const label = el('label','fp-name','Jméno postavy');
+        const input = el('input');
+        Object.assign(input,{type:'text',required:true,autocomplete:'off',maxLength:NAME_LIMIT,value});
+        input.spellcheck=false;
+        input.setAttribute('aria-label','Jméno postavy');
+        label.append(input);
+        const note = el('p','fp-warning');
+        note.setAttribute('role','status');
+        const go = button(title,() => {
+          if (!active()) return;
+          const name = characterName(input.value);
+          if (!name) {
+            input.setAttribute('aria-invalid','true');
+            note.textContent='Začni písmenem nebo číslicí. Můžeš použít i mezery, tečky, pomlčky a apostrofy.';
+            input.focus();
+            return;
           }
-          details.append(stats);
-        }
-        if (blocked) details.append(el('p','','Další uloženou hru nelze načíst. Její data zůstanou zachovaná.'));
-        const relaxedSlot = !p.existing && p.local && profiles.find(other => !other.local && !other.existing);
-        const usable = value => allowedChoice(value,null,hasPremium()) ? value : null;
-        const fromAccount = usable(person?.look);
-        const fresh = usable(draft) || usable(p.code) || fromAccount || starterLook(baseId(),hasPremium());
-        if (!p.existing && !fresh) {
-          // A previous save may still be playable. Keep its tab available,
-          // but never leave its preview or start action on the new slot.
-          code = '';
-          stage.replaceChildren(noRoster);
-          const retry = button('Zkusit znovu',async () => {
-            retry.disabled = true;
-            retry.textContent = 'Načítám postavy…';
-            try { await retryPeople(); } catch { /* The same slot stays available for retry. */ }
-            if (retry.isConnected) choose(p);
-          },'fp-go');
-          actions.replaceChildren(retry);
-          contents.scrollTop = 0;
+          submit(name,note);
+        },'fp-go');
+        input.oninput=() => { input.removeAttribute('aria-invalid'); note.textContent=''; };
+        input.onkeydown=e => { if (!e.isComposing && e.key==='Enter') { e.preventDefault(); go.click(); } };
+        contents.append(label,note);
+        actions.append(go);
+        return input;
+      }
+      function newButton() {
+        const b=button('Nová postava',() => cz ? begin() : redirect(),'fp-new fp-link');
+        b.setAttribute('aria-label','Nová postava');
+        return b;
+      }
+      function roster(p=selected) {
+        heading('Moje postavy');
+        selected=p;
+        worn=0;
+        caption.textContent=p?.name || '';
+        if (blocked) contents.append(el('p','fp-warning','Některou uloženou hru nelze načíst. Její data zůstanou zachovaná.'));
+        if (!p) {
+          preview(starterLook(baseId(),hasPremium()) || defaultLook(baseId()),false);
+          contents.append(el('h3','fp-empty','Začni v Pardubicích'),
+            el('p','fp-details','Zvol si jméno a vzhled své první postavy. Každá další bude mít vlastní uloženou hru.'));
+          const create=newButton();
+          create.className='fp-go fp-new';
+          actions.append(create);
           return;
         }
-        if (noRoster.isConnected) stage.replaceChildren(canvas,hint,view);
-        let change;
-        if (p.existing) {
-          const missing = missingModel(p.code);
-          if (missing) details.append(el('p','','Původní model se nenačetl. Dočasně použijeme náhradní vzhled.'));
-          preview(validLook(p.code) || (!missing && validLook(person?.look)) || newPlayerLook(baseId()) || defaultLook(baseId()),false);
-        } else {
-          const fields = el('div','fp-fields');
-          contents.append(fields);
-          change = value => {
-            const dice=button('Náhodná postava',null,'fp-random');
-            const back=button('Zpět',null,'fp-back');
-            const go=button('Začít v Pardubicích',null,'fp-go');
-            actions.replaceChildren(back,dice,go);
-            editor?.dispose();
-            editor = creatorFields(fields,value,portrait,preview,{compact:true,go,back,dice,source:'creator/free',
-              onStep(step) {
-                detail=step===2 ? 'torso' : 'face';
-                tabs.hidden=step!==0 || available.length===1;
-                details.hidden=step!==0;
-                const rules=contents.querySelector('.fp-rules');
-                if (rules) rules.hidden=step!==2;
-              },
-              finish:value => { code = value; start('start'); }});
-          };
-          if (fromAccount) details.append(button('Použít vzhled z účtu', () => change(fromAccount),'fp-link'));
-          const other = usable(relaxedSlot?.code);
-          if (other && other !== fromAccount) details.append(button('Použít uložený vzhled', () => change(other),'fp-link'));
+        const tabs = el('div','fp-tabs');
+        tabs.setAttribute('role','group');
+        tabs.setAttribute('aria-label','Uložené postavy');
+        for (const row of profiles) {
+          const label=row.name || 'Bez jména';
+          const b=button('',() => {
+            if (row===p) return;
+            const y=contents.scrollTop;
+            roster(row);
+            contents.scrollTop=row.name ? y : 0;
+            contents.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+          },'fp-profile');
+          b.setAttribute('aria-pressed',String(row===p));
+          b.setAttribute('aria-label',label);
+          b.append(el('strong','',label),el('span','',row.place),
+            el('small','',kc(row.state.money)+' · '+fmtPlayed(row.state.played)));
+          tabs.append(b);
         }
-        let realistic = true;
-        if (!p.local || relaxedSlot) {
-          const label = el('label','fp-rules');
-          const check = el('input');
-          check.type = 'checkbox';
-          check.checked = true;
-          check.onchange = () => {
-            realistic = check.checked;
-            if (owner && relaxedSlot) details.firstChild.textContent = (realistic ? source : 'Na účtu') + ' · Pardubice';
-          };
-          label.append(check,'Realistická pravidla');
-          contents.append(label);
+        contents.append(tabs);
+        const details=el('div','fp-details');
+        details.append(el('p','',source(p.local)));
+        const missing=missingModel(p.code);
+        if (missing) details.append(el('p','','Původní model se nenačetl. Dočasně použijeme náhradní vzhled.'));
+        contents.append(details);
+        let realistic=p.realistic;
+        function showLook() {
+          worn=p.state.wardrobe[realistic ? 'paid' : 'free'].worn;
+          preview(validLook(p.code) || defaultLook(baseId()),false);
         }
-        if (cz && p.saved) contents.append(button('Přehrát filmový úvod',() => start('replay'),'fp-link'));
+        showLook();
+        if (!p.name) {
+          details.append(el('p','','Pojmenuj postavu. Vzhled i postup zůstanou zachované.'));
+          const input=nameField('Uložit jméno',(name,note) => {
+            const saved=nameFreeProfile(p,name);
+            if (!saved) {
+              note.textContent='Jméno se nepodařilo uložit. Zkontroluj volné místo a otevři výběr znovu.';
+              return;
+            }
+            profiles[profiles.indexOf(p)]=saved;
+            roster(saved);
+            actions.firstChild.focus();
+          });
+          actions.append(newButton());
+          if (tabs.scrollHeight>contents.clientHeight/2) contents.prepend(input.parentElement,input.parentElement.nextSibling);
+          return;
+        }
+        if (!p.local) rules(realistic,value => { realistic=value; showLook(); });
         function start(action) {
-          if (!panel.isOpen || account()?.uid !== owner) return;
-          if (!p.existing && !usable(code)) return;
-          const slot = !realistic && relaxedSlot ? relaxedSlot : p;
-          result = freeChoice(slot,code,action,realistic);
+          if (!active()) return;
+          result = freeChoice(p,code,action,realistic);
           if (!result) return error('Uložená hra se změnila. Zavři výběr a otevři ho znovu.');
-          // Leave the stored identity intact when only its preview is a fallback.
-          if (p.existing && missingModel(p.code) && action !== 'restart') delete result.freeLook;
+          if (missing) delete result.freeLook;
           panel.close();
         }
         function confirm() {
-          actions.replaceChildren(el('p','','Nahradíš postup a inventář vybrané postavy. Vzhled zůstane podle náhledu. Ostatní postavy a kampaň zůstanou beze změny.'),
+          if (!cz) return redirect();
+          actions.replaceChildren(el('p','','Nahradíš postup a inventář postavy „'+p.name+'“. Vzhled zůstane stejný.'),
             button('Potvrdit nový začátek',() => start('restart'),'fp-go'),
-            button('Zpět',buttons,'fp-link'));
+            button('Zpět',() => roster(p),'fp-link'));
           actions.lastChild.focus();
         }
-        function buttons() {
-          const primary = p.resume ? button('Pokračovat, kde jsem skončil',() => start('resume'),'fp-go')
-            : button('Začít v Pardubicích',() => start('start'),'fp-go');
-          actions.replaceChildren(primary);
-          if (p.resume) actions.append(button('Začít znovu v Pardubicích',confirm,'fp-link'));
-          if (!cz) {
-            const redirect = () => { result = {redirect:true}; panel.close(); };
-            actions.lastChild.onclick = redirect;
-          }
-        }
-        if (change) change(fresh);
-        else buttons();
-        contents.scrollTop = 0;
+        if (cz && p.saved) contents.append(button('Přehrát filmový úvod',() => start('replay'),'fp-link'));
+        if (p.resume && cz) contents.append(button('Začít znovu v Pardubicích',confirm,'fp-link'));
+        const primary = p.resume ? button('Pokračovat, kde jsem skončil',() => start('resume'),'fp-go')
+          : button('Začít v Pardubicích',() => cz ? start('start') : redirect(),'fp-go');
+        actions.append(primary,newButton());
       }
-      if (available.length === 1) tabs.append(el('strong','',labels(selected)));
-      else for (const p of available) tabs.append(button(labels(p),() => choose(p)));
-      choose(selected);
+
+      function begin(value='',draft) {
+        heading('Nová postava');
+        caption.textContent='';
+        worn=0;
+        const premium=hasPremium();
+        const fresh=creatorLook(draft) || (allowedChoice(person?.look,null,premium) && person.look)
+          || starterLook(baseId(),premium);
+        const back=button('Zpět',() => roster(),'fp-link');
+        if (!fresh) {
+          contents.append(el('p','fp-warning','Nové postavy se nepodařilo načíst.'));
+          const retry=button('Zkusit znovu',async () => {
+            retry.disabled=true;
+            try { await retryPeople(); } catch { /* Allow another attempt. */ }
+            if (retry.isConnected) begin(value,draft);
+          },'fp-go');
+          actions.append(retry,back);
+          return;
+        }
+        preview(fresh,false);
+        contents.append(el('p','fp-details',source(false)+' · Pardubice'));
+        const input=nameField('Vybrat vzhled',name => edit(name,fresh),value);
+        actions.append(back);
+        input.focus();
+      }
+      function edit(name,look) {
+        heading('Nová postava');
+        caption.textContent=name;
+        let realistic=true;
+        const fields=el('div','fp-fields');
+        const back=button('Zpět',null,'fp-back');
+        const dice=button('Náhodná postava',null,'fp-random');
+        const go=button('Začít v Pardubicích',null,'fp-go');
+        const status=el('p','fp-warning');
+        status.setAttribute('role','status');
+        const fromAccount=creatorLook(person?.look);
+        const copy=button('Použít vzhled z účtu',() => edit(name,fromAccount),'fp-link');
+        contents.append(fields);
+        if (fromAccount) contents.append(copy);
+        const rule=rules(true,value => { realistic=value; });
+        contents.append(status);
+        actions.append(back,dice,go);
+        editor=creatorFields(fields,look,portrait,preview,{compact:true,go,back,dice,source:'creator/free',
+          cancel:() => begin(name,code),
+          onStep(step) {
+            detail=step===2 ? 'torso' : 'face';
+            rule.hidden=step!==2;
+            copy.hidden=step!==0 || !allowedChoice(fromAccount,null,hasPremium());
+          },
+          finish(value) {
+            if (!active() || !allowedChoice(value,null,hasPremium())) return;
+            result=createFreeCharacter(name,value,realistic,scope);
+            if (!result) {
+              status.textContent='Postavu se nepodařilo uložit. Zkontroluj volné místo a zkus to znovu.';
+              status.scrollIntoView?.({block:'nearest'});
+              return;
+            }
+            panel.close();
+          }});
+        fields.querySelector('.atc-cr-step').focus({preventScroll:true});
+      }
+      roster();
     }
-    if (!selected) error('Uložené hry se nepodařilo přečíst. Původní data zůstala zachovaná.');
-    else load();
+    load();
   });
 }

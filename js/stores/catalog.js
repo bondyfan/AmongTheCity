@@ -58,7 +58,10 @@ export const DEPT_NAME = {
   frozen: 'Mražené', drug: 'Drogerie', home: 'Domácnost',
 };
 
-const BY_ID = new Map(GOODS.map((g) => [g.id, g]));
+// Registered for bag saves, deliberately outside the grocery assortment.
+export const TIE_DOWN_KIT = Object.freeze(it('tie-down-kit', 'Sada upínacích popruhů', 249, 'equipment', 0, 0, '🪢',
+  { equipment: true, description: 'K upevnění jednoho nákladu na střeše. Po odvázání ji můžeš použít znovu.' }));
+const BY_ID = new Map([...GOODS, TIE_DOWN_KIT].map((g) => [g.id, g]));
 export const goodById = (id) => BY_ID.get(id) ?? null;
 
 /** How a chain prices the list: the discounters under it, the convenience end over it. */

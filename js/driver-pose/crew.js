@@ -9,13 +9,15 @@ import { glassFor, glazing } from './glazing.js';
 import { DriverRig } from './rig.js';
 import { fleets, turnWheel } from './wheel.js';
 import { saloon } from '../transit/saloon.js';
-import { boardingDoors } from '../transit/doors.js';
+import { boardingDoors, doorsMovingOrOpen } from '../transit/doors.js';
+import { transitBody } from '../transitbody.js';
 
 const bounds = new Sphere();
 const empty = [];
 
 function occupant(car, player, state) {
   if (state.fallen || state.injured) return (state.fallen ?? state.injured).body;
+  if (car.patrolCrew) return state.driver===undefined ? car.patrolCrew.seats[0] : null;
   if (state.door || car._victim || car.driver?.dead) return;
   if (player?.inCar === car && player.seat === 0) {
     // The local rig owns both hands in first person. During a door
@@ -39,8 +41,8 @@ function create(car, driver) {
     cit.group.position.x = seatX(seat.x);
     cit.group.position.y += seat.y;
     cit.group.position.z = seat.z;
-  } else if (!cit.human || (cit.group.parent !== car.mesh.userData.body &&
-    casualties.get(car.mesh.userData.carState.body)?.body!==cit)) return;
+  } else if (!car.patrolCrew && (!cit.human || (cit.group.parent !== car.mesh.userData.body &&
+    casualties.get(car.mesh.userData.carState.body)?.body!==cit))) return;
 
   // This group is visited by the WebGPU colour pass only. It never joins
   // the simulation, the raycast hulls or the first-person camera graph.
@@ -51,9 +53,9 @@ function create(car, driver) {
   glass.finishSource = car.mesh.userData.carState.body;
   root.add(cabin,glass);
   if (own) root.add(cit.group);
-  const rig = new DriverRig(cit,seat,cabin.userData.spec);
+  const rig = cit?.human ? new DriverRig(cit,seat,cabin.userData.spec) : null;
   const index=car.mesh.userData.fleetIndex;
-  const riders=own && index!=null ? saloon(root,index) : empty;
+  const riders=own && transitBody(car) ? saloon(root,index ?? 0,car.kind) : empty;
   return { car, driver, cabin, root, rig, glass, own, riders, shown:false };
 }
 
@@ -130,23 +132,26 @@ export class StreetCrew {
         if (state.door || (f.plan && (f.detail?.time!==f.t || newPassenger)))
           prepareCasualty(f,frame,false);
       }
-      if (group.userData.lod?.far_ || d2 > (range+3)**2) continue;
+      const boarding=!!car.patrolCrew || doorsMovingOrOpen(car);
+      const reach=boarding ? 18 : range;
+      if (group.userData.lod?.far_ || d2 > (reach+3)**2) continue;
       if (!state?.body.geometry.userData.panes || !state.body.visible) continue;
       const current = this.active.get(state.body);
-      if (!current && d2>range*range) continue;
+      if (!current && d2>reach*reach) continue;
       const driver = occupant(car,player,state);
-      if (!driver) continue;
-      if (typeof driver !== 'string' && !driver.parts?.cluster?.layers.test(camera.layers)) continue;
+      if (!driver && (!car.patrolCrew || f)) continue;
+      if (!car.patrolCrew && typeof driver !== 'string' && !driver.parts?.cluster?.layers.test(camera.layers)) continue;
       if (!state.body.geometry.boundingSphere) state.body.geometry.computeBoundingSphere();
       if (!frustum.intersectsSphere(bounds.copy(state.body.geometry.boundingSphere).applyMatrix4(state.body.matrixWorld))) continue;
-      const priority = player?.inCar===car ? -1 : d2*(f ? .38 : current ? .76 : 1);
+      const priority = player?.inCar===car || player?.transitRide?.vehicle===car ? -1
+        : d2*(boarding ? .05 : f ? .38 : current ? .76 : 1);
       queue.push({car,driver,hull:state.body,priority,f});
     }
     queue.sort((a,b)=>a.priority-b.priority);
     for (let i=0; i<Math.min(limit,queue.length); i++) {
       const {car,driver,hull,f} = queue[i];
       let entry = this.active.get(hull);
-      if (entry?.driver!==driver) {
+      if (!entry || entry.driver!==driver) {
         this.drop(hull);
         entry = f ? prepareCasualty(f,frame,true) : create(car,driver);
         if (!entry) continue;
@@ -156,6 +161,13 @@ export class StreetCrew {
       entry.frame = frame;
       entry.shown = false;
       const { cabin, root, rig } = entry;
+      // The patrol can have just a passenger, or nobody seated while
+      // someone crosses the sill. Keep the panes open for the real bodies.
+      if (car.patrolCrew) {
+        const passenger=car.patrolCrew.seats[1];
+        if (driver && !f && driver.group.parent!==root) root.add(driver.group);
+        if (passenger && passenger.group.parent!==root) root.add(passenger.group);
+      }
       // Use the live cabin when a passenger looks across from inside.
       const attached = car.mesh.userData.cabin;
       cabin.visible = !attached;
@@ -163,7 +175,7 @@ export class StreetCrew {
       if (!f) {
         if (!attached) turnWheel(data,car.steer);
         const action = player?.driverAction;
-        rig.update(data.steering,frame,action?.car===car && driver===player._cit ? action : null);
+        rig?.update(data.steering,frame,action?.car===car && driver===player._cit ? action : null);
       }
       entry.openings = boardingDoors(entry);
       root.matrix.copy(car.mesh.userData.body.matrixWorld);
@@ -174,6 +186,8 @@ export class StreetCrew {
   }
 
   pack(draws, hull, g, offset, reserve) {
+    // At distance an unavailable portrait still needs a silhouette (-2).
+    if (hull.userData.patrolPassenger && draws.instances[offset+29]===-1) draws.instances[offset+29]=-2;
     const entry = this.active.get(hull);
     if (!entry || g!==hull.geometry) return packCasualty(draws,hull,offset,reserve);
     const {geo,count,spans} = glassFor(g,entry.cabin.userData.spec,entry.openings);
@@ -197,6 +211,10 @@ export class StreetCrew {
 
   drop(hull) {
     const entry = this.active.get(hull);
+    if (entry?.car.patrolCrew) {
+      for (const body of entry.car.patrolCrew.seats)
+        if (body?.group.parent===entry.root) entry.root.remove(body.group);
+    }
     if (entry?.own) {
       for (const rider of entry.riders) rider.dispose();
       stockBodies.delete(hull);

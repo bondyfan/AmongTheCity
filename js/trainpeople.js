@@ -3,6 +3,7 @@
 // live characters even when a nine-car ComfortJet occupies the platform.
 import { makeCitizen } from './citizen.js';
 import { riders, riderSeat } from './prologue-coach.js';
+import { indoorProfile } from './indoor-light/profiles.js';
 
 const SEAT_IN = 95;    // m: a train this near gets its passengers…
 const SEAT_OUT = 140;  // …and keeps them until it is this far (inside the coach's own far model)
@@ -44,6 +45,8 @@ export function trainPassengers(trains) {
       if (!next) return;
       const seat = next.seat;
       const person = makeCitizen({ uid: 'vlak-' + host.id + '-' + next.i + '-' + next.j, archetype: next.j === 2 ? 'woman' : 'man' });
+      // These passengers stay in their seats even while seen from a platform.
+      indoorProfile(person.group,'hall-person');
       person.sitPose(1, 0);
       person.group.position.set(seat.x, seat.y, seat.z);
       person.group.rotation.y = seat.yaw;

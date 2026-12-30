@@ -229,6 +229,7 @@ export const PRICE = deepFreeze({
     { kind: 'bmw', name: 'BMW řady 3', price: 88000, note: 'zadokolka, zimní jinde' },
     { kind: 'mercedes', name: 'Mercedes-Benz třídy E', price: 105000, note: 'servisní knížka' },
     { kind: 'tesla', name: 'Tesla Model 3', price: 120000, note: 'baterie na 88 %' },
+    { kind: 'ranger', name: 'Ford Ranger Wildtrak', price: 159000, note: 'Double Cab 4×4, 2.0 EcoBlue, automat' },
   ],
 
   // Dealer catalogue. A street encounter still uses the separate used list.

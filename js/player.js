@@ -394,9 +394,8 @@ export class Player {
 
     // --- heading: the camera's bearing while aiming, else eased toward the
     //     move direction, shortest way around ---
-    if (covered && !armed) {
-      this.heading = Math.atan2(this.cover.nx,this.cover.nz);
-    } else if (this.aimLock || covered) {
+    // Unarmed cover turns us during finishCoverStep below.
+    if (covered ? armed : this.aimLock) {
       // SNAPPED, not eased — the header argues this at length: an eased
       // heading and main.js's auto-follow are two controllers chasing each
       // other's output, and equality here makes the auto-follow term exactly
@@ -464,7 +463,7 @@ export class Player {
       else this.grounded = false;
     }
 
-    if (covered) finishCoverStep(this,world,dt,input,armed);
+    if (covered) finishCoverStep(this,world,dt,input,armed,camYaw);
     // --- place + animate ---
     this.mesh.position.set(this.pos.x, this.y, this.pos.z);
     this.mesh.rotation.y = this.heading;

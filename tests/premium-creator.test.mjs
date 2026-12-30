@@ -7,6 +7,10 @@ import { creatorLook, creatorOptions, decodeLook, encodeLook, loadMyLook, saveMy
   selectLookSlot, withCut } from '../js/characters/appearance.js';
 import { neutralFace } from '../js/characters/face-code.js';
 import { FREE_PRESETS, allowedChoice, freeIdentities, starterLook } from '../js/premium/creator/model.js';
+import { authorizeCharacterLook } from '../js/premium/creator/authorize.js';
+import { bindPremiumAccount, hasPremium, refreshPremium } from '../js/premium/access.js';
+import { parse, serialize } from '../js/savegame.js';
+import { freeChoice, freeProfiles } from '../js/free-profiles.js';
 
 const assets = new URL('../public/assets/',import.meta.url);
 const hg = JSON.parse(readFileSync(new URL('people/hg/manifest.json',assets))).avatars;
@@ -68,4 +72,73 @@ test('only exact unedited presets and this slot’s original are Free, including
   for (const invalid of ['',null,'not-a-look',base('m01'),'1-hg_owen-hg_gwen','6Cmissing']) {
     assert.equal(allowedChoice(invalid,invalid,true),false);
   }
+});
+
+test('profile guard uses only the authenticated entitlement and preserves renames, old looks and barber cuts', async () => {
+  const p = {uid,character:{look:styled,version:3}};
+  const change = {uid,version:3,look:edited,active:true,premium:true};
+  const calls = [];
+  let active = true;
+  const env = {PREMIUM_ACCOUNTS:{getByName(key) {
+    calls.push(key);
+    return {status:async id=>({uid:id,mode:'test',active,plan:'monthly',expiresAt:Date.now()+60000})};
+  }}};
+  for (const look of [base('hg_owen'),styled,edited,withCut(edited,'crop')]) {
+    assert.equal(await authorizeCharacterLook(env,p,{...change,look}),true);
+  }
+  assert.equal(await authorizeCharacterLook(env,{uid,character:{look:base('m01'),version:3}},
+    {...change,look:withCut(base('m01'),'wave')}),true);
+  for (const diff of [{uid:'another'},{version:2},{look:'4-unknown'},{look:base('m01')}]) {
+    assert.equal(await authorizeCharacterLook(env,p,{...change,...diff}),false);
+  }
+  assert.deepEqual(calls,[]);
+  const fresh = {...change,look:'4-frank'};
+  assert.equal(await authorizeCharacterLook(env,p,fresh),true);
+  assert.deepEqual(calls,[uid]);
+  active=false;
+  assert.equal(await authorizeCharacterLook(env,p,fresh),false);
+  assert.equal(await authorizeCharacterLook({},p,fresh),false);
+  assert.equal(await authorizeCharacterLook({},p,{...change,look:styled}),true);
+  assert.equal(await authorizeCharacterLook({}, {uid}, {look:styled}),false);
+  assert.equal(await authorizeCharacterLook({}, {uid}, {look:base('hg_vera')}),true);
+});
+
+test('expired edits remain playable with the exact code, inventory, progress and scoped slot', async t => {
+  const disk = new Map();
+  globalThis.localStorage = {get length(){return disk.size;},key:i=>[...disk.keys()][i],
+    getItem:k=>disk.get(k)??null,setItem:(k,v)=>disk.set(k,v),removeItem:k=>disk.delete(k)};
+  t.after(()=>{delete globalThis.localStorage;});
+  register(new URL('./three-alias.mjs',import.meta.url));
+  const {commitLook,myLook} = await import('../js/characters/creator.js');
+  const before = serialize({v:3,freeCharacter:{name:'Klára',realistic:true,bag:{voda:2}},
+    pos:{x:50,z:-132,h:.6},money:7854,played:401,look:styled});
+  disk.set('atc-save-free',before);
+  let active=true;
+  const fetch=globalThis.fetch;
+  globalThis.fetch=async()=>Response.json({uid,active,mode:'test',plan:'monthly',serverTime:Date.now(),expiresAt:Date.now()+60000});
+  t.after(async()=>{globalThis.fetch=fetch;await bindPremiumAccount(null);});
+  await bindPremiumAccount(uid,true);
+  selectLookSlot(false,'',key=>'A:'+key);
+  assert.equal(commitLook(styled),styled);
+  active=false;
+  await refreshPremium();
+  assert.equal(hasPremium(),false);
+  assert.equal(commitLook('4-frank'),'');
+  assert.equal(commitLook(edited),'');
+  assert.equal(myLook(),styled);
+  assert.equal(commitLook(styled),styled);
+  selectLookSlot(false,'',key=>'B:'+key);
+  assert.equal(commitLook(styled),'');
+  assert.equal(loadMyLook(),'');
+  assert.equal(commitLook(base('hg_gwen')),base('hg_gwen'));
+  selectLookSlot(false,'',key=>'A:'+key);
+  assert.equal(loadMyLook(),styled);
+  const profile=freeProfiles().profiles[0];
+  assert.equal(freeChoice(profile,base('hg_gwen'),'resume').freeLook,styled);
+  assert.equal(profile.state.money,7854);
+  assert.equal(profile.state.freeCharacter.bag.voda,2);
+  assert.deepEqual(profile.state,parse(before).state);
+  assert.equal(disk.get('atc-save-free'),before);
+  assert.deepEqual(decodeLook(profile.code).proportions,[2,-1,3,1]);
+  saveMyLook('');
 });

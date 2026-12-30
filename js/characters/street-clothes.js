@@ -1,5 +1,7 @@
 import { mix32 } from './cast.js';
 import { streetOutfit } from './hg-outfits.js';
+import { seasonalClothes } from './hg-seasons.js';
+import { hasFittedSurface } from './hg-summer.js';
 
 // Indices are shared with street-fabric.js. Keep the two existing matrices:
 // measurements, style, cut, footwear, then four fabric colours.
@@ -33,10 +35,8 @@ function tint(value, i) {
   }
 }
 
-// A fitted shell is authored for each of these adult HG rigs. The last five
-// colour slots offer activewear, leaving the other three in their usual cut.
-const fitted = new Set(['hg_dorota','hg_julie','hg_vera','hg_dana','hg_irena',
-  'hg_kamila','hg_jitka','hg_natalie','hg_adela','hg_blanka']);
+// Four of the fitted shells also have a separate, raised shorts hem.
+const raisedHem = new Set(['hg_kamila','hg_julie','hg_natalie','hg_adela']);
 // Neckline, length, jersey, binding, bottoms, side panel.
 const sports = [
   [13,7,0x3c847f,0x87b8b2,0x2d2c3c,0x4b495a],
@@ -62,14 +62,24 @@ function tailored(rows, av, outfit, i) {
   const leg = finish === 'denim' ? linear(lower).map(v => v * (1 - .09*i)) : tint(lower,i);
   cut.set([...leg,finishes.indexOf(finish)],24);
   cut.set([...linear(ink),inner ? 1 : 0],28);
-  if (i>=3 && fitted.has(av.id) && meta.kind==='adult' && meta.sex==='f' && meta.ageYears>=18) {
+  if (i>=3 && hasFittedSurface(av.id) && meta.kind==='adult' && meta.sex==='f' && meta.ageYears>=18) {
     const [neck,length,jersey,binding,pants,panel] = sports[i-3];
     const kit = new Float32Array(cut);
     kit.set([neck,length,2,0],8);
     kit.set([...linear(jersey),1,...linear(binding),1,...linear(pants),0,...linear(panel),0],16);
     // Keep the original rows usable until the matching geometry is ready.
-    cut.activewear = {url:av.activewearUrl,rows:kit};
+    cut.activewear = {url:av.activewearUrl,rows:kit,figure:av.hgFigure};
+    if (length===8 && raisedHem.has(av.id)) {
+      // Vary the team colours while retaining the two neckline options.
+      if (av.id==='hg_julie') kit.set([...linear(0xf5ebdf),1,...linear(0xc98d78),1,...linear(0x84334e),0,...linear(0xa34b61),0],16);
+      if (av.id==='hg_adela') kit.set([...linear(0x39817b),1,...linear(0x91c1b6),1,...linear(0x253945),0,...linear(0x48625e),0],16);
+      // The fitted mesh has no jacket lining. Use the spare cut slot for
+      // the matching simplified pattern at distance and during streaming.
+      kit[11]=32;
+      cut.activewear.hem=av.activewearUrl?.replace(/\.bin$/,'.shorts.bin');
+    }
   }
+  if (meta.kind==='adult' && meta.sex==='f') seasonalClothes(cut,av,outfit,i,linear);
   return cut;
 }
 

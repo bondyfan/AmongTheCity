@@ -108,6 +108,36 @@ for (const [id, seed, speed] of [
   assert.ok(samples.every(n => n > frames * .36));
 });
 
+test('street foot locks release on the bus deck for the player and other passengers', async t => {
+  const c=await actor(t,'hg_miroslav',77);
+  const scene=new T.Scene(), camera=new T.PerspectiveCamera(), mesh=c.parts.cluster;
+  const player={mesh:c.group,grounded:true}, world={interiors:{models:new Map()},antiStrike:{floor:()=>0}};
+  globalThis.__atc={scene,world,player,settings:{}};
+  t.after(()=>{delete globalThis.__atc;});
+  scene.add(c.group);
+  camera.position.set(0,1,-3);
+  camera.updateMatrixWorld(true);
+  let frame=0;
+  const soles=solesFor(c.avatar).flat();
+  function height(y) {
+    c.group.position.y=y;
+    c.standPose();
+    c.group.updateMatrixWorld(true);
+    mesh.onBeforeRender({info:{render:{frame:++frame}}},scene,camera);
+    return Math.min(...soles.map(i=>readVertex(c.avatar.geometry.attributes,mesh.skeleton.boneMatrices,i,
+      new T.Vector3()).applyMatrix4(mesh.matrixWorld).y));
+  }
+  assert.ok(Math.abs(height(0))<.05);
+  player.transitRide={};
+  assert.ok(height(.48)>.4);
+  player.transitRide=null;
+  player.mesh=null;
+  c.group.userData.transitDeck=true;
+  assert.ok(height(.48)>.4);
+  c.group.userData.transitDeck=false;
+  assert.ok(Math.abs(height(0))<.05);
+});
+
 test('WebGPU walker batches keep the foot pose, while reverse and run retain the original clip', async t => {
   const c = await actor(t, 'hg_julie', 665);
   const av = c.avatar, state = c.state;

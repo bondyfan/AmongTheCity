@@ -73,7 +73,8 @@ const dist = (x, z) => Math.sqrt(x * x + z * z);
 function cmpOpt(a, b) { return (a.w.wid - b.w.wid) || (a.i - b.i) || (a.d - b.d); }
 
 export class CycleNet {
-  constructor() {
+  constructor(ground = null) {
+    this.ground = ground;
     this.ways = new WeakMap();      // road feature -> { r, cls, wid, cum, len, n, mx, mz }
     this.nodes = new Map();         // nodeKey -> [way, vertexIndex, way, vertexIndex, ...]
     this.count = 0;                 // ways taken in
@@ -154,7 +155,7 @@ export class CycleNet {
     if (w.r.ow && d < 0) return false;            // one-way, for bicycles too
     if (w.park && w.park === -d) return false;    // parked cars at that kerb
     if (w.park2 && w.park2 === -d) return false;
-    return true;
+    return this.ground?.clearWay?.(w.r) !== false;
   }
 
   // Is vertex i of way w a place where another way meets it?

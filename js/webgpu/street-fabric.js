@@ -1,9 +1,16 @@
+import { winterFabric } from './street-winter.js';
+import { summerFabric } from './street-summer.js';
+
 // Street-only clothing. Cut codes and the two packed matrices are defined in
 // characters/street-clothes.js. Dimensions are in metres in the unposed rig.
 export const streetFabricShader = /* wgsl */ `
+${winterFabric}
+${summerFabric}
 // The atlas is in bind UVs before it is remapped to a tile for distant people.
 // Only the street pass splits the original body mask into shoe, lining and tie.
 fn streetPanel(v:Vertex, cut:vec4f, tie:f32) -> f32 {
+  // The outside face interpolates the distance to the edge in metres.
+  if (v.position.w == -12.) { return -12.-.5*v.uv.x; }
   let cell = floor(v.uv.x*8.) + 8.*floor(v.uv.y*4.);
   if (v.position.w==1. && v.position.y<.24 && (cell==11. || cell==19. || cell==24. || cell==25. || cell==26.)) { return -2.; }
   if (v.position.w==0.) {
@@ -15,9 +22,18 @@ fn streetPanel(v:Vertex, cut:vec4f, tie:f32) -> f32 {
 
 // Offsets precede skinning, including shadow poses. Never move a vertex of the
 // underlying body. The cuffs and waistband anchor to the original garment.
-fn streetPoint(v:Vertex, fit:vec4f, cut:vec4f, tie:f32) -> vec3f {
+fn streetPoint(v:Vertex, fit:vec4f, cut:vec4f, tie:f32, style:f32) -> vec3f {
   let p=v.position.xyz;
   let piece=streetPanel(v,cut,tie);
+  if (cut.x>=20.) {return coldPoint(v,fit,cut,piece,tie);}
+  if (style>=41. && style<=44. && piece==0.) {return summerSkirt(p,fit,style,cut.y==9.);}
+  if (style>=45. && style<=46. && piece== -1.) {return summerSkirt(p,fit,style,false);}
+  if (style>=47. && style<=49. && piece== -1.) {
+    let hem=1.-smoothstep(.69,.96,p.y/fit.x);
+    let lengthen=select(select(-.018,.0,style==48.),.081,style==49.);
+    let cuff=select(.005,.011,style==48.);
+    return p+vec3f(v.normal.x*cuff,-lengthen,v.normal.z*cuff)*hem;
+  }
   if (piece == -2.) {
     // Deeper rubber over the toe and heel, retaining the sole's ground plane.
     let rise=smoothstep(.018,.062,p.y)*(1.-smoothstep(.085,.14,p.y));
@@ -94,15 +110,15 @@ fn repeatHem(x:f32, pitch:f32) -> f32 {
 
 // The fitted shell replaces the original jacket and trousers. Measure the
 // seams before posing so they stay attached through a stride and LOD changes.
-fn activeFabric(p:vec3f, cut:vec4f, skin:vec3f, fit:vec4f, dye:mat4x4f, aa:f32, detail:f32) -> vec3f {
+fn activeFabric(p:vec3f, piece:f32, cut:vec4f, skin:vec3f, fit:vec4f, dye:mat4x4f, aa:f32, detail:f32, style:f32) -> vec3f {
   let x=abs(p.x);
-  if (x>.246) { return skin; }
+  if (x>.246 && piece> -11.5) { return skin; }
   let h=(p.y-fit.x)/(fit.y-fit.x);
   let rear=smoothstep(-.044,.045,p.z);
   let side=smoothstep(.096,.168,x);
   let tape=dye[1].rgb;
   let belt=.27-.035*(1.-side)*(1.-rear);
-  if (h>belt) {
+  if (h>belt && piece> -11.5) {
     let scoop=cut.x==13.;
     let rib=x/max(.15,fit.z);
     let front=mix(select(.67,.70,scoop),1.04,clamp(select(rib*2.,rib*rib*4.9,scoop),0.,1.));
@@ -110,6 +126,7 @@ fn activeFabric(p:vec3f, cut:vec4f, skin:vec3f, fit:vec4f, dye:mat4x4f, aa:f32, 
     let strap=mix(1.09,select(.70,.77,scoop),smoothstep(.59,.88,h));
     let opening=min((neck-h)*(fit.y-fit.x),(strap-rib)*fit.z);
     if (opening< -aa || h>1.08) { return skin; }
+    if (style>=51.) {return summerTop(p,h,style,dye,skin,opening,aa,detail);}
     let edge=hemBand(opening-.005,.005,aa);
     let band=1.-smoothstep(.345,.353,h);
     let seam=hemBand((h-.35)*.5,.0013,aa)*detail;
@@ -122,11 +139,54 @@ fn activeFabric(p:vec3f, cut:vec4f, skin:vec3f, fit:vec4f, dye:mat4x4f, aa:f32, 
   // A curved hem sits a little lower at the back. Both cuts have flatlock
   // piping, a high waistband and a two-tone insert around the outer thigh.
   let shorts=cut.y==8.;
+  if (shorts && cut.w==32.) {
+    let back=smoothstep(-.046,.078,p.z);
+    let arch=1.-pow(clamp(1.-(sqrt(x*x+.000144)-.012)/.133,0.,1.),2.);
+    let frontLevel=-.288+.111*smoothstep(.042,.195,x);
+    let backLevel=-.170+.151*arch-.021*smoothstep(.066,.177,x);
+    let edge=(h-mix(frontLevel,backLevel,back))*(fit.y-fit.x);
+    let free=piece< -11.5;
+    let rise=select(edge,-piece-12.,free);
+    if (dye[2].w>=3.) {
+      if (piece< -12.8) {return dye[2].rgb*.51;}
+      let denim=summerDenim(p,fit,dye[2].rgb,dye[2].w,rise,fit.x+belt*(fit.y-fit.x),aa,detail);
+      if (free) {return denim;}
+      let inset=select(.0,.010,piece== -11.);
+      let cuff=1.-smoothstep(.145,.153,p.y);
+      return mix(mix(skin,denim,smoothstep(inset-aa,inset+aa,edge)),vec3f(.7,.68,.64),cuff);
+    }
+    let outside=smoothstep(.115,.176,x);
+    let insert=outside*(1.-smoothstep(.030-aa,.030+aa,abs(p.z+.004)-.021*smoothstep(-.13,.14,h)));
+    let panel=mix(dye[2].rgb*1.35,dye[3].rgb,insert*.86);
+    let trim=mix(dye[2].rgb,tape,.65);
+    if (piece< -14.6) { return panel*.64; }
+    if (piece< -13.6) { return trim*.62; }
+    if (piece< -12.8) { return panel*.32; }
+    let yoke=.148-.062*back*(1.-smoothstep(0.,.11,x));
+    let welt=hemBand(rise-.005,.0051,aa);
+    let seam=hemBand(rise-.013,.0011,aa*.72)*detail;
+    let line=hemBand((h-yoke)*(fit.y-fit.x),.0014,aa);
+    let rib=hemBand(rise-.008,.0016,aa)*detail;
+    let crease=.057*outside*(1.-smoothstep(0.,.072,rise))*sin(243.*rise-63.*p.z)*detail;
+    var cloth=mix(panel,trim,.88*welt+.21*seam);
+    cloth*=1.+.21*rib+crease-.165*smoothstep(yoke-.003,yoke+.003,h)-.18*line;
+    cloth*=1.-.26*back*(1.-smoothstep(.0,.032,x))-.17*hemBand(x-.002,.0012,aa)*back;
+    if (free) { return cloth; }
+    // Keep an inset backing under the shell during stride and LOD changes.
+    let cuff=1.-smoothstep(.145,.153,p.y);
+    let shade=1.-.33*smoothstep(-.023,.002,edge);
+    let inset=select(.0,.010,piece== -11.);
+    return mix(mix(skin*shade,cloth,smoothstep(inset-aa,inset+aa,edge)),vec3f(.7,.68,.64),cuff);
+  }
   let hem=select(.163,p.y-(h+.31+.048*rear-.079*side)*(fit.y-fit.x),shorts);
   let rise=p.y-hem;
   if (rise< -aa) {
     let cuff=1.-smoothstep(.145,.153,p.y);
     return mix(skin,vec3f(.7,.68,.64),cuff);
+  }
+  if (shorts && dye[2].w>=3.) {
+    let denim=summerDenim(p,fit,dye[2].rgb,dye[2].w,rise,fit.x+belt*(fit.y-fit.x),aa,detail);
+    return mix(skin,denim,smoothstep(-aa,aa,rise));
   }
   let spoke=abs(p.z+.009+.022*sin(4.*h))-.021-.014*smoothstep(-.47,.02,h);
   let outside=smoothstep(.011,.05,x-fit.x*(.21-.098*p.y/fit.x));
@@ -163,10 +223,11 @@ fn summitMark(q:vec2f, cloth:vec3f, ink:vec3f, sun:vec3f, aa:f32) -> vec3f {
   let printColor=mix(cloth,motif,1.-smoothstep(.077-aa,.077+aa,d));
   return mix(printColor,ink,.88*hemBand(d-.086,.002,aa));
 }
-fn streetSample(p:vec4f, cut:vec4f, base:vec3f, fit:vec4f, dyes:mat4x4f, motif:f32, shoe:vec3f, d:f32) -> vec3f {
+fn streetSample(p:vec4f, cut:vec4f, base:vec3f, fit:vec4f, dyes:mat4x4f, motif:f32, shoe:vec4f, d:f32, style:f32) -> vec3f {
   let aa=clamp(d*.00054,.0009,.011);
   let detail=1.-smoothstep(11.,22.,d);
-  if (p.w< -4.5) { return activeFabric(p.xyz,cut,base,fit,dyes,aa,detail); }
+  if (cut.x>=20.) {return coatColour(p,fit,cut,dyes,shoe,motif,base,aa,detail);}
+  if (p.w< -4.5) { return activeFabric(p.xyz,p.w,cut,base,fit,dyes,aa,detail,style); }
   let lower=p.w<-.5;
   let light=dot(base,vec3f(.28,.57,.15));
   let referenceLuma=select(dyes[0].w,dyes[1].w,lower);
@@ -179,7 +240,7 @@ fn streetSample(p:vec4f, cut:vec4f, base:vec3f, fit:vec4f, dyes:mat4x4f, motif:f
     let leather=cut.z==0.;
     let rim=1.-smoothstep(.021,.03,p.y);
     let sole=select(vec3f(.57,.53,.45),vec3f(.021,.018,.016),leather);
-    var toe=shoe*(.59+.67*sqrt(light));
+    var toe=shoe.rgb*(.59+.67*sqrt(light));
     if (cut.z==2.) {
       let stripe=hemBand(p.z+.031+.65*p.y,.012,aa);
       toe=mix(toe,dyes[3].rgb,.78*stripe);
@@ -190,6 +251,13 @@ fn streetSample(p:vec4f, cut:vec4f, base:vec3f, fit:vec4f, dyes:mat4x4f, motif:f
   let fabric=pow(strength,.68);
   if (d>=22.) {
     return select(dyes[0].rgb,dyes[2].rgb,lower)*fabric;
+  }
+  if (style>=41. && (style<=44. || (style<=46. && lower))) {
+    return summerPrint(p.xyz,fit,style,dyes,aa,detail)*fabric;
+  }
+  if (lower && style>=47. && style<=49.) {
+    let rise=p.y-fit.x*.688;
+    return summerDenim(p.xyz,fit,dyes[2].rgb,dyes[2].w,rise,fit.x*1.103,aa,detail)*fabric;
   }
   let x=abs(p.x);
   let h=(p.y-fit.x)/(fit.y-fit.x);
@@ -285,6 +353,22 @@ fn streetSample(p:vec4f, cut:vec4f, base:vec3f, fit:vec4f, dyes:mat4x4f, motif:f
   } else if(motif==7.) {
     tint=mix(tint,poplin(vec2f(u,v+.26*p.z),tint,printColor,aa),detail);
     tint=mix(tint,trim,hemBand(y-.108,.017,aa));
+  } else if(motif==8.) {
+    let dotRow=floor(v/.047);
+    let dotUV=vec2f(repeatHem(u+.024*dotRow,.048),repeatHem(v-.0235,.047));
+    tint=mix(tint,trim,1.-smoothstep(.006-aa,.006+aa,length(dotUV)));
+  } else if(motif==9.) {
+    let pin=hemBand(repeatHem(u+.05*v,.024),.002,aa);
+    tint=mix(tint,trim,.62*pin);
+    if(front && h<.91){foldShade*=1.-.27*hemBand(x-.009,.003,aa);}
+  } else if(motif==10.) {
+    let band=repeatHem(v-.27*u,.14);
+    tint=mix(tint,trim,hemBand(band,.023,aa));
+    tint=mix(tint,printColor,hemBand(band+.034,.004,aa));
+  } else if(motif==11.) {
+    let hem=repeatHem(v+.22*abs(u),.129);
+    tint=mix(tint,trim,hemBand(hem,.018,aa));
+    tint=mix(tint,printColor,hemBand(abs(hem)-.029,.003,aa));
   }
   let top=cut.x;
   let sleeve=smoothstep(fit.z-.034,fit.z+.034,x);

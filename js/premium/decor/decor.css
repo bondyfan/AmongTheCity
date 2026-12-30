@@ -1,0 +1,68 @@
+.dc-launch,.dc-back .dc-content button,.dc-tabs button {
+  font: 600 14px/1.2 "Trebuchet MS", "Segoe UI", sans-serif;
+  color: #eef4ff;
+  background: #243248;
+  border: 1px solid #495e77;
+  border-radius: 10px;
+  min-height: 40px;
+  padding: 8px 10px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.dc-launch {
+  position: fixed;
+  z-index: 31;
+  top: max(86px,calc(env(safe-area-inset-top) + 52px));
+  right: max(18px,env(safe-area-inset-right));
+  color: #f6f0dc;
+  border-color: #bf9963;
+  background: #152131eb;
+  box-shadow: 0 3px 12px #0005;
+}
+.dc-launch kbd { font-size: 11px; margin-left: 9px; color: #efc886; }
+body[data-panel-open] .dc-launch,.dc-launch[hidden] {display:none}
+.atc-pn-back.dc-back {
+  justify-content: flex-end;
+  background: linear-gradient(90deg, transparent 10%, #07102136);
+  padding: max(8px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) 8px;
+}
+.dc-back .atc-pn { width:min(392px,100%); max-height:100%; border-color:#46566c; }
+.dc-back .atc-pn-head {padding: 10px 14px}
+.dc-back .atc-pn-head h2 { font-size: 17px; line-height:1.15; }
+.dc-back .atc-pn-body { padding:0 12px 10px; overscroll-behavior:contain; }
+.dc-tabs,.dc-buttons {display:flex;gap:5px}
+.dc-buttons {flex-wrap:wrap}
+.dc-tabs { position:sticky; top:0; z-index:1; padding:10px 0; background:#1b2230; }
+.dc-tabs button,.dc-back .dc-buttons button { flex:auto; padding:6px; min-height:42px; }
+.dc-tabs button { font-size:13px; border-radius:8px; }
+.dc-content { display:grid; gap:9px; color:#d5dfeb; font-size:14px; }
+.dc-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.dc-album img {display:block; width:100%; aspect-ratio:3/2; object-fit:contain; margin-bottom:6px}
+.dc-back .dc-album button {font-size:12px}
+.dc-back button:is(:hover,:focus-visible),.dc-launch:is(:hover,:focus-visible) {
+  border-color:#f6cb83;
+  color:#fff9e6;
+}
+.dc-back button:focus-visible {outline:2px solid #ffce89;outline-offset:-3px}
+.dc-back button[aria-pressed=true],.dc-back .dc-content .dc-yes { background:#a6e2ca; color:#152933; border-color:#a6e2ca; }
+.dc-back .dc-content button:disabled {background:#324056; border-color:#3a4655; color:#a0aec0; cursor:default}
+.dc-plan { display:block; width:100%; height:auto; touch-action:manipulation; background:#0b1524; border-radius:12px; cursor:crosshair; }
+.dc-name {color:#ffd89a}
+.dc-message {font-size:13px; line-height:1.32; border-top:1px solid #ffffff1c; padding:10px 14px; color:#b6dfcf; margin:0}
+.dc-message:empty {display:none}
+.dc-message.warn {color:#ffb6a1}
+@media (pointer:coarse) {
+  .dc-launch kbd {display:none}
+  .dc-launch {right:50%; transform:translateX(50%); top:max(40px,env(safe-area-inset-top))}
+}
+@media (max-width:560px) {
+  .atc-pn-back.dc-back { align-items:flex-end; padding:8px 8px max(8px,env(safe-area-inset-bottom)); }
+  .dc-back .atc-pn {width:100%; max-height:76dvh}
+}
+@media (max-height:500px) and (orientation:landscape) {
+  .dc-back .atc-pn {width:min(360px,59vw)}
+  .dc-back .atc-pn-head {padding:5px 10px}
+  .dc-tabs {position:static; padding:6px 0}
+  .dc-content {gap:6px}
+  .dc-message {padding:5px 10px}
+}

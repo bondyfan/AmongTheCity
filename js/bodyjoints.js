@@ -16,6 +16,8 @@ import { BONE } from './bodyshape.js';
  * Returns { bones, J, collarL, collarR } where bones is in BONE order.
  */
 export function buildJoints(D, group, body) {
+  // The root stays at the actor's feet across poses, wardrobe and LOD changes.
+  group.isCitizen = true;
   const bones = [];
   const bone = (i, parent, x, y, z) => {
     const b = new THREE.Bone();

@@ -1939,7 +1939,7 @@ that the five round 8 packages build on. Read them, never re-derive them.
   it as passable underneath) and framed onto the poi (`cv`, `cr`, `ch`, `cd`).
   `js/forecourt.js forecourtFrame()` is the one rule for where a forecourt
   is: the mesher (`fuelInto` for a built one, `canopyFuelInto` under a mapped
-  roof), the pump (`js/pumps.js pumpAt`, main.js F) and the fuel shop's food
+  roof), the pump (`js/pumps.js pumpAt`, hold U) and the fuel shop's food
   counter (`shopAt`, jobplaces.foodPlaceAt, `PRICE.shop`) all read it.
   `sites()` / `siteNear()` (REST plus the exit 35 bay) tell the parking lots
   a services lorry park (`lotClass`: 'lorry', 'service', 'town').

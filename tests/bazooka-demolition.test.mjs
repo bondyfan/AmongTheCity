@@ -79,6 +79,8 @@ test('a foot rocket opens the rendered wall to people, vehicles and follow-up sh
   const { scene, w, f, sim } = warehouse(t);
   const m = sim.activate(f, true);
   const gun = new Weapons(scene, w);
+  const reports = [];
+  gun.reportShotDamage = o => reports.push([o.x,o.z]);
   const start = new THREE.Vector3(616, 199, -198), dir = new THREE.Vector3(1,0,0);
   const ray = new THREE.Raycaster(start, dir, 0, 20);
   const hit = () => ray.intersectObject(m._shell).length > 0;
@@ -87,7 +89,9 @@ test('a foot rocket opens the rendered wall to people, vehicles and follow-up sh
   const car = { y:197.3 };
   assert.ok(hit() && blocked(-198, foot) && blocked(-198, car));
   assert.ok(gun.launch(start, dir));
+  assert.deepEqual(reports, []);
   for (let n=0; n<60 && gun.live.length; n++) gun.update(1/60, {});
+  assert.deepEqual(reports, [[start.x,start.z]]);
   assert.equal(m.hits, 1);
   assert.ok(m.alive < m.pieces.length && m.alive > 0);
   assert.equal(hit(), false);
@@ -104,6 +108,18 @@ test('a foot rocket opens the rendered wall to people, vehicles and follow-up sh
   assert.equal(sim.hidden.has(f._id), false);
   assert.equal(w.hitLog.length, 0);
   assert.ok(blocked(-198, foot) && blocked(-198, car));
+});
+
+test('a rocket in open space makes noise but no police report or damage record on the wire', t => {
+  const {scene,w} = warehouse(t);
+  const gun = new Weapons(scene,w);
+  const events=[];
+  gun.reportShotDamage=()=>assert.fail('empty blast');
+  gun.onDetonate(h=>events.push(h));
+  assert.ok(gun.launch({x:616,y:199,z:-198},{x:0,y:1,z:0}));
+  for(let n=0;n<600 && gun.live.length;n++) gun.update(1/60,{});
+  assert.equal(events.length,1);
+  assert.ok(!('damaged' in events[0]) && !('origin' in events[0]));
 });
 
 test('a client receiving a blast before the tile loads opens the same hole exactly once', t => {

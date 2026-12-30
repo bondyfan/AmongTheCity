@@ -48,6 +48,11 @@ export function villaJob({ scene, world, player, input, hud, lights, host, talk,
   const ladder = villaAt(villa.ladder.u, villa.ladder.v - 0.35),
     backOut = villaAt(villa.back.u + 1.1, villa.back.v);
   const deck = {
+    inside(x, z, y) {
+      const origin = house.origin;
+      return inside && y >= origin.y - .55 && y < origin.y + SIZE.h &&
+        x >= origin.x && x <= origin.x + SIZE.x && z >= origin.z && z <= origin.z + SIZE.z;
+    },
     carrying: () => inside,
     support: () => house.origin.y,
     collide(pos, r) {

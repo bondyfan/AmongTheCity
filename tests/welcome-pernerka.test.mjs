@@ -10,17 +10,32 @@ const { createShot } = await import('../js/welcome/film/pernerka/index.js');
 const { lens, validView } = await import('../js/welcome/film/lens.js');
 const ground = (x, z) => GRADE + .02*(z + 156);
 
-function setup(aspect, reduced = false) {
+function setup(aspect, reduced = false, extended = false) {
   const scene = new T.Scene(), root = new T.Group();
   const pernerka = new Pernerka(scene);
   pernerka.update({x: 25, z: -122});
   scene.add(root);
   const camera = new T.PerspectiveCamera(54, aspect, .12, 1500);
   const ctx = {camera, scene, world: {pernerka}};
-  const shot = createShot({ctx, root, mobile: aspect < 1, reduced, ground});
+  const shot = createShot({ctx, root, mobile: aspect < 1, reduced, ground, extended});
   scene.updateMatrixWorld(true);
   return {ctx, root, camera, pernerka, shot};
 }
+
+test('Pernerka: the free cut covers the whole push at double speed, up to the last frame', () => {
+  for (const aspect of [16/9, 390/844]) {
+    const original = setup(aspect).shot;
+    const free = setup(aspect, false, true).shot;
+    const still = setup(aspect, true, true).shot;
+    for (let i = 0; i <= 49; i++) {
+      assert.deepEqual(free.sample(i / 40), original.sample(i / 20));
+    }
+    assert.ok(free.sample(1.225).eye[2] < free.sample(1.2).eye[2]);
+    assert.deepEqual(free.sample(2.45), free.sample(1.225));
+    assert.deepEqual(still.sample(0), still.sample(2.45));
+    for (const shot of [original, free, still]) shot.dispose();
+  }
+});
 
 for (const aspect of [16/9, 390/844]) {
   test('Pernerka: pedestrian view from the station towards the cranes at ' + aspect, () => {

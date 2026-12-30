@@ -139,6 +139,10 @@ export class AmbientPursuit {
         continue;
       }
       // The patrol is joining a moving column from outside the camera.
+      if (police.officers.staffPatrol(u)===false) {
+        police.releaseScene(event,true);
+        return false;
+      }
       u.speed = u.car.speed = Math.min(u.edge.speed*1.14,event.car.speed+2);
       const p = event.driver;
       event.cruise = p.vK;

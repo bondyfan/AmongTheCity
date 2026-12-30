@@ -10,8 +10,10 @@ import { GOODS, DEPT_NAME, priceAt, menuOf } from './catalog.js';
 
 /** E at a venue called `name`, for the StoreWorld `sw`. True when `name` is a chain's and it sells this way. */
 export function tenantPanel(sw, name) {
-  const chain = chainOfName(name);
-  if (!chain || chain.kind === 'showroom' || !isOpen(chain, sw.d.hour())) return false;
+  let chain = chainOfName(name);
+  if (chain?.id === 'albert' && name === 'Albert Pardubice, OC')
+    chain = { ...chain, label: 'Albert Hypermarket', hours: [7, 22] };
+  if (!chain || chain.kind === 'showroom' || chain.kind === 'hobby' || !isOpen(chain, sw.d.hour())) return false;
   const fast = chain.kind === 'fast', o = new Order();
   const menu = fast ? menuOf(chain.id)
     : GOODS.filter((g) => g.keep !== false).map((g) => ({ ...g, price: priceAt(chain.id, g), sec: DEPT_NAME[g.dept] }));

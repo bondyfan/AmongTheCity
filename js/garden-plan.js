@@ -9,6 +9,7 @@ import { enclose } from './garden-boundary.js';
 import { distance, mix } from './garden-parcel.js';
 import { dogYard } from './garden-dog-yard.js';
 import { sprinklerSite } from './lawn-sprinkler.js';
+import { kitchenGarden } from './village-gardens/site.js';
 import { waterwaysIn } from './meshes.js';
 import { district, VILLAGE, SUBURB } from './czech-districts.js';
 
@@ -324,6 +325,7 @@ export function gardenPlan(world, f, region) {
           beds,path:face.inferred ? [] : approach(face,site,ground)};
         plan.yard=dogYard(region,f,site,plan,ground);
         plan.sprinkler=sprinklerSite(region,f._id,plan,site,ground);
+        if (village) plan.kitchen=kitchenGarden(f,site,plan,ground,world.ground);
         if (plan.yard) {
           // Moving leaves replace the decorative open ones at every access.
           plan.gate=undefined;

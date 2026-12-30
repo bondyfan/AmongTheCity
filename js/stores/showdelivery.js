@@ -10,13 +10,16 @@ export function handoverSpot(h, place, replacing = null) {
   const { x, z } = place;
   if (!tilesReady(world.city, x, z, 52) || !world.terrain.ready(x, z)) return null;
   const obstacles = [...vehicles.cars].filter(c=>c!==replacing);
+  for (const lot of world.stores.sales?.lots?.values() ?? []) {
+    if (lot.terrace) obstacles.push(lot.terrace);
+  }
   for (const r of world.stores.peers?.values() ?? []) {
     obstacles.push({ x:r.x, z:r.z, len:r.state?.veh ? 6 : 0 });
   }
   const at = { x, z, heading: 0 };
   const door = world.stores.list.find(r => r.key === place.key);
   if (door) at.heading = Math.atan2(-door.site.nx, -door.site.nz);
-  const bay = loanSpot(world, at, obstacles, (a, b, heading) => {
+  function accessible(a, b, heading) {
     if (!world.terrain.ready(a,b) || Math.hypot(a-player.pos.x,b-player.pos.z) < 3) return false;
     if (door) {
       const dx=a-door.doorX, dz=b-door.doorZ;
@@ -33,6 +36,9 @@ export function handoverSpot(h, place, replacing = null) {
     const fx=a-Math.sin(heading)*4, fz=b-Math.cos(heading)*4;
     return !obstacles.some(c=>Math.hypot(c.x-fx,c.z-fz)<1.5+(c.len??5)/2)
       && footprintClear(world.city,fx,fz,heading,3.2,2.2,{lanes:false,rails:true});
-  });
-  return bay;
+  }
+  // A narrow driveway can lie between two of the normal 22.5° probes.
+  // Keep the walk, door, terrain and pull-out tests for the finer pass.
+  return loanSpot(world,at,obstacles,accessible) ??
+    loanSpot(world,{x,z,heading:at.heading+Math.PI/16},obstacles,accessible);
 }

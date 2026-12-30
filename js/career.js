@@ -2,6 +2,7 @@ import { scanClothingSigns } from './stores/clothing-signs.js';
 import { clothingPlaces, seller, visits as clothingVisits } from './stores/clothing.js';
 import { baseId as outfitOwner } from './identity.js';
 import { readWardrobe, setOutfit, garments, togglePiece } from './characters/clothes.js';
+import { hasCut } from './premium/style/catalog.js';
 import { changedHouses, restoreHouses } from './building-changes.js';
 // ---- Career: something to do, and a reason to come back ----
 // The integrator for the gameplay layer. main.js calls seven small hooks and
@@ -32,7 +33,11 @@ import { changedHouses, restoreHouses } from './building-changes.js';
 // campaign, the free roam after it and co-op all follow the same rule.
 
 import * as wallet from './wallet.js';
-import { FREE_BAG_KEY, relaxed, setPlayRules } from './playrules.js';
+import { hasPremium as housingAccess } from './premium/access.js';
+import { homeChange } from './premium/homes/ledger.js';
+import { readStand, trade as portTrade } from './premium/ventures/model.js';
+import { hasPremium as portAccess } from './premium/access.js';
+import { FREE_BAG_KEY, charge, relaxed, setPlayRules } from './playrules.js';
 import { tickets } from './tickets.js';
 import * as vitals from './vitals.js';
 import * as fuel from './fuel.js';
@@ -49,7 +54,7 @@ import { freeFilm } from './welcome/free-menu.js';
 import { STATION_HOST } from './welcome/station-meet.js';
 import { restoreKuba } from './welcome/campaign.js';
 import { isPoint, notice, PART_ONE_END } from './autosave.js';
-import { loadMyLook, saveMyLook, lookCodeFor, selectLookSlot, validLook } from './characters/appearance.js';
+import { loadMyLook, saveMyLook, lookCodeFor, selectLookSlot, validLook, missingModel, decodeLook } from './characters/appearance.js';
 import { Progress } from './progress.js';
 import { Onboarding } from './onboarding.js';
 import { JobBeacon } from './jobworld.js';
@@ -500,7 +505,7 @@ export function attach(host) {
   onb = new Onboarding(state.onb);
   Object.assign(tips, state.onb.tips);
   played = state.played;
-  garage = new Garage(h);
+  garage = new Garage(h, () => h === host && applied && !vitals.down() && !storyRunning() && checkpointCurrent(), solo);
   if (h.world?.stores) {
     h.world.stores.sales = new ShowSales(h, garage, wallet, () => applied && playable() && !storyRunning(), car => {
       progress.bump('carsBought');
@@ -514,9 +519,9 @@ export function attach(host) {
   introPin = null;
   statsPanel = new StatsPanel();
   foodPanel = new FoodPanel({ onBuy: buyFood, money: wallet.money });
-  carPanel = new CarPanel({ money: wallet.money,
-    onBuy: (car) => {
-      if (!garage.buy(car)) return false;
+  carPanel = new CarPanel({ money: wallet.money, garage,
+    onBuy: (car, quote) => {
+      if (!playable() || garage.carAt(h.player.pos.x, h.player.pos.z) !== car || !garage.buy(car, quote)) return false;
       progress.bump('carsBought');
       // (kept by the next autosave point, not now: nothing is written in between)
       toast('Auto je tvoje', { icon: '🚗', kind: 'good', sub: 'Najdeš ho na mapě' });
@@ -632,7 +637,7 @@ function apply() {
     h.world?.stores?.traders?.pocket.restore(s.lsd);
     tickets.restore(s.tickets);
     vitals.restore(s.vitals);
-    garage.restore(s.car, solo);
+    garage.restore(s.car, solo, s.fleet);
     if (solo && s.tod !== null) setSoloTime(s.tod);
     if (s.pos) h.camReset?.();
     // still wanted for what you did before the reload (the star edge this
@@ -658,7 +663,7 @@ function apply() {
   if (h.minimap) h.minimap.markers = marks;
   if (h.worldMap) h.worldMap.markers = marks;
   const city = h.world?.city;
-  const takePumps = (pois) => { for (const p of pois ?? []) if (p.t === 'fuel' && p.p) pumps.push({ x: p.p[0], z: p.p[1] }); };
+  const takePumps = (pois) => { for (const p of pois ?? []) if (p.t === 'fuel' && p.p) pumps.push({ x: p.p[0], z: p.p[1], shop: !!p.shop }); };
   takePumps(city?.pois);
   city?.onTileLoaded?.((t) => takePumps(t.pois));
 }
@@ -704,6 +709,8 @@ function snapshot() {
     ...(state.welcome ? { welcome: state.welcome } : {}),
     ...(state.freeCharacter && { freeCharacter:{ name:state.freeCharacter.name, realistic:!relaxed,
       bag:bagStorage?.snapshot() } }),
+    ...(state.ventures !== undefined && { ventures: state.ventures }),
+    ...(state.homes !== undefined && { homes: state.homes }),
     wardrobe: readWardrobe(state.wardrobe),
     money: wallet.money(),
     guns: h?.footCombat?.arms.snapshot() ?? [],
@@ -718,12 +725,12 @@ function snapshot() {
     tod: solo ? automaticTod() : null,
     played: Math.round(played),
     vitals: { hp: vitals.hp(), armour: vitals.armour(), energy: vitals.energy() },
-    car,
+    car, fleet:garage.snapshotFleet(),
     stats: progress.stats, ach: progress.unlocked,
     onb: { ...onb.toJSON(), tips },
     wanted: wanted.snapshot(),
     owed: null,
-    look: online ? null : lookCodeFor(outfitOwner()) || loadMyLook(),
+    look: online ? null : missingModel(state.look) ? state.look : lookCodeFor(outfitOwner()) || loadMyLook(),
   };
 }
 
@@ -738,6 +745,70 @@ function snapshot() {
 export function autosave(point) {
   return write(point, storyRunning());
 }
+
+// Bag.changeEquipment has staged the item and rolls it back if we decline.
+// Include it in the character checkpoint with the post-purchase balance
+// before publishing the debit to the wallet and its synchronous listeners.
+export function payEquipment(bag, price, name) {
+  if (!bag || bag !== h?.world?.stores?.bag || !wallet.canPay(price)) return false;
+  const cost = charge(price);
+  if (!cost) return true;
+  const stats = { ...progress.stats, spent: progress.stats.spent + cost };
+  if (!write('equipment', storyRunning(), { money: wallet.money() - cost, stats }, true)) return false;
+  return wallet.pay(cost, name);
+}
+
+const portSlot = () => relaxed ? 'relaxed' : 'realistic';
+export function ventureState() {
+  const slots = state.ventures;
+  if (slots !== undefined && (!slots || typeof slots !== 'object' || Array.isArray(slots))) return null;
+  return slots?.[portSlot()];
+}
+
+// Persist the exact new balance in the same checkpoint as the sale. Only
+// publish to the live wallet after storage accepts it, including its revision.
+export function saveVenture(previous, action, input, shore) {
+  if ((!freeGuard && !welcomeOwner) || regionId() !== 'cz' || !dressingReady() ||
+      previous === null || previous !== ventureState() || !h.player.grounded ||
+      (!portAccess() && action !== 'unload') ||
+      ![shore?.x, shore?.z, shore?.y].every(Number.isFinite)) return false;
+  const { next, cost, label } = portTrade(readStand(previous), action, input);
+  if (!next || !(cost < 0 ? wallet.canEarn(-cost) : wallet.canPay(cost))) return false;
+  const ventures = { ...state.ventures, [portSlot()]: next };
+  const price = charge(cost), money = wallet.money() - price;
+  const stats = { ...progress.stats };
+  if (price > 0) stats.spent += price;
+  if (price < 0) stats.earned -= price;
+  if (!write('ventures', false, { ventures, money, stats, pos: shore }, true)) return false;
+  state.ventures = ventures;
+  if (cost < 0) { progress.addEarned(-cost); wallet.earn(-cost, label); }
+  else if (cost > 0) wallet.pay(cost, label);
+  return true;
+}
+
+// The home and its price must survive or roll back together. The saved
+// balance already includes the debit before wallet listeners see the sale.
+const homeSlot = () => relaxed ? 'relaxed' : 'realistic';
+export function homeState() {
+  const slots = state.homes;
+  if (slots === undefined) return undefined;
+  return slots && typeof slots === 'object' && !Array.isArray(slots) ? slots[homeSlot()] : null;
+}
+
+export function saveHome(previous, id, action) {
+  if ((!freeGuard && !welcomeOwner && !online) || regionId() !== 'cz' || !dressingReady() ||
+      !h.player?.grounded || !housingAccess() || previous !== homeState()) return false;
+  const change = homeChange(previous, id, action);
+  if (!change || !wallet.canPay(change.cost)) return false;
+  const homes = { ...state.homes, [homeSlot()]: change.next };
+  const cost = charge(change.cost);
+  const stats = { ...progress.stats, spent: progress.stats.spent + cost };
+  if (!write('homes', false, { homes, money: wallet.money() - cost, stats }, true)) return false;
+  state.homes = homes;
+  if (cost) wallet.pay(cost, 'nemovitost');
+  return true;
+}
+
 // Welcome checkpoints include the whole career in the same local write.
 // The activity itself supplies the feedback for these milestones.
 export function saveWelcome() {
@@ -773,7 +844,12 @@ export function saveFreeVisit() {
 // Purchases and autosaves share the same guard, including the time between
 // the station handover and the grid. Merely checking never writes a backup.
 function checkpointCurrent() {
-  if (online) return true;
+  // Multiplayer saves are local to the account and world. A second tab
+  // must not erase a deed from the first, even through an unrelated save.
+  if (online) {
+    const disk = store.peek();
+    return JSON.stringify(disk.state.homes) === JSON.stringify(state.homes);
+  }
   if (welcomeOwner) {
     if (welcomeOwner !== welcomeKey()) return false;
     if (regionId() !== 'cz') return true;
@@ -821,7 +897,10 @@ export function reloadLast() {
   if (!applied || !h || storyRunning()) return null;
   const s = store.load().state;
   if (!(s?.savedAt > 0) || !s.pos || (s.pos.rg ?? 'cz') !== regionId()) return null;
+  if (!garage.reload(s.car, s.fleet)) return null;
   state.wardrobe = readWardrobe(s.wardrobe);
+  state.ventures = s.ventures;
+  state.homes = s.homes;
   if (setOutfit(outfitOwner(), closet().worn)) h.player.reskin?.();
   wallet.setMoney(s.money);
   h.footCombat?.restoreWeapons(s.guns, h.player);
@@ -846,17 +925,27 @@ export const dressingReady = () => applied && !pendingStand && !storyRunning() &
 export const canDress = () => dressingReady() && !h.game.car && !h.game.heli && !h.game.jet &&
   !h.trains?.riding && h.player.canReskin?.();
 
+// Only persist an actual edit already accepted by the local creator.
+// The salon stages state.look before publishing, so it never writes twice.
+export function checkpointWardrobeLook(code) {
+  if (!solo || !canDress() || !code || code === state.look || code !== loadMyLook() ||
+      code !== lookCodeFor(outfitOwner()) || validLook(code) !== code) return false;
+  if (!write('clothing', storyRunning(), { look:code })) return false;
+  state.look = code;
+  return true;
+}
+
 // Stage the cut in the same write as progress. Publish it only after that
 // write succeeds. Online appearance belongs to the versioned profile.
 export async function saveHaircut(code, updateProfile) {
-  if (!canDress() || !code || validLook(code) !== code) return false;
+  if (!canDress() || !code || validLook(code) !== code || !hasCut(closet(), decodeLook(code).cut)) return false;
   if (online) {
     const character = await updateProfile(online.version, code);
     if (character.look !== code) return false;
     online.version = character.version;
   } else {
     if (!write('haircut', storyRunning(), { look: code })) return false;
-    saveMyLook(code);
+    state.look = saveMyLook(code);
   }
   return true;
 }
@@ -895,6 +984,8 @@ function buyFood(plate) {
 /** E on foot with no car in reach: the food counter, if this is one. */
 export function use() {
   if (!playable() || !h.player || heistPending()) return false;
+  const counter = h.world?.stores?.here?.full?.shop.foodAt?.(h.player.pos.x, h.player.pos.z);
+  if (counter) { foodPanel.show(counter); return true; }
   // a chain store with shelves and tills of its own sells its own way (js/stores/)
   if (h.world?.stores?.near(h.player.pos.x, h.player.pos.z)) return false;
   const mall = h.world?.interiors?.palac?.food(h.player);
@@ -907,13 +998,25 @@ export function use() {
 }
 
 function openCar() {
+  if (h.game.car?.testDrive) return;
   if (h.world?.stores?.sales?.open()) return;
   const p = h.player;
   const car = garage.carAt(p.pos.x, p.pos.z);
   if (car?.story) return;
+  if (!car && garage.count) { carPanel.showFleet(); return; }
   if (!car) { toast('Postav se k zaparkovanému autu', { icon: '🚗', sub: relaxed ? 'B · převzít nebo opravit auto zdarma' : 'B: koupit auto nebo opravit svoje' }); return; }
   if (h.inspectCar?.(car)) return;
   carPanel.show(garage.view(car));
+}
+
+// A read-only snapshot for the phone. Award checks and payouts stay here.
+export function phoneProfile() {
+  return {
+    name: solo ? state.freeCharacter?.name : undefined,
+    unlocked: { ...progress?.unlocked },
+    driveM: progress?.stats.driveM ?? 0,
+    districts: progress?.stats.districts.length ?? 0,
+  };
 }
 
 function openStats() {
@@ -968,6 +1071,8 @@ export function update(dt) {
   now += dt;
   played += dt;
   const p = h.player, g = h.game, car = g.car;
+  // The trip to Brno is not driven distance, a mission or a save location.
+  if (car?.testDrive === 'loan') { lastX = lastZ = null; return; }
   const onFoot = !car && !g.heli && !g.jet && !p.inCar && !p.transitRide && !h.trains?.riding;
   const x = car ? car.x : p.pos.x, z = car ? car.z : p.pos.z;
 
@@ -1021,6 +1126,7 @@ export function update(dt) {
 // feet on the ground or not (a mission's end has just stood you there).
 function markSafe(now) {
   const p = h.player, g = h.game, car = g.car;
+  if (car?.testDrive === 'loan') return;
   if (p.transitRide && !car) {
     const stop = p.transitRide.safe;
     if (stop) {
@@ -1056,6 +1162,7 @@ function markSafe(now) {
 
 // Everything that does not need to run every frame.
 function slow(x, z, onFoot, car) {
+  if (garage.unplaced || garage.stored.length) garage.reconcileParked();
   discover(progress, h.placeFinder?.town ?? null);
   // (part two's villa is a restaurant on the map; a chain store sells its own way, js/stores/)
   foodScan(h.world?.city, x, z, onFoot && !heistPending() && !h.world?.stores?.near(x, z) &&
@@ -1119,7 +1226,7 @@ function rebuildMarks(x, z) {
   for (const p of clothingPlaces()) if (Math.abs(p.x-x)<800 && Math.abs(p.z-z)<800) marks.push(p);
   for (const p of showPlaces().places) if (Math.abs(p.x-x)<800 && Math.abs(p.z-z)<800) marks.push(p);
   for (const p of pumps) if (Math.abs(p.x - x) < 6000 && Math.abs(p.z - z) < 6000)
-    marks.push({ x: p.x, z: p.z, kind: 'fuel', rim: false });
+    marks.push({ x: p.x, z: p.z, kind: 'fuel', rim: false, label: p.shop ? 'Prodejna · popruhy' : undefined });
   // the airports the flight leaves from (js/airport-marks.js)
   for (const m of airportMarks()) marks.push(m);
   if (region().id === 'cz') marks.push(...clubMarks,hotelMark,{...HALL.door,kind:'arena',label:HALL.label});
@@ -1129,8 +1236,8 @@ function rebuildMarks(x, z) {
   const c = garage.car;
   if (c && h.game.car !== c) marks.push({ x: c.x, z: c.z, kind: 'car', rim: true });
   const loan = h.loanCar;
-  if (loan && loan !== c && loan !== h.game.car)
-    marks.push({ x: loan.x, z: loan.z, kind: 'car', rim: true, label: loan.kind === 'miniHatch' ? 'Městský hatchback' : 'Škoda Octavia' });
+  if (loan && !loan.fleetStored && loan !== c && loan !== h.game.car)
+    marks.push({ x: loan.x, z: loan.z, kind: 'car', rim: true, label: carLabel(loan) });
   if (welcome() || freeMeet()) marks.push({ ...STATION_HOST, kind:'story', label:'Na Dubinu! · pořadatel', rim:false });
   const pickup = h.kubaMarker;
   if (pickup) marks.push(pickup);

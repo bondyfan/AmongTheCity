@@ -203,11 +203,20 @@ function crewChanged(car) {
   const group = car?.mesh, st = group?.userData?.carState;
   if (!st) return;
   const figure = st.fallen ?? st.injured;
+  // Keep the traffic driver's undefined marker for witnesses and bullets.
+  // Only the glass needs the identity of this particular patrol driver.
+  const cit=st.driver!==null && car.patrolCrew?.seats[0];
+  const driver=cit ? {cit} : st.driver;
+  if (car.patrolCrew || st.body?.userData?.patrolPassenger)
+    st.body.userData.patrolPassenger=!!(car.patrolCrew && st.passenger);
   if (figure) {
     const {id, D, pose, portrait, materials} = figure;
-    const crew = crewOf(st.born, undefined, st.passenger);
+    const crew = crewOf(st.born, cit ? driver : undefined, st.passenger);
+    if (cit && crew.dKey) figure.dKey=crew.dKey;
     st.tint = {id:id + crew.id, D, P:crew.P, pose, portrait, materials, dKey:crew.dKey};
-  } else st.tint = st.driver === undefined && !st.passenger ? null : crewOf(st.born, st.driver, st.passenger ?? null);
+  } else {
+    st.tint = driver === undefined && !st.passenger ? null : crewOf(st.born, driver, st.passenger ?? null);
+  }
   setCarState(group, st.lit, st.brake);
 }
 /**

@@ -212,7 +212,7 @@ export class Weapons {
     const {x,y,z}=origin;
     slot.grp.position.set(x,y,z);
     slot.grp.visible=true;
-    this.live.push({slot,x,y,z,vx:dir.x*M.v0,vy:dir.y*M.v0,vz:dir.z*M.v0,t:0,trail:0,foot:true,pilot:owner});
+    this.live.push({slot,x,y,z,vx:dir.x*M.v0,vy:dir.y*M.v0,vz:dir.z*M.v0,t:0,trail:0,foot:true,pilot:owner,origin:{x,z}});
     missileLaunch?.();
     this.shake=Math.max(this.shake,.13);
     return true;
@@ -240,14 +240,14 @@ export class Weapons {
       const hit = this._trace(m.x, m.y, m.z, nx, ny, nz, ctx, owner, m.foot, dt);
       exhaust(this.fx.dust, m, hit?.x ?? nx, hit?.y ?? ny, hit?.z ?? nz);
       if (hit) {
-        this.detonate(hit.x, hit.y, hit.z, hit.b, ctx, {owner,vehicle:hit.vehicle});
+        this.detonate(hit.x, hit.y, hit.z, hit.b, ctx, {owner,vehicle:hit.vehicle,origin:m.origin});
         m.slot.grp.visible = false;
         this.live.splice(i, 1);
         continue;
       }
       m.x = nx; m.y = ny; m.z = nz;
       if (m.t > M.life) {                       // fuel out — go off in the air
-        this.detonate(m.x, m.y, m.z, null, ctx, {owner});
+        this.detonate(m.x, m.y, m.z, null, ctx, {owner,origin:m.origin});
         m.slot.grp.visible = false;
         this.live.splice(i, 1);
         continue;
@@ -368,9 +368,12 @@ export class Weapons {
     // one), which is what the subscribers below hand to the network.
     const hit = { x, y, z, r, ...(opts?.id ? { id: opts.id } : {}), ...(opts?.born!=null ? {born:opts.born} : {}) };
     // Test cover before the same blast opens a hole in it.
-    blastVehicles(ctx?.cars,hit,remote,this.fx.damage,{...opts,world:this.world,wrecks:this.fx.wrecks});
-    if (this.world.applyHit) this.world.applyHit(hit);
-    else this.world.damageBuilding?.(b, x, y, z, r);
+    const vehicleDamaged = blastVehicles(ctx?.cars,hit,remote,this.fx.damage,{...opts,world:this.world,wrecks:this.fx.wrecks});
+    // Keep the shooter's position and damage verdict out of replicated blast records.
+    const outcome = {};
+    if (this.world.applyHit) this.world.applyHit(hit, false, outcome);
+    else outcome.damaged = this.world.damageBuilding?.(b, x, y, z, r) > 0;
+    if (!remote && opts?.origin && (vehicleDamaged || outcome.damaged)) this.reportShotDamage?.(opts.origin);
 
     if (hit.id) {
       this.blastIds.add(hit.id);

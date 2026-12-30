@@ -228,7 +228,7 @@ test('the name is parsed like everything else off the wire', () => {
 });
 
 // ---- the wire: what a passenger tells the room ------------------------------------
-for (const [kind,len,wid] of [['golf4',4.15,1.74],['picasso',4.59,1.83]]) {
+for (const [kind,len,wid] of [['golf4',4.15,1.74],['picasso',4.59,1.83],['ranger',5.37,1.91]]) {
   test(kind+' driver keeps its own body, paint and dimensions on the other client', () => {
     const { ghosts } = rig();
     const c = { kind, color:0x384f79, look:16, x:3, z:6, heading:.7, speed:14 };
@@ -314,7 +314,7 @@ for (const [kd, creep] of [['octavia', 0], ['octavia', 1.5], ['tesla', 0], ['roa
   });
 }
 
-for (const [kd,last] of [['picasso',6]]) {
+for (const [kd,last] of [['picasso',6],['ranger',4]]) {
   test(kd+' passengers can enter and leave every seat, including the centre seat', () => {
     for (let seat=1; seat<=last; seat++) {
       const s = session(kd);

@@ -20,12 +20,18 @@ export function storeLighting(site,height,exposure) {
     shopExposure:exposure,shopPower:{value:1}
   };
   const arches=site.chain.id==='mcdonalds';
-  if(arches) uniforms.restaurantGlassHeight=site.glassTop-ground;
+  const albert=site.chain.id==='albert';
+  if(albert) {
+    uniforms.restaurantGlassHeight=site.glassTop-ground;
+    uniforms.lampTint.value.set(1,.943,.862);
+    uniforms.stoneTint.value.set(.41,.389,.348);
+  }
   if(site.chain.id==='lidl') {
     uniforms.restaurantGlassHeight=Math.min(site.glassTop,site.hF-site.chain.arch.bandH-.25)-ground;
     uniforms.lampTint.value.set(1,.97,.92);
     uniforms.stoneTint.value.set(.39,.375,.35);
   }
+  if(arches || site.chain.kind==='fuel' || site.chain.id==='billa') uniforms.restaurantGlassHeight=site.glassTop-ground;
   const vehicles=site.chain.kind==='showroom';
   if(vehicles)uniforms.dealerCars={value:Array.from({length:5},()=>new T.Vector4(10000,10000,0,1))};
 
@@ -44,7 +50,7 @@ export function storeLighting(site,height,exposure) {
   }
   furnish();
   function material(type,finish) {
-    const darkCeiling=arches && type==='ceiling';
+    const darkCeiling=(arches || albert) && type==='ceiling';
     const cars=vehicles && type==='stone';
     return indoorMaterial(new T.MeshBasicMaterial(),'store-'+type+(cars?'-cars':darkCeiling?'-restaurant':''),uniforms,shader=>{
       const points='varying vec3 shopPoint,shopEye;\n';

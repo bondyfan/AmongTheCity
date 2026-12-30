@@ -6,6 +6,8 @@ import { describeRig } from './retarget.js';
 import { registerBoundAvatar } from './avatars.js';
 import { garmentRows } from './fabric.js';
 import { hairRoots, coarseRoots } from './hg-roots.js';
+import { hgFigure, applyHGFigure } from './hg-figure.js';
+import { applyPortrait } from './hg-portrait.js';
 
 const joints = [
   ['hips', -1], ['spine', 0], ['spine1', 1], ['chest', 2], ['neck', 3], ['head', 4], ['jaw', 5],
@@ -47,7 +49,7 @@ function reader(buffer, signature) {
     if (at > buffer.byteLength) throw Error('Truncated HG mesh');
     return start % Type.BYTES_PER_ELEMENT ? new Type(buffer.slice(start, at)) : new Type(buffer, start, n);
   }
-  function mesh(level) {
+  function mesh(level, figure, portrait) {
     const n = view.getUint32(at, true), count = view.getUint32(at+4, true);
     at += 8;
     if (!n || n > 65535 || !count || count > 300000 || count % 3) throw Error('Invalid HG mesh size');
@@ -91,6 +93,8 @@ function reader(buffer, signature) {
     g.setIndex(new THREE.BufferAttribute(tri, 1));
     const roots = level===0 ? hairRoots(g) : coarseRoots(uv,feature,level);
     g.setAttribute('hgRoot', new THREE.BufferAttribute(roots,1));
+    applyHGFigure(g,figure);
+    if (portrait) applyPortrait(g,portrait);
     g.computeBoundingBox();
     return g;
   }
@@ -125,7 +129,7 @@ function streamStreet(av, url) {
     if (!av.streetGeometry && !av.streetWait && lastUse >= retryAfter) {
       av.streetWait = download(url, 'HGS1').then(file => {
         if (closed) return;
-        av.streetGeometry = file.mesh(1);
+        av.streetGeometry = file.mesh(1,av.hgFigure,av.hgPortrait);
         expire();
       }).catch(err => {
         retryAfter = performance.now() + 30000;
@@ -149,7 +153,7 @@ function streamDetail(av, url) {
     if (distance2 > (current && current === av.nearGeometry ? 12*12 : 9*9)) return street;
     if (!av.nearGeometry && !av.detailWait && performance.now() >= retryAfter) {
       av.detailWait = download(url, 'HGN1').then(file => {
-        if (av.hiUsers > 0) av.nearGeometry = file.mesh(0);
+        if (av.hiUsers > 0) av.nearGeometry = file.mesh(0,av.hgFigure,av.hgPortrait);
       }).catch(err => {
         retryAfter = performance.now() + 30000;
         console.warn('[people] ' + av.id + ' keeping street detail:', err.message);
@@ -166,15 +170,21 @@ function streamDetail(av, url) {
 export async function loadHG(base, e, tile, mobile) {
   if (!tile) throw Error('Missing HG atlas');
   const file = await download(base + e.file, e.street ? 'HGL1' : 'HGB1');
-  const rig = file.rig(), geometry = file.mesh(e.street ? 2 : 1);
-  const farGeometry = e.street ? geometry : file.mesh(2);
+  const rig = file.rig(), figure = hgFigure(e,rig.worldP[1]);
+  const portrait=e.kind==='adult' && e.sex==='f' && (e.ageYears==null || e.ageYears>=18)
+    ? {head:rig.worldP[16],softness:e.age==='old' ? .66 : e.build==='full' ? .83 : 1} : null;
+  const geometry = file.mesh(e.street ? 2 : 1,figure,portrait);
+  const farGeometry = e.street ? geometry : file.mesh(2,figure,portrait);
   const material = new THREE.MeshStandardMaterial({ map: tile, vertexColors: true, roughness: .82,
     metalness: 0, side: THREE.DoubleSide, alphaTest: .4 });
+  if (portrait?.eyeY) material.userData.portraitY=portrait.eyeY;
   const av = registerBoundAvatar({ id: e.id, sex: e.sex, kind: e.kind, family: 'hg', meta: e,
     rig, geometry, farGeometry, material, farMaterial: material.clone(), height: e.height });
   av.tile = tile;
   av.crowdUrl = base + 'hg/crowd-v1.bin';
   av.activewearUrl = base + 'hg/active/' + e.id + '.bin';
+  av.hgFigure = figure;
+  av.hgPortrait = portrait;
   material.userData.garment = garmentRows(av);
   // Undyed and dyed copies can share a draw. Both need a valid wardrobe
   // slot even when the first copy happens to have a custom shirt.

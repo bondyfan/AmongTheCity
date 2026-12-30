@@ -110,7 +110,7 @@ test('either shooter, full burst over the local Room relay, one noise alert, nev
   }
   for(const c of [a,b]) {
     assert.equal(c.log.hits,0);
-    assert.deepEqual(c.log.reports,['strelba']);
+    assert.deepEqual(c.log.reports,[]);
     assert.equal(c.f.stats.shots,8);
   }
 });

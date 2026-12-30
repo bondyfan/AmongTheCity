@@ -143,7 +143,8 @@ export function rocketTargets(out,game,helis,fighters,ghosts,patrol,wrecks) {
 export function blastVehicles(cars,hit,remote,onDamage,opts={}) {
   // RoomChanges carries the actual victims. A peer can have moved a dozen
   // metres before 'boom' arrives, or even be driving a different machine.
-  if (remote) return;
+  if (remote) return false;
+  let damaged=false;
   const {x,y,z,r}=hit, visited=new Set();
   for (const c of cars??[]) {
     if (hidden(c) || c.tram || c===opts.owner || visited.has(c)) continue;
@@ -162,11 +163,14 @@ export function blastVehicles(cars,hit,remote,onDamage,opts={}) {
       c._rammedT=Math.max(c._rammedT??0,2.6);
     }
     if (d>=r || c.rocketWreck) continue;
-    const damage=direct ? 1.2 : (c.damage||0)+.82*(1-d/r)**2;
+    const before=c.damage||0;
+    const damage=direct ? 1.2 : before+.82*(1-d/r)**2;
     if (damage>=1) {
       disableVehicle(c);
       opts.wrecks?.ignite(c,direct);
     } else c.damage=damage;
+    if (c.damage>before) damaged=true;
     if (!air) onDamage?.(c);
   }
+  return damaged;
 }

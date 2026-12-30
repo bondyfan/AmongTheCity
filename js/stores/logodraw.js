@@ -1,4 +1,3 @@
-import { lidlMark } from './lidl/identity.js';
 // ---- stores/logodraw.js: the chains' marks, drawn by hand in code ----
 // Canvas 2D only. These are the 'drawn' style of js/stores/signpaint.js: each
 // chain's mark rebuilt from plain shapes and type (a disc and a ring, a
@@ -8,6 +7,10 @@ import { lidlMark } from './lidl/identity.js';
 // switch is SIGN_STYLE.logos, and the owner chose 'drawn' (20 Nov 2026).
 //
 // Every painter draws into a design space: tile(g) 256 x 256, band(g) 1024 x 256.
+
+import { lidlMark } from './lidl/identity.js';
+import { albertTile, albertBand } from './albert/mark.js';
+import { word } from './billa/letters.js';
 
 const FONT = 'Arial, Helvetica, sans-serif';
 const fitFont = (g, text, wide, max, style = 'bold') => {
@@ -30,6 +33,11 @@ export function arches(g, cx, cy, w, h, colour) {
 }
 
 const TILE = {
+  albert: albertTile,
+  billa(g) {
+    g.fillStyle = '#d81824'; g.fillRect(0, 0, 256, 256);
+    word(g, 128, 128, 66);
+  },
   autosalon(g) {
     // A front view on the roadside pylon, also legible at a distance.
     g.fillStyle = '#191a1c'; g.fillRect(0, 0, 256, 256);
@@ -83,20 +91,10 @@ const TILE = {
 };
 
 const BAND = {
-  albert(g) {
-    g.fillStyle = '#0072bc'; g.fillRect(0, 0, 1024, 256);
-    g.fillStyle = '#ffffff'; mid(g);
-    g.font = `bold 176px ${FONT}`;
-    g.fillText('Albert', 512, 138);
-  },
+  albert: albertBand,
   billa(g) {
-    g.fillStyle = '#e2001a'; g.fillRect(0, 0, 1024, 256);
-    // condensed capitals rising to the right
-    g.save(); g.translate(512, 138); g.rotate(-0.07); g.scale(0.82, 1.18);
-    g.fillStyle = '#ffe600'; mid(g);
-    g.font = `italic bold 178px ${FONT}`;
-    g.fillText('BILLA', 0, 0);
-    g.restore();
+    g.fillStyle = '#d81824'; g.fillRect(0, 0, 1024, 256);
+    word(g, 512, 128, 204);
   },
   tesco(g) {
     g.fillStyle = '#ffffff'; g.fillRect(0, 0, 1024, 256);

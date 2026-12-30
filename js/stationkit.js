@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { EXPOSURE_DAY, EXPOSURE_NIGHT } from './sky.js';
 import { deferSheet } from './loading/mobile-sheet.js';
+import { indoorProfile } from './indoor-light/profiles.js';
+import { bindField } from './indoor-light/core.js';
+import { roomField, contact, pool as lightPool } from './indoor-light/field.js';
 
 // Building blocks for the permanent station furniture (the Pardubice
 // underpasses, platforms and footbridge): boxes and drums instanced per
@@ -50,8 +53,8 @@ export const FINISH = {
   glass: { color: 0xa9c4cc, glass: true },
 };
 
-function material(name) {
-  const f = FINISH[name];
+function material(name, color) {
+  const f = color == null ? FINISH[name] : { ...FINISH[name], color };
   if (f.glow) return new THREE.MeshBasicMaterial({ color: f.color });
   const mat = new THREE.MeshLambertMaterial({ color: f.color });
   if (f.glass) {
@@ -204,7 +207,31 @@ export function plate(lines, bg = '#1b2f55', ink = '#ffffff', weight = 700) {
   };
 }
 
-export function stationKit(parent) {
+// A corridor has a fixed origin below the platforms. Both wall strips and
+// transverse fixtures are built from the same boxes as the visible lights.
+function passageLight(rooms, batches) {
+  const field = roomField(Math.min(...rooms.map(r=>r.u0))-1, Math.min(...rooms.map(r=>r.v0))-1,
+    Math.max(...rooms.map(r=>r.u1))+1, Math.max(...rooms.map(r=>r.v1))+1);
+  for (const {finish, matrices} of batches.values()) {
+    if (finish !== 'led' && finish !== 'tile') continue;
+    for (const {elements:m} of matrices) {
+      if (finish === 'led' && (m[13]<2.1 || m[13]>3.1)) continue;
+      const box = {u:m[12], v:m[14], w:Math.abs(m[0])*.5, d:Math.abs(m[10])*.5};
+      if (finish === 'tile') {
+        if (m[13]-m[5]*.5 < .12) contact(field.paint,box);
+      } else {
+        lightPool(field.paint,box);
+        field.paint(0,box.u,box.v,box.w,box.d,1.3,2,(x,z)=>{
+          const a=Math.max(0,Math.abs(x)-box.w), b=Math.max(0,Math.abs(z)-box.d);
+          return Math.exp(-6*(a*a+b*b));
+        });
+      }
+    }
+  }
+  return {...bindField(field), passage:true};
+}
+
+export function stationKit(parent, rooms, colors) {
   const batches = new Map(),
     pose = new THREE.Object3D(),
     signs = atlas(parent),
@@ -213,7 +240,7 @@ export function stationKit(parent) {
     drum = new THREE.CylinderGeometry(0.5, 0.5, 1, 20);
   const meshes = [],
     nightly = [];
-  let pool = null;
+  let pool = null, passage;
   // A box centred on (x, y, z); rot turns it about x, y, z (radians).
   function box(x, y, z, w, h, d, finish, rot = null, shape = 'cube') {
     const key = finish + '/' + shape;
@@ -236,8 +263,13 @@ export function stationKit(parent) {
     spots.push([x, y, z, long, wide, colour]);
   }
   function finish() {
+    if (rooms?.length) passage = passageLight(rooms, batches);
     for (const { finish: name, shape, matrices } of batches.values()) {
-      const mat = material(name);
+      const mat = material(name, colors?.[name]);
+      if (passage && ['tile','blacktile','floor','airtile','skirt','ceiling'].includes(name)) {
+        indoorProfile(mat, 'station-passage', passage);
+        mat.userData.passageTile = FINISH[name].grid;
+      }
       const mesh = new THREE.InstancedMesh(shape === 'drum' ? drum : cube, mat, matrices.length);
       matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.frustumCulled = false;
@@ -286,6 +318,7 @@ export function stationKit(parent) {
     signs.dim(dim);
   }
   function dispose() {
+    passage?.indoorAtlas.value.dispose();
     for (const m of meshes) {
       m.material.dispose();
       m.dispose();

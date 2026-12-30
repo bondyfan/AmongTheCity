@@ -29,7 +29,7 @@ function liftLight(data,k,eye,house) {
     data.set([x,y,z,lens.y-cab.y,ux,uz,vx,vz],k);
   }
 }
-function ceilingLights(data,k,eye,visit) {
+function ceilingLights(data,k,eye,visit,store) {
   data.fill(0,k,k+28);
   const r=visit?.rooms;
   if(visit?.pickup && (!r || r.model.pickup===visit.pickup)) {
@@ -45,6 +45,20 @@ function ceilingLights(data,k,eye,visit) {
     }
     return;
   }
+  if (!r && store?.open && store.full?.layout?.kind==='fuel') {
+    // The store surfaces have their own lighting. The cashier and shoppers
+    // use the two existing room lights, clipped to the same sales floor.
+    const {room,desk,staff,shelf}=store.full.layout;
+    const floor=store.base+store.site.floor+.03-eye.y;
+    data.set([room.bx,room.bz,room.ax,room.az],k);
+    for (let i=0;i<2;i++) {
+      const a=i?shelf.a:desk-.24, b=i?shelf.b:staff[0].b;
+      const [x,z]=room.at(a,b);
+      data.set([x-eye.x,floor+(i?2.88:2.55),z-eye.z,i?14:22,
+        1,.94,.85,floor+(i?3.5:0), b,a,room.W-b,room.D-a],k+4+i*12);
+    }
+    return;
+  }
   if (!r || r.model.damaged || r.model.roomsHidden) return;
   const {fr,floors}=r.model.plan;
   data.set([fr.ux,fr.uz,fr.vx,fr.vz],k);
@@ -53,7 +67,9 @@ function ceilingLights(data,k,eye,visit) {
     if (!room || !lamp.intensity) continue;
     const {x,y,z}=lamp.position, c=lamp.color;
     const u=(x-fr.cx)*fr.ux+(z-fr.cz)*fr.uz, v=(x-fr.cx)*fr.vx+(z-fr.cz)*fr.vz;
-    data.set([x-eye.x,y-eye.y,z-eye.z,lamp.intensity,
+    const decor=r.model.homeDecor;
+    const intensity=lamp.intensity*(decor && decor.fi===r.fi ? decor.brightness : 1);
+    data.set([x-eye.x,y-eye.y,z-eye.z,intensity,
       c.r,c.g,c.b,0,
       u-room.u0,v-room.v0,room.u1-u,room.v1-v],k+4+i*12);
   }
@@ -63,19 +79,21 @@ function ceilingLights(data,k,eye,visit) {
   data[k+11]=floor-eye.y;
   data[k+23]=(floors[r.fi+1]?.y ?? floor+r.model.plan.sH)-INTERIOR.slabT-eye.y;
 }
-export function packRoom(data,k,eye,exposure,base,house,visit) {
+export function packRoom(data,k,eye,exposure,base,house,visit,store) {
   data.set([roof[0]-eye.x,roof[1]-eye.z,roof[2],roof[3],
     axis[0],axis[1],shade[1]-eye.y,shade[2]-eye.y,
     shade[0],base/Math.max(.01,exposure),.86/Math.max(.01,base),0],k);
   const u=flatLight;
   relative(data,k+12,u.flatOrigin.value,eye);
   for(let j=0;j<flatRows.length;j++)u[flatRows[j]].value.toArray(data,k+16+4*j);
+  const decor=house?.m?.homeDecor;
+  if (decor?.unit && decor.unit===house.flat) data[k+30]*=decor.brightness;
   for(let i=0;i<6;i++)u.flatPanes.value[i].toArray(data,k+40+4*i);
   const d=dealerUniforms;
   relative(data,k+64,d.dealerGate.value,eye);
   d.dealerAxes.value.toArray(data,k+68);
   d.dealerRoom.value.toArray(data,k+72);
-  ceilingLights(data,k+76,eye,visit);
+  ceilingLights(data,k+76,eye,visit,store);
   data.fill(0,k+104,k+roomSize-8);
   const r=visit?.rooms;
   if (r?.ground && !r.model.damaged && !r.model.roomsHidden) {

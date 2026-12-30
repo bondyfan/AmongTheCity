@@ -24,6 +24,8 @@
 // Shared by the AudioWorklet (car-worklet.js) and by node (tests, offline
 // renders), so it touches no globals and allocates nothing while rendering.
 
+import { Tailpipe } from './tailpipe.js';
+
 const C_GAS = 480;            // m/s, sound in hot exhaust gas, mean along the pipe
 const EVO = 0.19, IVO = 0.5, EVC = 0.52, IVC = 0.79;   // fractions of 720 degrees
 const T_TDC = 0, T_EVO = 1, T_IVO = 2, T_TICK = 3;
@@ -63,6 +65,7 @@ export class EngineVoice {
     this.dl2 = new Float32Array(pow2(sampleRate * 0.012));  // tailpipe
     this.rpm = 0; this.rpmT = 0; this.load = 0; this.loadT = 0; this.cut = 0;
     this.cabin = 0; this.norm = 1;
+    this.tailpipe = new Tailpipe(sampleRate, spec.rotors, seed);
     this.setSpec(spec);
   }
 
@@ -130,6 +133,13 @@ export class EngineVoice {
     this.cut = cut ? 1 : 0;
     this.cabin = clamp01(cabin);
     if (this.rpm === 0) { this.rpm = this.rpmT; this.load = this.loadT; }
+  }
+
+  // A small part travels back through the silencer. The direct wave
+  // leaves at the tip, even when lifting has shut the throttle plate.
+  afterfire(strength, cause) {
+    this.tailpipe.fire(strength, cause, this.rpmT / this.P.redline);
+    this.popE = this.tailpipe.charge * .42;
   }
 
   /** Adds n samples of this engine, times gain, into out. */
@@ -293,6 +303,13 @@ export class EngineVoice {
       }
       // soft ceiling: a floored engine saturates, it does not clip
       o *= g;
+      if (this.tailpipe.left) {
+        const pulse = this.tailpipe.sample();
+        o += gain * (1 - .66 * cab) * 2.63 * pulse;
+        // Keep headroom for an ignition coinciding with a cylinder pulse.
+        const excess = Math.abs(o) - 1.56;
+        if (excess > 0) o = Math.sign(o) * (1.56 + excess / (1 + excess));
+      }
       out[i] += o / (1 + (o < 0 ? -o : o) * 0.35);
     }
     // denormals cost real time on the audio thread; a parked filter is zero

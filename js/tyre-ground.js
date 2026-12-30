@@ -42,6 +42,10 @@ export function readTread(state, p, world, vehicle, x, z, near, detail = false) 
   p.id = null;
   p.valid = Math.abs(y - near) <= 1.35;
   p.loose = 0;
+  if (p.valid && world.circuit?.covers(x,z)) {
+    if (!road) { p.id = track.gravel ? SURF.gravel : SURF.grass; p.loose = track.gravel ? .82 : 1; }
+    return;
+  }
   if (!p.valid || road && !track.loose && !detail) return;
   if (state.elapsed || state.patch.x == null) {
     state.patch.prepare(world, vehicle.x, vehicle.z, state.elapsed);

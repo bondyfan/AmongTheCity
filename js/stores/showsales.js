@@ -6,6 +6,7 @@ import { showPlaces } from './showplaces.js';
 import { SHOW_NAME, storeKey } from './showtags.js';
 import { showPanel } from './showpanel.js';
 import { handoverSpot } from './showdelivery.js';
+import { displayModel } from './showdisplay.js';
 import { sameLevel } from '../levelsep.js';
 
 const chain = chainById('autosalon');
@@ -51,6 +52,10 @@ export class ShowSales {
       this.lots.delete(p);
     }
     for (const p of this.near) {
+      if (this.lots.get(p)?.awaitingHall && this.stores.list.some(r=>r.key===p.key)) {
+        this.lots.get(p).dispose();
+        this.lots.delete(p);
+      }
       if (!this.lots.has(p) && this.h.world.terrain.ready(p.x,p.z) &&
           tilesReady(this.h.world.city,p.x,p.z,52)) this.lots.set(p,forecourt(this.h,p));
       if (p.front != null || !this.h.world.terrain.ready(p.x,p.z)) continue;
@@ -120,24 +125,29 @@ export class ShowSales {
   }
 
   open(initial) {
+    if (this.panel?.isOpen) return true;
     const place = this.current();
     if (!place) return false;
     if (!isOpen(chain,this.stores.d.hour())) return true;
     const { x,z } = this.h.player.pos;
     const car = this.garage.carAt(x,z);
     this.active = place;
+    const canPurchase = () => this.active === place && this.current() === place && isOpen(chain,this.stores.d.hour());
     this.panel = showPanel({
-      garage:this.garage, wallet:this.wallet, initial:initial ?? (car?._show ? car.kind : undefined),
+      garage:this.garage, wallet:this.wallet, canPurchase,
+      tryCar:this.h.tryCar,
+      initial:initial ?? (car?._show ? car.kind : undefined),
+      exhibit: (kind,color,look) => canPurchase() && displayModel(this.h,place,this.lots.get(place)?.shop,kind,color,look),
       closed: () => { this.panel = this.active = null; },
       purchase: (kind,color,look,quote) => {
-        if (this.current() !== place || !isOpen(chain,this.stores.d.hour())) return 'Prodej už není dostupný.';
+        if (!canPurchase()) return 'Prodej už není dostupný.';
         let spot = handoverSpot(this.h,place);
         const row = this.lots.get(place)?.shop;
         const replace = !spot && row?.replaceable();
         if (replace) spot = handoverSpot(this.h,place,replace);
         if (!spot) return 'Před prodejnou není volné místo. Zkus to za chvíli.';
         const bought = this.garage.order(kind,color,look,spot,quote);
-        if (!bought) return 'Nákup se nezdařil. Zkontroluj zůstatek a cenu.';
+        if (!bought) return 'Nákup se nezdařil. Zkontroluj cenu, zůstatek a jestli je tvoje auto zaparkované a prázdné.';
         if (replace) row.release(replace);
         this.sold(bought);
         return '';

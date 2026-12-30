@@ -5,6 +5,7 @@ import { bindIgnition, crankTime, ignitionHint, ignitionStep, releaseWheel, take
 import { toggleHeadlights } from '../js/car-lights.js';
 import { fill } from '../js/fuel.js';
 import { carMix, passengerAudio } from '../js/netcaraudio.js';
+import { CarRadio } from '../js/carradio.js';
 import { CarVoices } from '../js/carvoices.js';
 import { CarMixer } from '../public/worklets/carmixer.js';
 import './car-canvas.mjs';
@@ -30,11 +31,11 @@ function running() {
   return car;
 }
 
-function controls(car, pump = null) {
+function controls(car, pump = null, radio) {
   const events = {}, edges = [], taps = [];
   let time;
   const target = { addEventListener(name, fn) { events[name] = fn; } };
-  const key = bindIgnition(target, () => car, () => pump, c => edges.push(toggleIgnition(c, time)),
+  const key = bindIgnition(target, () => car, () => pump, c => edges.push(toggleIgnition(c, time, radio)),
     c => { toggleHeadlights(c, 0); taps.push(c.headlights); });
   const send = (type, ms, extra) => {
     time = ms;
@@ -62,6 +63,36 @@ test('F acts once at 600 ms, never flashes, ignores repeats through firing and h
   down(4100); step(4700); step(4800); up(5100);
   assert.deepEqual(edges, ['crank', 'stop', 'crank']);
   assert.deepEqual(taps, []);
+});
+
+test('holding F cuts the lights and the current car radio only when the motor stops', () => {
+  const car = running(), radio = new CarRadio(() => null);
+  const { down, up, step } = controls(car, null, radio);
+  let stops = 0;
+  radio.playLocal(car, { level() {}, stop() { stops++; } });
+  down(0); up(100);
+  car.speed = 2;
+  down(200); step(800); up(850);
+  car.speed = 0;
+  down(1000); step(1599);
+  assert.equal(car.headlights, true);
+  assert.equal(radio.car, car);
+  step(1600); up(1900);
+  assert.equal(car.ignition, 'off');
+  assert.equal(car.headlights, false);
+  assert.equal(radio.car, null);
+  assert.equal(radio.status, 'off');
+  assert.equal(stops, 1);
+  down(2000); up(2700);
+  assert.equal(ignitionStep(car, car.fireAt), 'start');
+  assert.equal(car.headlights, false);
+  assert.equal(radio.status, 'off');
+
+  const other = seated('tesla');
+  radio.enter(car);
+  assert.equal(toggleIgnition(other, 5000, radio), 'stop');
+  assert.equal(other.headlights, false);
+  assert.equal(radio.car, car);
 });
 
 test('moving F taps affect lights only, a hold stays invalid after braking or sliding', () => {
@@ -203,8 +234,10 @@ test('cutting power preserves momentum, steering and both brakes, with a dead ta
   assert.ok(car.driveLoad > 0 && gauge(null, 1/60).rpm > 800);
 });
 
-test('passenger keeps rolling sound and radio across repeated driver packets and hears one new crank', () => {
+test('passenger keeps rolling sound, loses radio and lights on shutdown and hears one new crank', () => {
   const car = running(), ghosts = makeGhostCars(new Scene()), events = [], frames = [];
+  const radio = new CarRadio(() => null);
+  radio.enter(car, () => .75);
   const frame = passengerAudio({
     start:()=>events.push('start'), crank:()=>events.push('crank'),
     stop:()=>events.push('leave'), coast:()=>events.push('coast'),
@@ -212,20 +245,22 @@ test('passenger keeps rolling sound and radio across repeated driver packets and
     radio:{ follow(){} },
   });
   function packet() {
-    const mix = carMix(car, { car, index:1 });
+    const mix = carMix(car, radio);
     ghosts.sync('driver', { k:'car', kd:car.kind, st:0, x:0, z:0, h:0, sp:12, mix });
     ghosts.update(.03);
     const seat = ghosts.proxyOf('driver');
     assert.equal(seat.ignition, car.ignition);
+    assert.equal(seat.headlights, car.headlights);
     frame(.03, seat);
   }
   try {
     car.driveLoad = .75;
     packet(); packet();
-    toggleIgnition(car, 2000);
+    assert.equal(frames.at(-1)[4], 2);
+    toggleIgnition(car, 2000, radio);
     car._serviceBrake = 1;
     packet(); packet();
-    assert.deepEqual(frames.at(-1), ['off', 12, 0, -1, 2]);
+    assert.deepEqual(frames.at(-1), ['off', 12, 0, -1, 0]);
     toggleIgnition(car, performance.now());
     packet(); packet();
     ignitionStep(car, car.fireAt);

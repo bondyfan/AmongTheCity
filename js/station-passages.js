@@ -1,9 +1,10 @@
 import { chunkKey, pointInPolygon } from './geo.js';
+import { CHUNK } from './config.js';
 import { definitions, prepare, local, worldAt, landing, floorAt, deckAt, nearestOnDeck, nearestInside, fencedOut, inRect, DEPTH } from './station-layout.js';
 import { makeBelts } from './station-belts.js';
 import { kolinPassage } from './station-kolin.js';
 import { pardubiceStation } from './pardubice-station.js';
-import { garageCut } from './palac/garage-plan.js';
+import { garageCut, rampPaving } from './palac/garage-plan.js';
 import { brnoPlan } from './brno-nadrazi/plan.js';
 import { brnoStation } from './brno-nadrazi/station.js';
 import { landingHeight } from './brno-nadrazi/passages.js';
@@ -59,6 +60,7 @@ export class StationPassages {
     this.scene = scene;
     this.world = world;
     this.parkingCut = garageCut();
+    this.paving = [rampPaving()];
     this.prague = new PragueStation(scene, world);
     this.stations = [...definitions, { ...brnoPlan(), build: brnoStation, landingHeight }]
       .map((d) => ({ ...prepare(d), materials: new WeakMap(), ceiling: { value: 0 } }));
@@ -118,18 +120,53 @@ export class StationPassages {
     }
     s.dress?.update(night, x, z);
   }
-  cut(group, cx, cz, chunk) {
+  cutAt(cx, cz, chunk) {
     // only the chunks a stair mouth can lie in: within reach of the underground
-    const x = (cx + 0.5) * chunk,
-      z = (cz + 0.5) * chunk,
-      ramp = this.parkingCut,
-      cut = Math.abs(x-ramp.x)<chunk/2+64 && Math.abs(z-ramp.z)<chunk/2+64 ? ramp : this.world.clubs?.cut,
-      stair = cut && Math.abs(x-cut.x)<chunk/2+64 && Math.abs(z-cut.z)<chunk/2+64 ? cut : null,
-      s = group && (stair ?? this.stations.find((st) => inRect(st.under, local(st, x, z).u, local(st, x, z).v, chunk * 1.5)));
-    if (!s) return;
+    const x = (cx + 0.5) * chunk, z = (cz + 0.5) * chunk;
+    const near = cut => cut && Math.abs(x-cut.x)<chunk/2+64 && Math.abs(z-cut.z)<chunk/2+64;
+    if (near(this.parkingCut)) return this.parkingCut;
+    if (near(this.world.clubs?.cut)) return this.world.clubs.cut;
+    return this.stations.find(st => {
+      const {u,v} = local(st, x, z);
+      return inRect(st.under, u, v, chunk * 1.5);
+    });
+  }
+  // Street props need the actual opening, not cuts in foundations
+  // beneath intact pavement. The survey height alone spans both.
+  surfaceOpening(x,z,pad=0) {
+    const site=this.cutAt(Math.floor(x/CHUNK),Math.floor(z/CHUNK),CHUNK);
+    if (!site) return false;
+    const {u,v}=local(site,x,z);
+    return site.flights.some(f=>!f.below && inRect(f.span,u,v,pad));
+  }
+  // The paved area for a whole rail yard is rendered by the cell of its
+  // first vertex. In Pardubice that vertex is over 400 m from the stairs.
+  railCut(key) {
+    const paved=this.world.city?.chunkIndex?.get(key)?.paved;
+    if (!paved) return;
+    for (const area of paved) {
+      if (area._home!==key || (area.t!=='yard' && area.t!=='platform')) continue;
+      for (const station of this.stations) for (const {span:r} of station.flights) {
+        const p=worldAt(station,(r.u0+r.u1)/2,(r.v0+r.v1)/2);
+        if (pointInPolygon(p.x,p.z,area.o)) return station;
+      }
+    }
+  }
+  cut(group, cx, cz, chunk) {
+    if (!group) return;
+    const s = this.cutAt(cx, cz, chunk);
+    const rail = !s && this.railCut(cx+','+cz);
+    if (!s && !rail) return;
     group.traverse((o) => {
-      if (stair && o.name === 'terraces') return;
+      if (o.name === 'terraces' && (s === this.parkingCut || s === this.world.clubs?.cut)) return;
       if (!o.isMesh || o.isInstancedMesh || !o.material || o.material.isShaderMaterial) return;
+      // WebGPU draws the mesh directly. Keep the live ceiling, which may
+      // be surveyed after this chunk arrived, off the shared material.
+      if (rail) {
+        if (o.material.userData?.streetSurface) o.passageCut=rail;
+        return;
+      }
+      o.passageCut = s;
       o.material = Array.isArray(o.material)
         ? o.material.map((m) => cutMaterial(s, m))
         : cutMaterial(s, o.material);

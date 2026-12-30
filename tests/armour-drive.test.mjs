@@ -134,6 +134,8 @@ function range(t) {
 
 test('barrel origin, flight, recoil, reloading and a single blast after the driver leaves',t=>{
   const {cannon,weapons,smoke,audio,shots,car,player,target,hits}=range(t);
+  const reports=[];
+  weapons.reportShotDamage=o=>reports.push(o.toArray());
   const ammo=weapons.ammo, ownDamage=car.damage, m=bore(car), origin=[m.x,m.y,m.z];
   const sight=cannon.sight(car,dt);
   assert.ok(sight.z<-26 && sight.z>-31 && !sight.far);
@@ -144,12 +146,14 @@ test('barrel origin, flight, recoil, reloading and a single blast after the driv
   assert.equal(cannon.fire(car),false);
   cannon.step(dt);
   assert.equal(hits.length,0);
+  assert.deepEqual(reports,[]);
   stepArmour(car,.06);
   assert.ok(m.z>origin[2]+.2);
   player.inCar=car.seats[0]=car.gunAim=null;
   for(let i=0;i<24;i++) cannon.step(dt);
   assert.equal(hits.length,1);
   assert.ok(target.damage>=1);
+  assert.deepEqual(reports,[origin]);
   assert.equal(car.damage,ownDamage);
   assert.equal(weapons.ammo,ammo);
   stepArmour(car,5);
@@ -158,7 +162,8 @@ test('barrel origin, flight, recoil, reloading and a single blast after the driv
 });
 
 test('an obstructed barrel cannot fire, a wall intercepts the shell and shields a nearby van',t=>{
-  const {cannon,world,car,hits,target}=range(t);
+  const {cannon,world,car,hits,target,weapons}=range(t);
+  weapons.reportShotDamage=()=>assert.fail('an intact wall is not damage');
   world.solidAt=(x,y,z)=>z<-2 && z>-3;
   assert.equal(cannon.fire(car),false);
   assert.equal(car.cannonReload,0);

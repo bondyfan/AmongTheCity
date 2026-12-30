@@ -13,7 +13,7 @@ try {
   });
   await server.listen();
   const url = server.resolvedUrls.local[0];
-  browser = await chromium.launch({ channel:'chrome', headless:true, args:['--mute-audio'] });
+  browser = await chromium.launch({ channel:'chrome', headless:true, args:['--enable-gpu','--mute-audio'] });
   page = await browser.newPage({ serviceWorkers:'block', viewport:{ width:1280, height:720 } });
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
@@ -26,11 +26,13 @@ try {
   });
   await page.goto(url);
   const device = await page.evaluate(async () => {
-    const adapter = await navigator.gpu?.requestAdapter();
-    if (!adapter || adapter.info.isFallbackAdapter) throw Error('No WebGPU device');
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference:'high-performance' });
+    if (!adapter) throw Error('No WebGPU adapter');
+    if (adapter.info.isFallbackAdapter) throw Error('Fallback GPU: ' + adapter.info.vendor);
     const gpu = await adapter.requestDevice();
     const surface = document.querySelector('canvas').getContext('webgpu');
     surface.configure({ device:gpu, format:navigator.gpu.getPreferredCanvasFormat() });
+    if (surface.getConfiguration()?.device !== gpu) throw Error('WebGPU device not active');
     const encoder = gpu.createCommandEncoder();
     encoder.beginRenderPass({ colorAttachments:[{ view:surface.getCurrentTexture().createView(),
       clearValue:[.04,.05,.07,1], loadOp:'clear', storeOp:'store' }] }).end();
@@ -163,7 +165,7 @@ try {
   assert.ok(Math.abs(playback.level-.55)<.001);
   assert.ok(Math.abs(playback.clock.at(-1).offset + playback.clock.at(-1).duration - 21.6)<.002);
   assert.deepEqual([...new Set(media)].sort(),['Strih-1-1440.mp4','Strih-2-1440.mp4','Strih-3-1440.mp4',
-    'akce.mp3','mesto.mp3','mezi-mesty.mp3','obraz.mp3']);
+    'akce.mp3','hokej.mp3','mesto.mp3','mezi-mesty.mp3','obraz.mp3']);
   await page.evaluate(() => begin(true));
   await page.waitForFunction(() => film.play(0), null, { timeout:8000 });
   await page.waitForFunction(() => film.update(.016) && document.querySelector('.wf-montage video')?.currentTime > .25);
@@ -251,6 +253,57 @@ try {
   }
   assert.equal(downloads,1);
   await page.evaluate(() => film.dispose());
+  // Pause real decoded pictures and resize the same page. Confirm the
+  // lettering lives inside the viewport, independently of the cover crop.
+  await page.evaluate(async () => {
+    await import('/js/welcome/film/film.css');
+    const { titles } = await import('/js/welcome/film/overlay.js');
+    window.overlay = titles(() => film.dispose(), () => film.pause(), false);
+    overlay.show(3, 'arrival');
+    const matte = document.querySelector('.welcome-film .wf-matte');
+    if (getComputedStyle(matte).display !== 'none') throw Error('Live shot still letterboxed');
+  });
+  for (const [chapter,offset,label] of [[0,.5,'Praha'],[0,5.3,'Pardubice'],[2,1.3,'Among']]) {
+    const mobile = chapter === 2;
+    await page.evaluate(({chapter,mobile}) => {
+      begin(mobile);
+      if (chapter) film.prepare(chapter);
+      overlay.insert('montage-' + chapter, true);
+    }, {chapter,mobile});
+    await page.waitForFunction(i => film.play(i), chapter, {timeout:8000});
+    await page.waitForFunction(({offset,label}) => {
+      if (!film.update(.016)) throw Error('No visible picture');
+      const card = document.querySelector('.wf-montage-title');
+      const video = document.querySelector('.wf-montage video');
+      if (video.currentTime < offset || card.hidden || card.style.opacity !== '1' ||
+          !card.textContent.includes(label)) return false;
+      film.pause();
+      return true;
+    }, {offset:offset + (mobile ? 15.3 : 0),label}, {timeout:9000});
+    for (const [width,height] of [[1280,720],[1720,720],[1920,540],[844,390],[390,844]]) {
+      await page.setViewportSize({width,height});
+      const result = await page.evaluate(() => {
+        const video = document.querySelector('.wf-montage video');
+        const rect = video.getBoundingClientRect();
+        const button = document.querySelector('.welcome-film button').getBoundingClientRect();
+        const text = [...document.querySelectorAll('.wf-montage-title > *')];
+        return {
+          full:rect.left===0 && rect.top===0 && rect.width===innerWidth && rect.height===innerHeight,
+          fit:getComputedStyle(video).objectFit,
+          title:text.length===2 && text.every(span => {
+            const box = span.getBoundingClientRect();
+            return box.width>0 && box.left>=0 && box.right<=innerWidth &&
+              box.top>=0 && box.bottom<=innerHeight && (box.top>=button.bottom || box.right<=button.left);
+          }),
+          skip:document.elementFromPoint(button.x+8,button.y+20)?.closest('button')?.ariaLabel,
+        };
+      });
+      assert.deepEqual(result, {full:true, fit:'cover', title:true, skip:'Přeskočit film'},
+        label + ' at ' + width + 'x' + height);
+    }
+    await page.evaluate(() => film.dispose());
+  }
+  await page.evaluate(() => overlay.dispose());
   assert.deepEqual(errors,[]);
   console.log({ skipped, delayed:delayed.size, rejected, media, errors });
 } finally {

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Parts, sides, tau } from './parts.js';
+import { Searchlight } from '../police-searchlight.js';
 import { CAR_CY, FOOT_CY } from '../policetune.js';
 
 const olive = 0x4c5844, dark = 0x273128, steel = 0x545e58, black = 0x141b1c;
@@ -196,7 +197,6 @@ function rotor(radius) {
   return mesh;
 }
 
-const down = new T.Vector3(0, -1, 0);
 export function makeGunship(scene) {
   const root = new T.Group();
   const gun = gunMount(root, !!scene?.add);
@@ -214,14 +214,13 @@ export function makeTransport(scene) {
   const doors = transportDoors(root);
   const flight = flightModel(scene, root, -3.83);
   return {
-    mesh: root,
+    ...flight,
     update(u, dt, ctx) {
       root.position.copy(u);
       root.rotation.set(u.pitch, u.heading, u.roll, 'YXZ');
       doors(u);
       flight.update(u, dt, ctx);
     },
-    dispose: flight.dispose,
   };
 }
 
@@ -231,46 +230,28 @@ function flightModel(scene, root, nose) {
   tail.position.set(0.33, 2.05, 8.4);
   tail.rotation.set(0, 0, Math.PI / 2, 'ZYX');
   const beacon = new Parts().oval(0xff3e1a, 0, 2.99, 8.74, 0.17, 0.16, 0.17).mesh('Beacon', 'glow');
-  const lamp = new Parts().oval(0xfff1b1, 0, 0, 0, 0.27, 0.21, 0.21).mesh('Lamp', 'glow');
-  lamp.position.set(0, -0.76, nose);
+  const lamp = new Parts().oval(0xe4f2ff, 0, 0, 0, 0.21, 0.16, 0.21).mesh('Lamp', 'glow');
+  lamp.position.set(0, -0.94, nose);
   root.add(main, tail, beacon, lamp);
-  // A transparent searchlight is the visible warning for an incoming burst.
-  // Its length ends at the target, with no extra real-time shadow camera.
-  const beam = new T.Mesh(new T.ConeGeometry(1, 1, 18, 1, true).translate(0, -0.5, 0),
-    new T.MeshBasicMaterial({ color: 0xffecbc, transparent: true, depthWrite: false,
-      blending: T.AdditiveBlending, opacity: 0.09, side: T.DoubleSide }));
-  beam.material.forceSinglePass = true;
-  beam.name = 'Searchlight';
-  const dir = new T.Vector3();
-  scene.add(root, beam);
+  scene.add(root);
+  const light = new Searchlight(scene, lamp);
   let blink = 0;
   return {
-    mesh: root,
-    update(u, dt, ctx) {
+    mesh: root, light,
+    update(u, dt) {
       const step=dt*(u.rotorSpeed??62)/62;
       main.rotation.y = (main.rotation.y + step * 4.5 * tau) % tau;
       tail.rotation.y = (tail.rotation.y + step * 19 * tau) % tau;
       blink = (blink + dt) % 1.2;
       beacon.visible = !(u.damage>=1) && (blink < 0.11 || (blink > 0.22 && blink < 0.31));
-      const landing = u.drop?.hover;
-      lamp.visible = beam.visible = landing || (u.sees && Number.isFinite(ctx.py));
-      if (!beam.visible) return;
-      lamp.getWorldPosition(beam.position);
-      if (landing) dir.set(u.x, (u.drop.lines[0].ground + u.drop.lines[1].ground) * 0.5, u.z);
-      else dir.set(ctx.px, ctx.py, ctx.pz);
-      dir.sub(beam.position);
-      beam.scale.set(4.2, dir.length(), 4.2);
-      beam.quaternion.setFromUnitVectors(down, dir.normalize());
-      beam.material.opacity = landing ? 0.085 : u.aim > 0 ? 0.105 : 0.05;
     },
     dispose() {
-      scene.remove(root, beam);
+      scene.remove(root);
+      light.dispose();
       root.traverse(part => part.geometry?.dispose());
       // Parts materials are shared with player aircraft.
       main.material.dispose();
       tail.material.dispose();
-      beam.geometry.dispose();
-      beam.material.dispose();
     },
   };
 }

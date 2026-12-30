@@ -66,9 +66,13 @@ function manual(car) {
     !car.ai && !car.gone && !car.rocketWreck && (!car.armourModel || car.stolen && !car.pursuit);
 }
 
-export function toggleIgnition(car, now) {
+export function toggleIgnition(car, now, radio) {
   if (!manual(car) || car.theftAccess === 'open' || !switchable(car) || !stopped(car)) return;
-  if (car.ignition === 'running') return shutDown(car);
+  if (car.ignition === 'running') {
+    setHeadlights(car, false);
+    if (radio?.car === car) radio.stop();
+    return shutDown(car);
+  }
   if (car.ignition === 'off' && electricCar(car) && !(car.damage >= 1) && !dry(car)) {
     car.ignition = 'running';
     return 'start';

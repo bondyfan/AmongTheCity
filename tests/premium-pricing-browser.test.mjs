@@ -210,8 +210,8 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
     });
     console.log(gpu);
     assert.ok(gpu.api === 'webgpu' && gpu.active && gpu.vendor && gpu.fallback === false);
-    const draft = page.locator('.fp-details');
-    const beforeOffer = await draft.innerText();
+    const draft = page.locator('.fp-name input');
+    await draft.fill('Tereza');
     const focus = page.locator('.fp-view');
     await focus.focus();
     await page.evaluate(async () => {
@@ -226,7 +226,7 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
     await closed();
     await page.waitForFunction(() => document.activeElement?.classList.contains('fp-view'));
     assert.equal(await page.locator('.fp.atc-open').count(),1);
-    assert.equal(await draft.innerText(),beforeOffer);
+    assert.equal(await draft.inputValue(),'Tereza');
     assert.equal(await page.evaluate(() => document.body.dataset.panelOpen),'1');
     await page.keyboard.press('Escape');
     await page.locator('.fp.atc-open').waitFor({state:'hidden'});

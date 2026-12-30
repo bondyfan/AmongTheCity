@@ -10,6 +10,8 @@ import { Frame } from '../landmarksframe.js';
 import { signBrand, signAspect, signQuad } from './signs.js';
 import { dressFast } from './dressfast.js';
 import { dressShow } from './dressshow.js';
+import { albertFacade } from './albert/facade.js';
+import { billaFacade } from './billa/facade.js';
 import { apronOf } from './site.js';
 import { lidlFacade } from './lidl/facade.js';
 
@@ -36,7 +38,7 @@ function wallSign(kit, ctx, brand, x, z, yc, w, h, mx, mz) {
 /** The chain's sign over the door and on the flanks. */
 function facadeSigns(kit, site, ctx) {
   const chain = site.chain, A = chain.arch, sq = !!chain.sign.square;
-  const brand = signBrand(chain);
+  const brand = chain.id === 'diy' ? { label: site.shopName.toUpperCase(), sign: chain.sign.bg, trim: chain.sign.fg } : signBrand(chain);
   const top = site.hF, bandH = A.bandH ?? 0;
   // over the door: a square tile on the wall over the canopy, or a panel in the band
   let w, h, yc;
@@ -142,24 +144,52 @@ export function dressStore(kit, f, site, ctx) {
   const chain = site.chain, A = chain.arch, sp = site.spots;
   const F = new Frame(kit, site.door.x, site.door.z, site.nx, site.nz, 0);
   kit.ao = false;
+  if (chain.id === 'albert') {
+    apron(kit, F, site);
+    albertFacade(kit, F, site, ctx);
+    trolleys(kit, F, site);
+    kit.ao = true;
+    return;
+  }
   if (chain.id === 'lidl') {
     apron(kit, F, site);
     lidlFacade(kit, F, site, ctx);
     kit.ao = true;
     return;
   }
+  if (chain.id === 'billa') {
+    apron(kit, F, site);
+    billaFacade(kit, F, site, ctx);
+    kit.ao = true;
+    return;
+  }
   if (chain.kind === 'fast') { dressFast(kit, F, site, ctx, f); kit.ao = true; return; }
   if (chain.kind === 'showroom') { dressShow(kit, F, site, ctx); kit.ao = true; return; }
+  if (chain.kind === 'fuel') {
+    apron(kit, F, site);
+    const h = site.hF - .42;
+    wallSign(kit, ctx, signBrand(chain), site.door.x, site.door.z, h, 3.28, .76, site.nx, site.nz);
+    kit.set(A.frame, K.metal);
+    F.box(-1.64, 1.64, 0, .24, site.floor + 2.64, site.floor + 2.78);
+    kit.set(0xffefd1, K.plaster); kit.gl = 1;
+    F.flat(-1.59, 1.59, .08, .19, site.floor + 2.63, false);
+    kit.gl = 0; kit.ao = true;
+    return;
+  }
 
   // ---- the canopy ----
   const c = sp.canopy;
   kit.set(A.canopy, K.metal);
   F.box(c.u0, c.u1, -0.05, c.d, c.y, c.y + 0.26, null, true, false);
+  if (chain.kind === 'hobby') {
+    const [x, z] = site.dw(0, c.d + .04);
+    signQuad(ctx?.marks, signBrand(chain, 'entry'), x, z, kit.ground + c.y + .28, 2.4, .6, site.nx, site.nz);
+  }
   kit.set(0xf4f4f0, K.plaster); kit.gl = 0.7;            // its soffit, lit after dark
   F.flat(c.u0, c.u1, 0, c.d, c.y, false);
   kit.gl = 0;
   kit.set(A.style === 'hall' ? STEEL : A.frame, K.metal);
-  const cols = Math.max(2, Math.round((c.u1 - c.u0) / 5.5) + 1);
+  const cols = chain.kind === 'hobby' ? 2 : Math.max(2, Math.round((c.u1 - c.u0) / 5.5) + 1);
   for (let i = 0; i < cols; i++) column(kit, F, c.u0 + 0.3 + (c.u1 - c.u0 - 0.6) * i / (cols - 1), c.d - 0.3, c.y);
   // a portal round the doors of the big boxes: two fins and a beam in the chain's colour
   if (A.portal !== undefined) {

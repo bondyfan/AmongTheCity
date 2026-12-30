@@ -2,11 +2,11 @@
 // refreshes so a finger can actually complete a tap on the secondary action.
 export function huntHint(hint,offer,mobile,alternate) {
   hint.classList.remove('hidden');
-  const label=offer.label, alt=offer.alt?.label;
+  const label=offer.label, alt=offer.alt?.label, note=offer.note ?? '';
   const key=document.createElement('kbd');
   key.textContent=mobile?'Akce':'E';
-  if(mobile && alt && hint.lastElementChild?.matches('button') &&
-      hint.lastElementChild.textContent===alt && hint.firstElementChild?.nextSibling?.textContent===' '+label) return;
+  if(mobile && alt && hint.querySelector('button')?.textContent===alt &&
+      (hint.querySelector('small')?.textContent ?? '')===note && hint.firstElementChild?.nextSibling?.textContent===' '+label) return;
   hint.replaceChildren(key,' '+label);
   if(!alt) return;
   hint.append(' · ');
@@ -21,6 +21,12 @@ export function huntHint(hint,offer,mobile,alternate) {
     const other=document.createElement('kbd');
     other.textContent='F';
     hint.append(other,' '+alt);
+  }
+  if(note) {
+    const line=document.createElement('small');
+    line.style.cssText='display:block;color:#cad9ef;text-align:center';
+    line.textContent=note;
+    hint.append(line);
   }
 }
 

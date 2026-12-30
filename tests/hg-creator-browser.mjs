@@ -324,6 +324,9 @@ try {
     window.choice = chooseFreeCharacter();
   });
   console.log('free play',await active(solo));
+  await click('Nová postava');
+  await page.locator('.fp-name input').fill('Jana Testovací');
+  await click('Vybrat vzhled');
   await onlyHG();
   await click('Náhodná postava');
   await onlyHG();
@@ -377,6 +380,8 @@ try {
   },missing);
   await active(solo);
   assert.match(await page.locator('.fp-details').innerText(),/Dočasně/);
+  await page.locator('.fp-name input').fill('Zdeněk');
+  await click('Uložit jméno');
   await click('Pokračovat, kde jsem skončil');
   const result = await page.evaluate(()=>window.choice);
   assert.equal(result.freeLook,undefined);

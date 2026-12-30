@@ -29,6 +29,7 @@ import { STAMPS, STAMP_REGIONS, regionHeight } from './terrainstamps.js';
 import { riverbedInto } from './riverbed.js';
 import { dataUrl, region } from './regions.js';
 import { summit } from './kuneticka/terrain.js';
+import { hobbyHighPoint } from './stores/hobby/ground.js';
 
 // (the live region's folder: data/ for the Czech world, data/regions/mahe/ on Mahé)
 const TERRAIN_URL = (tx, tz) => dataUrl(`terrain/${tx}_${tz}.bin`);
@@ -88,14 +89,18 @@ export class Terrain {
    * mirroring geo.ensureTiles: a failure leaves the tile absent and the ground
    * flat there, which is a worse map but a working game.
    */
-  ensure(x, z, reach = 3000) {
-    if (this.gridDir) pruneGrids(this,x,z,reach);
+  ensure(x, z, reach = 3000, { prefetch = false } = {}) {
+    // A speculative second location must leave the current ground intact.
+    if (this.gridDir && !prefetch) pruneGrids(this,x,z,reach);
     const T = this.tile;
     const t0x = Math.floor((x - reach) / T), t1x = Math.floor((x + reach) / T);
     const t0z = Math.floor((z - reach) / T), t1z = Math.floor((z + reach) / T);
     for (let tx = t0x; tx <= t1x; tx++) {
       for (let tz = t0z; tz <= t1z; tz++) {
         const key = tx + ',' + tz;
+        // An explicit new destination can retry a failed survey that the
+        // manifest says exists. Normal frame updates keep misses cached.
+        if (prefetch && this.grids.get(key) === null && this.hasGrid?.(key)) this.grids.delete(key);
         if (this.grids.has(key) || this._pending.has(key)) continue;
         if (this.hasGrid && !this.hasGrid(key)) continue;
         this._pending.add(key);
@@ -301,6 +306,7 @@ export function groundFor(f, terrain) {
     if (h > hi) hi = h;
   }
   if (!known) return 0;                       // nothing known yet: flat, uncached
+  if (f.n || f.u) hi = hobbyHighPoint(f, terrain, hi);
   const fall = hi - lo;
   const g = lo + Math.min(fall * 0.2, 1.2);
   // Same discipline as the water: never remember a number measured against

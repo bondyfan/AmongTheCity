@@ -70,9 +70,14 @@ function city(uid='local:guest',room) {
     const arms=new Armory(null,true);
     arms.equip(arms.selectGroup(8),false);
     assert.equal(arms.step(.3,{pressed:true,held:true,aim:true}),'shot');
-    const foot={arms,world,combat:{targets:[]},cars,launch:(o,d)=>gun.launch(o,d,player.inCar),
-      hands:{},sounds:{fire(){}},stats:{shots:0}};
-    FootCombat.prototype.fire.call(foot,player,camera,0);
+    const foot=Object.assign(Object.create(FootCombat.prototype),{
+      arms,world,combat:{targets:[],now:1},cars,launch:(o,d)=>gun.launch(o,d,player.inCar),
+      hands:{},sounds:{fire(){}},stats:{shots:0},alertAt:0,reports:[],
+      report(kind){this.reports.push(kind);},
+    });
+    gun.reportShotDamage=origin=>foot.reportShotDamage(origin);
+    foot.fire(player,camera,0);
+    assert.deepEqual(foot.reports,[]);
     assert.equal(foot.stats.shots,1);
     assert.equal(arms.ammo.rounds,0);
     assert.equal(gun.live.length,1);
@@ -96,8 +101,9 @@ for (const kind of VEHICLE_KINDS) {
   test('R-1 from shoulder to '+kind+' and repair without touching another body',()=>{
     const s=city(), c=s.car(kind), other=s.car(kind,31,-18,4);
     const clean=other.mesh.userData.carState.body.geometry;
-    s.shoot(0,1.1,-18);
+    const foot=s.shoot(0,1.1,-18);
     s.drain();
+    assert.deepEqual(foot.reports,['strelba']);
     assert.equal(s.hits.length,1);
     assert.ok(s.hits[0].z>-18 && s.hits[0].z<-15);
     assert.ok(c.damage>=1 && c.flatTyres && c.brokenLamps && c.rocketWreck);

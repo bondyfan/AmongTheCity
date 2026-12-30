@@ -8,6 +8,7 @@ import { classicCabin, classicGauges, gaugeDrive } from './classic-gauges.js';
 const TAU = 2 * Math.PI;
 const themes = {
   silvia: ['SILVIA   Spec-R', '#72f1ed'],
+  ranger: ['WILDTRAK', '#f7a84a'],
   rx7: ['RX-7   13B', '#ffa34f'],
   picasso: ['C4 PICASSO', '#b9f4ed'],
   bmw: ['BMW    3', '#ff7047'],
@@ -128,7 +129,7 @@ export function makeInstruments(geometry, car) {
       // The needle wakes up before the first combustion cycle.
       const rpm = car.ignition === 'off' ? 0 : car.ignition === 'cranking' ? 225 : drive?.rpm;
       if (rpm != null) {
-        const scale = car.kind === 'rx7' ? 10 : 8;
+        const scale = car.kind === 'ranger' ? 5 : car.kind === 'rx7' ? 10 : 8;
         dial(g, 418, rpm / (1000*scale), car.kind === 'rx7' && rpm > 8000 ? '#ff4539' : accent, scale);
         label('× 1000', 418, 169, 16, '#ddeeff');
       } else {
@@ -143,6 +144,24 @@ export function makeInstruments(geometry, car) {
       label(name, 256, 204, 16, accent);
     }
     g.fillStyle = '#101b26'; g.fillRect(514, 0, 508, 224);
+    if (car.kind === 'ranger') {
+      // The centre half of the atlas is stretched onto a portrait display.
+      g.save();
+      g.translate(514,0);
+      g.scale(508/182,224/258);
+      g.fillStyle='#192e43'; g.fillRect(0,0,182,29);
+      label(time,31,15,12,'white');
+      label('4×4',150,15,12,accent);
+      if (hasMap) g.drawImage(chart,0,30,182,139);
+      else label(name,91,92,20,accent);
+      g.fillStyle='#26527d'; g.fillRect(0,171,182,39);
+      label(street || 'Navigace',91,190,13,'white',600,167);
+      label(radio?.station?.name || 'Ford Ranger',91,235,13,accent,600,167);
+      g.restore();
+      mat.color.setScalar(1 - night * .42);
+      map.needsUpdate = true;
+      return;
+    }
     if (hasMap) g.drawImage(chart, 724, 0);
     g.fillStyle = accent; g.fillRect(530, 54, 177, 3);
     const station = radio ? radio.station.name + (radio.status === 'live' ? '  ' + radio.volume + '%' : ' …') : name;

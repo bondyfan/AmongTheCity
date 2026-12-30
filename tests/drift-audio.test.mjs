@@ -81,11 +81,18 @@ test('RX-7 builds boost under power, vents on lift and keeps engine braking as t
   const gear=voices.player.gear;
   assert.ok(engine.spool>.75 && engine.bovE<.01);
   tick(9,0,0);
-  assert.ok(engine.bovE>.55 && !engine.cut && engine.popT>0);
+  assert.ok(engine.bovE>.55 && !engine.cut);
+  let pops=0;
   for(let i=1;i<99;i++) {
     tick(Math.min(22,9+i*.2),0,0);
+    if (voices.player.afterfire.pulse) {
+      assert.equal(voices.player.afterfire.cause,'lift');
+      assert.ok(engine.popE>.1);
+      pops++;
+    }
     assert.ok(voices.player.gear<=gear+1);
   }
+  assert.equal(pops,1);
   assert.ok(engine.bovE<.01 && engine.spool<.1);
   const exitGear=voices.player.gear;
   for(let i=0;i<32;i++) {

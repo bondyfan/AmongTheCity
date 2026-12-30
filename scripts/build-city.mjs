@@ -42,7 +42,9 @@ function area(pts) {
 // Members' ways may be SPLIT fragments — stitch outer fragments into closed
 // rings by matching endpoints, then pair each inner ring with the outer that
 // contains it. Returns [{o, i:[...]}]
-function assembleRelation(rel) {
+function assembleRelation(rel, strict = false) {
+  if (strict && rel.members?.some(m => m.type === 'way' && !m.geometry?.length)) return [];
+  let incomplete = false;
   const frags = { outer: [], inner: [] };
   for (const m of rel.members ?? []) {
     if (m.type !== 'way' || !m.geometry) continue;
@@ -66,12 +68,14 @@ function assembleRelation(rel) {
         }
       }
       if (key(cur[0]) === key(cur[cur.length - 1])) cur = cur.slice(0, -1);
+      else incomplete = true;
       if (cur.length >= 3) rings.push(cur);
     }
     return rings;
   };
   const outers = stitch(frags.outer);
   const inners = stitch(frags.inner);
+  if (strict && incomplete) return [];
   const inside = (pt, poly) => { // ray cast
     let inA = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -202,11 +206,11 @@ function processAreasLayer(name, keep) {
     if (!kind) continue;
     if (el.type === 'way' && el.geometry) {
       const o = ring(el.geometry);
-      if (closed(o) && Math.abs(area(o.slice(0, -1))) > 25)
+      if (closed(o) && Math.abs(area(o.slice(0, -1))) > (kind === 'cemetery' ? 0 : 25))
         out.push({ o: o.slice(0, -1), t: kind });
     } else if (el.type === 'relation') {
-      for (const poly of assembleRelation(el))
-        if (Math.abs(area(poly.o)) > 25)
+      for (const poly of assembleRelation(el, kind === 'cemetery'))
+        if (Math.abs(area(poly.o)) > (kind === 'cemetery' ? 0 : 25))
           out.push({ o: poly.o, i: poly.i.length ? poly.i : undefined, t: kind });
     }
   }
@@ -265,10 +269,10 @@ const roads = processRoads();
 const rails = processRails();
 const water = processWater();
 const green = processAreasLayer('green', t =>
-  t.leisure === 'park' || t.leisure === 'garden' ? 'park'
+  t.landuse === 'cemetery' || t.amenity === 'grave_yard' ? 'cemetery'
+  : t.leisure === 'park' || t.leisure === 'garden' ? 'park'
   : t.landuse === 'forest' || t.natural === 'wood' ? 'wood'
   : t.leisure === 'pitch' || t.leisure === 'playground' || t.leisure === 'stadium' ? 'pitch'
-  : t.landuse === 'cemetery' ? 'cemetery'
   : (t.landuse || t.natural || t.leisure) ? 'grass' : null);
 const paved = processAreasLayer('paved', t =>
   t.amenity === 'parking' ? 'parking'

@@ -1,6 +1,8 @@
+import { walkStride } from './cat.js';
+
 // size, sprint (m/s), stride (m), distance to a walker (m)
 export const traits={
-  cat:[1,5.6,.82,4.7], squirrel:[.89,4.4,.51,5.6], hedgehog:[.94,1.42,.24,2.4],
+  cat:[1,5.6,1.18,4.7], squirrel:[.89,4.4,.51,5.6], hedgehog:[.94,1.42,.24,2.4],
   mouse:[.42,2.7,.18,3.8], rat:[.76,3.6,.33,4], lizard:[1,2.4,.22,2.9],
   snake:[1,1.62,.45,3.6], newt:[.68,.78,.13,1.9],
   butterfly:[1,2.2,.23,1.9], grasshopper:[1,1.68,.38,1.35],
@@ -61,7 +63,7 @@ function place(a,dt,time,speed) {
     jump=Math.sin(Math.PI*u);
     tilt=dir*(1-2*u)*jump*1.12;
     crouch=1-.1*jump;
-    if(seat && u===1) yaw=end.yaw;
+    if(seat && u===1 && a.state!=='return') yaw=end.yaw;
   } else if(a.state==='hide' && at===d && end.type!=='ground') {
     crouch=.65;
   }
@@ -79,9 +81,15 @@ function place(a,dt,time,speed) {
   const mesh=rig.mesh;
   const turn=Math.atan2(Math.sin(yaw-mesh.rotation.y),Math.cos(yaw-mesh.rotation.y));
   mesh.position.set(x,y,z);
-  mesh.rotation.set(0,a.height?yaw:mesh.rotation.y+turn*Math.min(1,dt*22),tilt,'YZX');
+  const maxTurn=dt*(a.gallop?16:5.8);
+  const delta=kind==='cat'?Math.max(-maxTurn,Math.min(maxTurn,turn)):turn*Math.min(1,dt*22);
+  mesh.rotation.set(0,a.height?yaw:mesh.rotation.y+delta,tilt,'YZX');
   mesh.scale.set(1,crouch,1).multiplyScalar(size*(.93+.15*a.seed));
-  rig.pose(time,a.phase,energy,a.alarm?1:0,jump);
+  if(kind==='cat') {
+    const target=a.turning?.72:Math.min(1,speed/.3);
+    a.weight=(a.weight??0)+Math.max(-dt*6,Math.min(dt*9,target-(a.weight??0)));
+    rig.pose(time,a.phase,a.weight,a.alarm?1:0,jump,a,ground);
+  } else rig.pose(time,a.phase,energy,a.alarm?1:0,jump);
 }
 
 export function move(a,dt,clock) {
@@ -89,6 +97,11 @@ export function move(a,dt,clock) {
   const [,run,stride]=traits[kind];
   a.alarm=Math.max(0,a.alarm-dt);
   const t=clock+a.seed*38;
+  const cat=kind==='cat',from=a.at;
+  if(cat) {
+    a.turning=false;
+    a.gallop=a.state==='flee';
+  }
   let speed=0;
   if(a.state==='hide') {
     if(!a.alarm && (a.wait-=dt)<=0) {
@@ -104,17 +117,25 @@ export function move(a,dt,clock) {
     if(!a.height) a.state='return';
   } else {
     if(a.state==='forage' && a.target===a.at && (a.wait-=dt)<=0) {
-      a.target=a.at>0?0:Math.min(approach*.65,d*.35)*(1+.27*Math.sin(t));
+      const range=cat?Math.min(approach*.92,d*.62)*(1+.07*Math.sin(t)):
+        Math.min(approach*.65,d*.35)*(1+.27*Math.sin(t));
+      a.target=a.at>0?0:range;
       a.wait=1.4+1.1*Math.sin(1.3*t);
     }
     const diff=a.target-a.at;
     if(diff) {
       a.dir=Math.sign(diff);
       speed=run*(a.state==='flee'?1:a.state==='return'?.44:.21);
+      if(cat) {
+        const yaw=path.yaw+(a.dir<0?Math.PI:0);
+        a.turning=Math.cos(yaw-a.rig.mesh.rotation.y)<.9999;
+        if(!a.gallop) speed=Math.min(.59+.14*a.seed,(a.pace??0)+dt*2.8,Math.sqrt(4.6*Math.abs(diff)));
+      }
       if(a.at>approach || a.at===approach && diff>0) {
         const height=end.type==='bench'?.29:end.top+.29-(ground(path,approach)+ground(path,d))*.5;
         speed=(d-approach)/Math.sqrt(8*height/9.81);
       }
+      if(a.turning) speed=0;
       const step=Math.min(Math.abs(diff),speed*dt);
       a.at=step===Math.abs(diff)?a.target:a.at+a.dir*step;
     }
@@ -133,6 +154,12 @@ export function move(a,dt,clock) {
       a.state='forage';a.wait=1;
     }
   }
-  a.phase+=speed*dt*2*Math.PI/stride;
+  if(cat) {
+    // Scale the walking cycle with the actual displacement of this
+    // individual, including its last partial step and acceleration.
+    const cycle=(a.gallop?stride:walkStride)*(.93+.15*a.seed);
+    a.phase+=2*Math.PI*(a.turning?dt*1.95:Math.abs(a.at-from)/cycle);
+    a.pace=speed;
+  } else a.phase+=speed*dt*2*Math.PI/stride;
   place(a,dt,t,speed);
 }

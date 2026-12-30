@@ -34,7 +34,7 @@ async function drive() {
   await settle();
   await press('e');
   await wait(()=>__atc.game.car===probe.car && !__atc.player.boarding && !__atc.player.doorAnim);
-  if (await page.evaluate(()=>probe.car.ignition==='off')) await press('f');
+  if (await page.evaluate(()=>probe.car.ignition==='off')) await page.keyboard.press('f',{delay:700});
   await wait(()=>probe.car.ignition==='running');
   await page.keyboard.down('w');
   try { await wait(()=>probe.metres()>8); }
@@ -201,7 +201,7 @@ try {
   });
   await wait(()=>probe.frame>5);
   await sample('octaviaCombi','roe');
-  await sample('bmw','boar');
+  await sample('bmw','rabbit');
   assert.deepEqual(report.errors,[]);
   report.complete=true;
 } catch(e) {

@@ -22,6 +22,7 @@
 // and an unmown meadow, which is most of what stops a field looking like a lawn.
 
 import { clearHallPlants } from './anti-strike/hall-site.js';
+import { dealerSites, showBays } from './stores/showplaces.js';
 import { stampPolygon } from './polygon-grid.js';
 import { region } from './regions.js';
 import { YardCover } from './grass-yard.js';
@@ -433,7 +434,29 @@ export class GrassMask {
       }
     }
     if (czech) clearHallPlants(m,N,RES,x0,z0);
+    const dealers=dealerSites(ci,cj);
+    if (dealers) clearDealerPaving(m,x0,z0,dealers);
     this.masks.set(key,m);
+  }
+}
+
+// Showroom asphalt streams separately from the map's parking polygons.
+// Clear the stalls, their pull-out strips and the paved approach just once
+// per affected chunk, including a cell margin for blades at the edge.
+function clearDealerPaving(m,x0,z0,dealers) {
+  function strip(x,z,nx,nz,half,lo,hi) {
+    const point=(u,v)=>[x+nz*u+nx*v,z-nx*u+nz*v];
+    fillPolygon(m,x0,z0,[point(-half,lo),point(half,lo),point(half,hi),point(-half,hi)],null,0);
+  }
+  for (const p of dealers) {
+    const a=p.lot[0]/10000,nx=Math.sin(a),nz=Math.cos(a);
+    let reach=9.6;
+    for (const b of showBays(p)) {
+      strip(b.x,b.z,b.nx,b.nz,2.52,-6.62,6.62);
+      reach=Math.max(reach,(b.x-p.x)*nx+(b.z-p.z)*nz+6);
+    }
+    if (p.front!=null) strip(p.x,p.z,nx,nz,5.9,-2.5,Math.min(23.6,reach)+1.9);
+    else strip(p.x,p.z,nx,nz,4.95,-3.75,3.75);
   }
 }
 

@@ -89,6 +89,13 @@ export function cabinPassenger(player, seatName = '14A') {
       player.walkT += distance * 5;
       player._animate(player.walkT, Math.min(1, distance / Math.max(dt*2,.001)), 0, distance / Math.max(dt,.001));
     },
+    // Crew and passengers remain in the lit cabin in flight even when
+    // the ground collision deck and the exterior steps are disabled.
+    inside(x, z, y) {
+      if (!pose || Math.abs(y - floorY()) >= 1.2 || Math.abs(x - pose.x) + Math.abs(z - pose.z) > 40) return false;
+      const { lx, lz } = toLocal(x, z);
+      return inCabin(lx, lz);
+    },
     /** Is the player inside the cabin (plane-local test)? */
     aboard() {
       if (!pose) return false;

@@ -59,7 +59,7 @@ import { fortifications } from './kuneticka/quarry.js';
 import { curtain } from './kuneticka/curtain.js';
 import { clearSummit } from './kuneticka/groves.js';
 import { townModels, townModel } from './town-landmarks.js';
-import { STORE_LANDMARKS, storeLandmark } from './stores/landmark.js';
+import { STORE_LANDMARKS, storeLandmark, storeCandidate } from './stores/landmark.js';
 
 /**
  * id: stable key. name: OSM name it must agree with when the feature has one.
@@ -226,7 +226,7 @@ export function landmarkOf(f) {
   const c = f._lm;
   if (c !== undefined) return c ? BY_ID.get(c) ?? null : null;
   let hit = modelAt(f);
-  if (!hit && f.n) hit = storeLandmark(f);
+  if (!hit && storeCandidate(f)) hit = storeLandmark(f);
   if (!hit) hit = townModel(f);
   f._lm = hit ? hit.id : '';
   return hit;

@@ -26,6 +26,8 @@
 // hours: [opens, closes] in hours of the day; closes 24 means it never shuts
 
 import { sellsCars, SHOW_NAME } from './showtags.js';
+import { fuelChains } from './fuel/brands.js';
+import { HOBBY_CHAINS, LOCAL_HOBBY, hobbyTrade, diyTrade } from './hobby/brands.js';
 
 const HOUSING = /^(apartments|residential|dormitory|terrace|panel|house|detached|semidetached_house|bungalow)$/;
 
@@ -47,14 +49,14 @@ export const CHAINS = [
     sign: { bg: 0xe10915, fg: 0xffffff, square: true, big: 'K' },
     shop: { aisles: 10, tills: 10, self: 8, bakery: true, butcher: true } }),
   market({ id: 'albert', re: /^albert\b/i, label: 'Albert', maxA: 30000,
-    arch: { style: 'box', hF: 6.4, hB: 6.4, glassF: 0.45, glassS: 0, wall: 0xe9eaea, base: 0x8e9296,
-      band: 0x0072bc, bandH: 1.3, frame: 0x34383d, roof: 0x8f9498, canopy: 0xf2f3f3, door: 'centre', doorW: 3.6 },
-    sign: { bg: 0x0072bc, fg: 0xffffff },
+    arch: { style: 'box', hF: 6.4, hB: 6.4, glassF: .59, glassS: 0, wall: 0xb9b5af, base: 0x666869,
+      band: 0x252c35, bandH: 1.25, frame: 0x29323a, roof: 0x8f9498, canopy: 0xd1d7d8, door: 'centre', doorW: 3.6 },
+    sign: { bg: 0xffffff, fg: 0x0076b9 }, trolley: 0x78b62b,
     shop: { aisles: 7, tills: 6, self: 6, bakery: true } }),
-  market({ id: 'billa', re: /^(oc )?billa\b/i, label: 'Billa',
-    arch: { style: 'box', hF: 6.2, hB: 6.2, glassF: 0.55, glassS: 0.2, wall: 0xf4f2ea, base: 0x8e9296,
-      band: 0xe2001a, bandH: 1.4, frame: 0x2f3338, roof: 0x8f9498, canopy: 0xffe600, door: 'corner', doorW: 3.4, portal: 0xc9a777 },
-    sign: { bg: 0xe2001a, fg: 0xffe600, text: 'BILLA' },
+  market({ id: 'billa', re: /^(oc )?billa\b/i, label: 'BILLA', trolley: 0xcf1526,
+    arch: { style: 'box', hF: 6.2, hB: 6.2, glassF: .61, glassS: .28, wall: 0xe9e9e6, base: 0x65686c,
+      band: 0x383c41, bandH: .12, frame: 0x272d33, roof: 0x85898d, canopy: 0xffca10, door: 'corner', doorW: 3.4 },
+    sign: { bg: 0xd81824, fg: 0xffda19, text: 'BILLA' },
     shop: { aisles: 6, tills: 5, self: 4, bakery: true, deli: true } }),
   market({ id: 'penny', re: /^penny\b/i, label: 'Penny',
     arch: { style: 'box', hF: 5.8, hB: 5.8, glassF: 0.4, glassS: 0, wall: 0xf0efea, base: 0x8e9296,
@@ -104,9 +106,10 @@ export const CHAINS = [
       band: 0x191a1c, bandH: 1.3, frame: 0x1f2124, roof: 0x8f9498, canopy: 0x191a1c, door: 'centre', doorW: 5.2 },
     sign: { bg: 0x191a1c, fg: 0xffffff, accent: 0x54dbc9, text: SHOW_NAME, square: true, rule: 0x54dbc9 },
     show: { slots: 3, adviser: { hours: [9, 20] } } }),
+  ...HOBBY_CHAINS, LOCAL_HOBBY,
 ];
 
-const BY_ID = new Map(CHAINS.map((c) => [c.id, c]));
+const BY_ID = new Map([...CHAINS, ...fuelChains].map((c) => [c.id, c]));
 export const chainById = (id) => BY_ID.get(id) ?? null;
 
 /** Dev and measurement switch: off, every chain store is a generic building again. */
@@ -136,14 +139,16 @@ const ringArea = (o) => {
 export function standalone(f, chain) {
   if (!f?.o || f.o.length < 4 || (f.y ?? 0) > 0.5) return false;
   if (HOUSING.test(f.t ?? '') || f.t === 'train_station' || f.t === 'transportation') return false;
-  if ((f.h ?? 4.3) > 11 || (f.lv ?? 1) > 3) return false;
+  const hobby = chain.kind === 'hobby';
+  if ((f.h ?? 4.3) > (hobby && f.lv === 1 ? 14 : 11) || (f.lv ?? 1) > 3) return false;
   const a = f._area !== undefined ? Math.abs(f._area) : ringArea(f.o);
   // a courtyard makes it a block, not a shed; a light well a few metres across does not
   let hole = 0;
   for (const h of f.i ?? []) if (h.length >= 3) hole += ringArea(h);
   if (hole > a * 0.12) return false;
   const u = f.u ?? '';
-  if (chain.kind === 'showroom' ? !sellsCars(f) || f._counter
+  if (hobby ? !hobbyTrade(f, chain)
+    : chain.kind === 'showroom' ? !sellsCars(f) || f._counter
     : chain.kind === 'fast' ? u !== 'fast_food' && u !== 'restaurant'
     : !/^(supermarket|hypermarket|wholesale|convenience)$/.test(u)) return false;
   return a >= chain.minA && a <= chain.maxA;
@@ -152,7 +157,8 @@ export function standalone(f, chain) {
 /** The chain whose standalone store this building is, or null. */
 export function storeChain(f) {
   if (!STORES.on || !f) return null;
-  const c = f.u === 'car' ? chainById('autosalon') : chainOfName(f.n);
+  if (f._fuelShop) return chainById(f._fuelShop);
+  const c = f.u === 'car' ? chainById('autosalon') : chainOfName(f.n) ?? (diyTrade(f.u) ? LOCAL_HOBBY : null);
   return c && standalone(f, c) ? c : null;
 }
 

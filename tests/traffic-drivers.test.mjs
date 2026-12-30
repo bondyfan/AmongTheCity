@@ -61,7 +61,7 @@ test('passenger car profiles repeat by trip, patrols and commercial vehicles kee
     assert.ok(p);
     if (p.kind === 'semi') assert.equal(p.cityK,0);
     if (!p.cityK) {
-      assert.match(p.kind,/^(van|truck|semi)$/);
+      assert.match(p.kind,/^(van|truck|semi|ranger)$/);
       assert.equal(p.nightK,0);
       const cruise = e.speed*p.vK;
       assert.equal(p.vMax, p.kind === 'semi' ? Math.min(cruise,e.speed) : cruise);

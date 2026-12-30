@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as wallet from '../js/wallet.js';
 import { Bag } from '../js/stores/cart.js';
-
+import { withCargoKits } from '../js/hunting/cargo-kits.js';
 import { withTrunkFinds } from '../js/hunting/trunk-finds.js';
-
+import { readFreeBag } from '../js/free-bag.js';
 import { createTheftTrade } from '../js/theft/trade/index.js';
 import { createTools, TOOLS, XP_MAX } from '../js/theft/trade/tools.js';
 import { createContracts } from '../js/theft/trade/contracts.js';
@@ -16,7 +16,7 @@ const storage = () => {
   const values = new Map();
   return { getItem:k => values.get(k) ?? null, setItem(k,v) { values.set(k,v); } };
 };
-const makeBag = (store,key) => new Bag(withTrunkFinds(store),key);
+const makeBag = (store,key) => new Bag(withCargoKits(withTrunkFinds(store)),key);
 const destination = { x:220, z:28 };
 function fixture(store = storage(),key = 'atc-bag-a') {
   wallet.reset();
@@ -115,8 +115,9 @@ test('bag metadata round-trips with character checkpoint, boot finds, guard, tie
   assert.equal(tools.trust,0);
   assert.equal(host.bag.count(),3);
   host.bag.eat('rohlik');
-  const saved = JSON.parse(store.getItem('saved'));
+  const saved = readFreeBag(JSON.parse(store.getItem('saved')));
   assert.equal(saved.rohlik,2);
+  assert.equal(saved.tiedKits,1);
   assert.equal(saved.trunkFinds.length,3);
   assert.ok(saved.trunkFinds.includes('guard:1:car') && saved.trunkFinds.includes('fabia|p:2'));
   const other = fixture(store,'another').tools;

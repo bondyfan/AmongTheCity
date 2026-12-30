@@ -1,10 +1,12 @@
 import { WORLD_SAMPLES } from './world-samples.js';
 import { MobileViewCache } from './mobile-view-cache.js';
+import { MobileDrive } from './mobile-drive.js';
 import { MobileSurfaces } from './mobile-surfaces.js';
 import { prepareDesktopSurfaces } from './desktop-surfaces.js';
 import { GARMENT } from './garments.js';
 import { drawAirfield } from './airfield.js';
 import { drawClouds, warmClouds } from './cloud-volumes.js';
+import { TyreVolume } from './tyre-volume.js';
 import { flightPipeline } from './flight-surfaces.js';
 import { cameraDepth } from './view-depth.js';
 import { VENUE } from './venue-data.js';
@@ -150,8 +152,10 @@ export class WorldRenderer {
     if (WORLD_SAMPLES === 1) {
       this.mobile = new MobileSurfaces(device,layouts);
       this.mobileViews = new MobileViewCache();
+      this.mobileDrive = new MobileDrive();
     }
     this.windowPass = new WindowPass(device,this.module,this.layout,prepare);
+    this.tyres = new TyreVolume(this,prepare,HDR,blend);
     const basic = device.createPipelineLayout({bindGroupLayouts:[this.dataLayout]});
     const caster = {
       layout:basic,vertex:{module:this.module,entryPoint:'caster',buffers:[vertexLayout]},
@@ -308,6 +312,10 @@ export class WorldRenderer {
     const ranges=this.ranges;
     let prev, texture, bound;
     for (const draw of draws) {
+      if (draw.tyreSmoke) {
+        this.tyres.batch=draw;
+        continue;
+      }
       if (draw.volume) {
         drawClouds(pass,this,draw,HDR);
         prev=texture=bound=null;
@@ -454,6 +462,7 @@ export class WorldRenderer {
     this.resize(frame);
     this.cache.advance();
     this.mobileViews?.advance(this.cache,frame);
+    this.mobileDrive?.advance(this,frame);
     this.crowns.update(frame.climate?.bare ? null : frame.crownAtlas,this.textures,this.cache);
     draws.seats.update(frame.renderer,this.textures);
     draws.prepare(frame,this.cache,device);
@@ -521,6 +530,7 @@ export class WorldRenderer {
       this.batch(pass,draws.afterRain);
     }
     pass.end();
+    this.tyres.render(encoder,this);
     this.post.render(encoder,this.context.getCurrentTexture().createView(),frame,this);
     device.queue.submit([encoder.finish()]);
     this.trackSubmission();

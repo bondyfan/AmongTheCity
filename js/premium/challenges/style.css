@@ -1,0 +1,61 @@
+.ch-hud {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  z-index: 16;
+  pointer-events: none;
+  border-radius: 14px;
+  background: #081522ed;
+  color: #84ffdb;
+  border: 1px solid #6affca66;
+  padding: 6px 12px;
+  font: 650 14px/1.3 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ch-hud strong { font-size: 20px; color: white; }
+.ch-hud small { color: #82eaff; }
+.ch-hud small:empty { display: none; }
+.mobile .ch-hud { top: calc(max(6px, env(safe-area-inset-top)) + 48px); }
+@media (max-width: 760px), (max-height: 500px) {
+  .ch-hud { gap: 2px 9px; font-size: 12px; display: grid; grid-template-columns: auto auto; padding: 5px 9px; }
+  .ch-hud strong { font-size: 16px; }
+  .ch-hud small { grid-column: span 2; text-align: center; }
+}
+.atc-phone .ch-screen { overflow-wrap: anywhere; }
+.ch-screen h3, .ch-screen p { margin: 0 0 9px; }
+.ch-screen p { color: var(--ph-muted); line-height: 1.45; }
+.ch-screen .ch-card {
+  background: var(--ph-pane);
+  padding: 14px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  border-left: 3px solid var(--ph-mint);
+}
+.ch-screen .ch-card small { display: block; color: var(--ph-mint); margin-bottom: 6px; }
+.ch-screen .ch-card p:last-child { margin: 0; }
+.ch-screen .ch-result { color: var(--ph-mint); font-variant-numeric: tabular-nums; font-weight: 700; }
+.ch-screen input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  font-size: 16px;
+  padding: 8px;
+  margin: 6px 0;
+  color: inherit;
+  background: #050e1dab;
+  border: 1px solid #b0cde96e;
+  border-radius: 10px;
+  user-select: text;
+}
+.ch-screen input:focus-visible { outline: 2px solid var(--ph-mint); }
+.ch-screen .ph-primary { margin-bottom: 5px; }
+.ch-screen button:disabled { opacity: .58; cursor: default; }
+.ch-screen [role="status"]:not(:empty) { padding: 10px 0; color: #ffe0aa; }
+.ch-screen .ch-separator { border-top: 1px solid #ffffff24; margin: 12px 0; }
+.ch-screen summary { min-height: 38px; line-height: 38px; cursor: pointer; }

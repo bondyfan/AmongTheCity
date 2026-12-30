@@ -57,6 +57,8 @@ import { planToWorld } from './interiors.js';
 import { shopEdges } from './liege/streets.js';
 import { shopShell } from './stores/shop-boards.js';
 import { pickupPieces } from './stores/alza/layout.js';
+import { albertTenant } from './stores/albert/tenant.js';
+import { billaTenant } from './stores/billa/tenant.js';
 import { cornerFacade } from './stores/alza/pardubice.js';
 import { isTamTam } from './liege/carre-site.js';
 import { frontage as cafeFront } from './epee/site.js';
@@ -1520,6 +1522,8 @@ export function* interiorPiecesGen(plan) {
       }
     }
     if (!fi && plan.alza) pickupPieces(out,plan,push);
+    if (!fi && plan.albert) albertTenant(out,plan,push);
+    if (!fi && plan.billa) billaTenant(out,plan,push);
     for (const room of floor.rooms) { furnish(out, plan, floor, room, fi); yield; }
   }
   // the top floor needs a ceiling of its own — the facade's roof cap is

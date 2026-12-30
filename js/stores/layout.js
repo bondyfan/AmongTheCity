@@ -115,7 +115,7 @@ export function marketLayout(site) {
   const lc = (l0 + l1) / 2;
   for (let i = 0; i < nIsl; i++) {
     const a = aAisle0 + 1.3 + i * 3.1;
-    if (chain.id === 'lidl') pt('shelf', a, lc, { cat: 'produce' });
+    if (chain.id === 'billa' || chain.id === 'albert' || chain.id === 'lidl') pt('shelf', a, lc, { cat: 'produce' });
     for (const off of [-1.35, 1.35]) {
       fx('produce', a, lc + off, 'a', 2.4, { cat: 'produce', v: (i * 2 + (off > 0 ? 1 : 0)) % 6 });
       // served from its outer side, or from the lane where the wall is right behind it

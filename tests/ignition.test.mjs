@@ -5,10 +5,27 @@ import { bindIgnition, crankTime, ignitionHint, ignitionStep, releaseWheel, take
 import { carMix, readCarMix, passengerAudio } from '../js/netcaraudio.js';
 import { CarVoices } from '../js/carvoices.js';
 import { RoomChanges } from '../js/room-changes.js';
+import { ENGINE_KINDS } from '../js/enginekinds.js';
 
 register(new URL('./three-alias.mjs', import.meta.url));
 const { CAR_KINDS, driveStep, kindOf } = await import('../js/vehicles.js');
 const { RoomCars } = await import('../js/room-cars.js');
+const { starterCompression } = await import('../js/starter.js');
+
+test('rotary and piston starts feed finite samples into the shared cabin filters', () => {
+  for (const sampleRate of [44100,48000]) {
+    const ctx = {sampleRate, createBuffer(channels, length) {
+      const data = new Float32Array(length);
+      return {getChannelData: () => data};
+    }};
+    assert.ok(starterCompression(ctx,{eng:{}},.89,true).getChannelData(0).every(x=>x===0));
+    for (const [kind,spec] of Object.entries(ENGINE_KINDS)) for (const fallback of [true,false]) {
+      const pcm = starterCompression(ctx,spec,crankTime(kind)/1000,fallback).getChannelData(0);
+      assert.ok(pcm.every(Number.isFinite),kind);
+      assert.ok(pcm.subarray(sampleRate*.2,sampleRate*.5).some(x => Math.abs(x)>.05),kind);
+    }
+  }
+});
 
 const world = { collide: () => false, surfaceY: () => ({ y: 0, road: true }) };
 function make(kind = 'octavia') {

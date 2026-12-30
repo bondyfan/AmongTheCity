@@ -1,0 +1,126 @@
+.atc-routes {
+  padding: max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right))
+    max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+}
+.atc-routes .atc-pn {
+  max-height: 100%;
+  color-scheme: dark;
+  font-size: 15px;
+  line-height: 1.4;
+  overflow: hidden;
+  outline: 0;
+}
+.atc-routes .atc-pn.rt-wide { width: min(990px,100%); }
+.atc-routes .atc-pn-head { padding: 9px 16px; }
+.atc-routes .atc-pn-sub { color: #b4cbe0; }
+.atc-routes .atc-pn-body { min-height: 0; overscroll-behavior: contain; }
+.atc-routes .rt-wide .atc-pn-body {
+  display: grid;
+  grid-template-columns: minmax(0,1.65fr) minmax(270px,1fr);
+  gap: 20px;
+}
+.atc-routes h3 { font-size: 17px; margin: 0 0 5px; overflow-wrap: anywhere; }
+.atc-routes .rt-note, .atc-routes .rt-location {
+  font-size: 14px;
+  color: #bacce3;
+  margin: 5px 0 10px;
+  overflow-wrap: anywhere;
+}
+.atc-routes .rt-message { color: #ffe2a9; font-size: 14px; margin: 7px 0; }
+.atc-routes .rt-message:empty { display: none; }
+.atc-routes .rt-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.atc-routes .rt-invites {
+  margin-bottom: 16px;
+  padding: 15px;
+  border-radius: 12px;
+  background: linear-gradient(120deg, #1a4244, #1a2e3b);
+  border: 1px solid #396261;
+}
+.atc-routes .rt-route {
+  display: grid;
+  text-align: left;
+  width: 100%;
+  margin: 8px 0;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.atc-routes .rt-route strong { font-size: 16px; }
+.atc-routes .rt-route span { color: #bed6ec; font-weight: normal; }
+.atc-routes .rt-footer {
+  flex: none;
+  padding: 9px 16px;
+  border-top: 1px solid #ffffff24;
+  background: #101725;
+}
+.atc-routes .rt-footer .rt-message { margin-top: 0; }
+.atc-routes .rt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.atc-routes .rt-footer .rt-row { justify-content: flex-end; }
+.atc-routes .atc-btn {
+  padding: 8px 11px;
+  min-height: 42px;
+  min-width: 42px;
+  white-space: normal;
+  font-size: 14px;
+}
+.atc-routes .atc-pn-close { min-width: 40px; min-height: 40px; }
+.atc-routes .rt-accent { background: #78ebc4; color: #102b28; }
+.atc-routes .rt-accent:hover:not(:disabled) { background: #acffe4; }
+.atc-routes :is(input, select, canvas, button):focus-visible {
+  outline: 3px solid #ffce84;
+  outline-offset: 2px;
+}
+.atc-routes .rt-map, .atc-routes .rt-side { min-width: 0; }
+.atc-routes canvas {
+  width: 100%;
+  height: clamp(205px, 36vh, 360px);
+  display: block;
+  background: #1b222d;
+  border-radius: 10px;
+  touch-action: none;
+  cursor: crosshair;
+}
+.atc-routes canvas:active { cursor: grabbing; }
+.atc-routes .rt-location { font-size: 13px; font-variant-numeric: tabular-nums; }
+.atc-routes .rt-map select { margin: 8px 0; }
+.atc-routes .rt-settings { display: grid; gap: 10px; margin-bottom: 12px; }
+.atc-routes .rt-field, .atc-routes dt { display: block; color: #cbdaee; font-size: 14px; }
+.atc-routes dl div { display: flex; justify-content: space-between; gap: 12px; }
+.atc-routes dd { text-align: right; font-weight: bold; }
+.atc-routes input, .atc-routes select {
+  display: block;
+  margin-top: 2px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 7px 10px;
+  border: 1px solid #526785;
+  border-radius: 8px;
+  background: #101927;
+  color: #f3f6fe;
+  font: inherit;
+  font-size: 16px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.atc-routes .rt-gates { list-style: none; }
+.atc-routes .rt-gates button { width: 100%; text-align: left; margin-bottom: 6px; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .atc-routes .rt-wide .atc-pn-body { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .atc-routes .atc-pn-head, .atc-routes .rt-footer, .atc-routes .atc-pn-body { padding: 8px 10px; }
+  .atc-routes .atc-pn-sub { display: none; }
+  .atc-routes canvas { height: clamp(190px,33vh,280px); }
+  .atc-routes .atc-btn { padding: 6px 9px; }
+}
+@media (max-height: 520px) {
+  .atc-routes .atc-pn-head, .atc-routes .rt-footer { padding-block: 4px; }
+  .atc-routes .rt-wide .atc-pn-body { padding-block: 8px; }
+  .atc-routes canvas { height: 165px; }
+  .atc-routes .rt-footer { max-height: 35vh; overflow-y: auto; }
+}

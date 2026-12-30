@@ -3,10 +3,10 @@ import { PLAYER_SCALE } from '../config.js';
 import { clamp } from './plan.js';
 import { liveCrowd } from './peopleLive.js';
 import { hallGuests } from './guests.js';
-import { indoorProfile } from '../indoor-light/profiles.js';
+import { indoorProfile,indoorProfiles } from '../indoor-light/profiles.js';
 
 const {sin,cos,PI}=Math;
-function dress(g,i) {
+function dress(g,i,light) {
   const avatar=g.avatar;
   const seed=g.seed;
   const c=makeCitizen({seed,avatar,indoors:true,archetype:g.archetype,
@@ -17,7 +17,8 @@ function dress(g,i) {
   // Keep the high resolution wardrobe texture, but give each person the
   // coloured stage wash, including when daytime sunlight is above the cellar.
   const source=mesh.material, mat=mesh.material=source.clone();
-  indoorProfile(mat,'club-guest');
+  if(light?.profile==='dance-person')indoorProfiles.set(mat,light);
+  else indoorProfile(mat,'club-guest');
   mat.customProgramCacheKey=()=> 'dance-floor-'+source.type;
   mat.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
@@ -65,5 +66,6 @@ export function dance(j,q,b,style,pulse) {
 
 export function crowd(root,p,plan) {
   plan.guests??=hallGuests(p,plan);
-  return liveCrowd(root,p,plan,dress);
+  const light=plan.entrance ? null : indoorProfiles.get(root);
+  return liveCrowd(root,p,plan,(g,i)=>dress(g,i,light));
 }

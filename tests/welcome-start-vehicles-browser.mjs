@@ -18,7 +18,7 @@ async function play() {
   await page.waitForFunction(() => {
     checkGPU();
     const { parked, player } = __atc;
-    window.loan = parked.find(c => c.kind === 'octavia' && c.color === 0x2061aa &&
+    window.loan = parked.find(c => c.parkOrigin === 'loan' && c.kind === 'golf4' && c.color === 0x2061aa &&
       Math.hypot(c.x-player.pos.x, c.z-player.pos.z) < 48);
     return !!window.loan;
   });
@@ -100,7 +100,7 @@ try {
       checkGPU();
       return __atc.game.car === loan && !__atc.player.boarding && !__atc.player.bike;
     });
-    console.log('E entered the original Octavia');
+    console.log('E entered the starter Golf IV');
   }
 
   await menu();

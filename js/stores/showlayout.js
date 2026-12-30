@@ -16,6 +16,7 @@ import { SILVIA_PEARL, ROADSTER_WHITE, RX7_WINE } from '../carlook.js';
 import { relaxed } from '../playrules.js';
 import { makeSite, shopRect, inRing, hashK } from './site.js';
 import { roomOf } from './layout.js';
+import { planGallery } from './showplan.js';
 
 import { PRICE } from '../prices.js';
 import { profiles } from '../mahe/fleet.js';
@@ -81,83 +82,29 @@ export const headingOf = (dx, dz) => Math.atan2(-dx, -dz);
  *   points[]  { kind: 'spec', slot, a, b, x, z } the stand E reads the card on
  */
 export function showLayout(site) {
-  const room = roomOf(site), { W, D, bd } = room;
-  const start = Math.floor(hashK(site.key, 145) * kinds.length);
-  const gallery = W >= 30 && D >= 15;
-  const slots = gallery ? 5 : W >= 30 && D >= 10 ? site.chain.show.slots : Math.min(2, site.chain.show.slots);
-  const cars = Array.from({ length: slots }, (_, i) => kinds[(start + i) % kinds.length]);
-  const fixtures = [], points = [], stands = [], staff = [];
-  const fx = (t, a, b, along, len, o) => { const f = { t, a, b, along, len, ...o }; fixtures.push(f); return f; };
-  const out = headingOf(site.nx, site.nz);
-  const stand = (kind, a, b, turn) => {
-    const [x, z] = room.at(a, b), C = SHOW_CARS[kind], slot = stands.length;
-    stands.push({ slot, kind, id: site.key + ':' + slot, a, b, x, z, heading: out + turn, color: C.color, name: C.name });
-    return slot;
+  const room = roomOf(site), { bd } = room;
+  const plan = planGallery(room,site.chain.show.slots,kinds.length);
+  const out = headingOf(site.nx,site.nz);
+  const order = displayOrder(site.key);
+  const place = ({a,b,...rest}) => {
+    const [x,z] = room.at(a,b);
+    return { ...rest,a,b,x,z };
   };
-  // the first car stands behind the gate, nose out: it is the one that can leave
-  const side = bd > W / 2 ? -1 : 1;                    // which way the floor is longer
-  const used = [];
-  cars.forEach((kind, i) => {
-    const C = SHOW_CARS[kind];
-    if (!C) return;
-    // Set the hero car back so an arriving pedestrian sees both sides.
-    const inset = gallery ? (i===0 ? 4.65 : i>2 ? 3 : 1.3) : D>=10 && i===0 ? 2.8 : 1.2;
-    const a = Math.min(D - C.len / 2 - 0.45, C.len / 2 + inset);
-    if (a < C.len / 2 + 0.3) return;                   // the room is too shallow for it
-    // every other car a bay further along, on alternate sides, turned a little to the gate
-    const k = Math.ceil(i / 2), s = i === 0 ? 0 : (i % 2 ? side : -side);
-    const b = bd + s * k * 4.4;
-    if (b < C.wid / 2 + 0.9 || b > W - C.wid / 2 - 0.9) return;
-    // A turned car needs more depth at its outer bumper.
-    const turn = D > C.len + 2 ? -s * 0.2 : 0;
-    const slot = stand(kind, a, b, turn);
-    used.push(b);
-    // its card: a slim stand by the front wing, on the side away from the gate
-    const sb = b + (s || -side) * (C.wid / 2 + 0.95), sa = Math.max(0.7, a - C.len / 2 + 0.6);
-    if (sb > 0.4 && sb < W - 0.4) {
-      fx('stand', sa, sb, 'b', 0.4, { single: true, yaw:0, slot });
-      const [x, z] = room.at(sa - 0.55, sb);
-      points.push({ kind: 'spec', slot, a: sa - 0.55, b: sb, x, z });
-    }
+  const stands = plan.stands.map(({a,b,turn},slot) => {
+    const kind = order[slot], {name,color} = SHOW_CARS[kind];
+    return place({a,b,slot,kind,color,name,id:site.key+':'+slot,heading:out+turn});
   });
-  // A timber sample wall, paint chips and a consultation table behind
-  // the window displays. Keep the centreline and the front stands clear.
-  if (gallery) for (const sign of [-1,1]) {
-    const b = bd+sign*7.5;
-    if (b<3 || b>W-3) continue;
-    const a = Math.min(D-2,14);
-    fx('samples',a,b,'b',4.4,{single:true,yaw:0});
-    fx('table4',a-2.65,b,'b',1.2,{single:true});
-    for (const d of [-1,1]) fx('chair',a-2.65,b+d*1.03,'b',.4,{single:true,yaw:-d*Math.PI/2});
-  }
-  // Deep dealerships often occupy a whole workshop. Separate a customer
-  // area from that empty expanse, leaving passages on both sides.
-  if (gallery && D >= 18 && bd >= 6 && W-bd >= 6) {
-    fx('lounge',15,bd,'b',6.6,{single:true,yaw:0});
-    for (const side of [-1,1]) {
-      fx('planter',14.3,bd+side*3.35,'b',.52,{single:true,yaw:0});
-      if (bd+side*12.3>1 && bd+side*12.3<W-1) {
-        fx('planter',13.5,bd+side*10.4,'b',.52,{single:true,yaw:0});
-      }
-    }
-  }
-  // Bring reception into view even on a deep workshop footprint.
-  const edges = [0, ...used.sort((p, q) => p - q), W];
-  let g0 = 0, g1 = 0;
-  for (let i = 0; i + 1 < edges.length; i++) {
-    const p = edges[i] + (i ? 1.7 : 0.4), q = edges[i + 1] - (i + 2 < edges.length ? 1.7 : 0.4);
-    if (q - p > g1 - g0) { g0 = p; g1 = q; }
-  }
-  if (g1 - g0 >= 2.0) {
-    const len = g1 - g0 >= 3.2 ? 2.6 : 1.3, db = (g0 + g1) / 2;
-    const a = gallery ? 10.3 : D-.75;
-    fx('desk', a, db, 'b', len,{yaw:0});
-    const seat = gallery ? a+1 : a-1;
-    const [x, z] = room.at(seat, db);
-    staff.push({ a: seat, b: db, x, z, role: 'adviser' });
-  }
-  return { kind: 'showroom', room, fixtures, points, stands, staff, lane: { c: bd, b0: bd - 2.6, b1: bd + 2.6 },
-    key: site.key, seed: (s) => hashK(site.key, s) };
+  const points = plan.fixtures.filter(f=>f.t==='stand').map(f =>
+    place({ kind:'spec', slot:f.slot, a:f.a-.55, b:f.b }));
+  return { kind:'showroom', room, fixtures:plan.fixtures, points, stands,
+    staff:plan.staff ? [place(plan.staff)] : [], lane:{ c:bd, b0:bd-2.6, b1:bd+2.6 },
+    key:site.key, seed:s=>hashK(site.key,s) };
+}
+
+// Inside and outside draw from opposite ends of one deterministic list.
+export function displayOrder(key) {
+  const first = Math.floor(hashK(key,145)*kinds.length);
+  return kinds.slice(first).concat(kinds.slice(0,first));
 }
 
 /** How far (x, z) is from the outline of ring `o` (0 on it). */

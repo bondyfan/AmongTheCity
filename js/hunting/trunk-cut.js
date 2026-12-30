@@ -3,10 +3,10 @@ import { BufferAttribute, BufferGeometry } from 'three';
 // Partition the actual indexed body, including glass, paint, badges and lights.
 // Each cut vertex interpolates ALL channels at the same point on the edge. A
 // triangle crossing the shut line leaves complementary pieces on both sides.
-export function cutBody(source, spec) {
+export function cutBody(source, spec, splitDoors=false) {
   const { hingeZ, sill, tail, width, topWidth, hingeY, belt } = spec;
   const taper = Math.max(0, width - topWidth) / Math.max(.12, hingeY - belt);
-  const planes = [
+  const planes = splitDoors ? [x=>x] : [
     (x,y,z) => z - hingeZ,
     (x,y,z) => y - sill,
     (x,y,z) => width - x,
@@ -42,8 +42,8 @@ export function cutBody(source, spec) {
   const indices = source.index.array;
   for (let k=0; k<indices.length; k+=3) {
     const a=indices[k], b=indices[k+1], c=indices[k+2];
-    if (Math.max(position.getZ(a),position.getZ(b),position.getZ(c)) < hingeZ ||
-        Math.max(position.getY(a),position.getY(b),position.getY(c)) < sill) {
+    if (!splitDoors && (Math.max(position.getZ(a),position.getZ(b),position.getZ(c)) < hingeZ ||
+        Math.max(position.getY(a),position.getY(b),position.getY(c)) < sill)) {
       fixed.push(a,b,c);
       continue;
     }
@@ -70,7 +70,7 @@ export function cutBody(source, spec) {
     fan(polygon,lid);
     // Only the cut through the steel has a return. Decal and glass overlays
     // must not generate extra seals or faces underneath the open hatch.
-    if (cfx.getX(a) === 1) {
+    if (!splitDoors && cfx.getX(a) === 1) {
       for (let i=0; i<polygon.length; i++) {
         const u=polygon[i], v=polygon[(i+1)%polygon.length];
         const plane = planes.findIndex(p => Math.abs(distance(p,u)) < 1e-6 && Math.abs(distance(p,v)) < 1e-6);

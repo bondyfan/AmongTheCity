@@ -42,11 +42,29 @@
   <link rel="stylesheet" href="css/webapp.css">
   <link rel="stylesheet" href="css/menu-film.css">
   <link rel="stylesheet" href="css/free-character.css">
+  <link rel="stylesheet" href="css/mobile-screen.css">
   <script type="importmap">
     { "imports": { "three": "./libs/three.module.js" } }
   </script>
 </head>
 <body>
+  <dialog id="atc-rotate" closedby="none" aria-labelledby="rotate-title" aria-describedby="rotate-help">
+    <div>
+      <div class="rotate-logo">AMONG <span>THE CITY</span></div>
+      <svg viewBox="0 0 202 154" fill="none" aria-hidden="true">
+        <g stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M37 54A67 67 0 0 1 124 14m-9-10 10 11-14 5M165 100a67 67 0 0 1-87 40m9 10-10-11 14-5"/>
+          <rect x="28" y="39" width="146" height="76" rx="14" fill="#101620" stroke="#fff9ee"/>
+          <path d="M39 71v12" stroke="#fff9ee"/>
+        </g>
+        <circle cx="130" cy="71" r="20" fill="currentColor"/>
+        <path d="M48 99V79h10V67h12v17h8V65h4l5-16 5 16h4v11h10v13h9V79h11V68h12v14h9V73h9v26Z" fill="#293448"/>
+        <path stroke="#ffcd9b" stroke-width="3" stroke-dasharray="3 4" d="M60 73h9m13 0h10m-10 7h10m28 6h32M53 91h19"/>
+      </svg>
+      <h2 id="rotate-title">Otoč zařízení na šířku</h2>
+      <p id="rotate-help">Hra pokračuje po otočení doleva nebo doprava. Pokud se obraz neotočí, vypni zámek orientace.</p>
+    </div>
+  </dialog>
   <div id="game"></div>
 
   <!-- The menu splash is available before any JS. Game artwork loads on selection. -->

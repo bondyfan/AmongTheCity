@@ -1,10 +1,13 @@
 import { el, makePanel } from './panel.js';
 import { windows, nativeDownload } from './windows-desktop.js';
 import { MOBILE } from './mobile.js';
+import { needsLandscape } from './mobile-screen.js';
 
 let installPrompt, installed = false;
+let triedFullscreen = false;
 function onHomeScreen() {
-  return installed || navigator.standalone || matchMedia('(display-mode: standalone)').matches
+  // Installing does not switch the current tab to the installed app.
+  return navigator.standalone || matchMedia('(display-mode: standalone)').matches
     || (!fullscreenElement() && matchMedia('(display-mode: fullscreen)').matches);
 }
 
@@ -12,19 +15,42 @@ function fullscreenElement() {
   return document.fullscreenElement || document.webkitFullscreenElement;
 }
 
+function fullscreenRequest() {
+  const root = document.documentElement;
+  if (root.requestFullscreen && document.fullscreenEnabled !== false)
+    return () => root.requestFullscreen({ navigationUI: 'hide' });
+  if (root.webkitRequestFullscreen && document.webkitFullscreenEnabled !== false)
+    return () => root.webkitRequestFullscreen();
+}
+
+// Only consume a real play gesture. A refusal or a deliberate exit leaves
+// the manual control available, without interrupting the character picker.
+async function enterOnPlay(event) {
+  if (triedFullscreen || needsLandscape || !event.isTrusted ||
+      !event.target.closest?.('#atc-menu .atc-menu-btn, .fp .fp-go')) return;
+  triedFullscreen = true;
+  if (fullscreenElement() || onHomeScreen()) return;
+  try { await fullscreenRequest()?.(); }
+  catch { refresh(); }
+}
+
 function refresh() {
   const full = !!fullscreenElement();
+  const standalone = MOBILE && !full && onHomeScreen();
+  const guide = MOBILE && !full && !standalone && !fullscreenRequest() && window === window.top;
   for (const button of document.querySelectorAll('.atc-fullscreen')) {
+    button.hidden = standalone;
     const locked = !full && !!document.pointerLockElement && button.parentElement?.id === 'hud';
     button.setAttribute('aria-pressed', String(full));
-    const label = full ? 'Zpět do okna' : locked ? 'Celá obrazovka · Esc pro kurzor' : 'Celá obrazovka';
+    const label = full ? 'Zpět do okna' : guide ? 'Jak skrýt lišty' :
+      locked ? 'Celá obrazovka · Esc pro kurzor' : 'Celá obrazovka';
     button.title = label;
     button.setAttribute('aria-label', label);
     button.querySelector('span').textContent = label;
     button.querySelector('path').setAttribute('d', full ? 'M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5' : expand);
   }
   for (const button of document.querySelectorAll('button.atc-install')) {
-    button.hidden = onHomeScreen() || (!MOBILE && !installPrompt);
+    button.hidden = installed || onHomeScreen() || (!installPrompt && (!MOBILE || guide));
     const label = installPrompt ? 'Nainstalovat' : 'Přidat na plochu';
     button.title = label;
     button.setAttribute('aria-label', label);
@@ -47,27 +73,26 @@ export function fullscreenControl() {
   const button = control('atc-fullscreen', expand, 'Celá obrazovka');
   button.onclick = async () => {
     // The browser window can be fullscreen independently of the game.
-    const root = document.documentElement;
+    triedFullscreen = true;
     try {
       if (fullscreenElement()) {
         await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-      } else if (root.requestFullscreen && document.fullscreenEnabled !== false) {
-        await root.requestFullscreen({ navigationUI: 'hide' });
-      } else if (root.webkitRequestFullscreen && document.webkitFullscreenEnabled !== false) {
-        await root.webkitRequestFullscreen();
       } else {
-        fullscreenHelp(button);
+        const request = fullscreenRequest();
+        if (!request) return fullscreenHelp(button);
+        await request();
       }
     } catch {
       fullscreenHelp(button);
     }
   };
+  if (MOBILE) queueMicrotask(refresh);
   return button;
 }
 
 function fullscreenHelp(button) {
   if (button.closest('#atc-set')) window.dispatchEvent(new Event('atc:close-settings'));
-  if (MOBILE && window === window.top && !onHomeScreen() && !fullscreenElement()) return instructions();
+  if (MOBILE && window === window.top && !onHomeScreen() && !fullscreenElement()) return instructions({ toolbar: true });
   const panel = makePanel({ title: 'Celá obrazovka', narrow: true, onClose: () => {
     panel.root.remove();
     button.focus({ preventScroll: true });
@@ -91,14 +116,18 @@ function fullscreenHelp(button) {
   panel.card.querySelector('.atc-pn-close').focus({ preventScroll: true });
 }
 
-function instructions() {
+function instructions({ toolbar = false } = {}) {
   const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
   const panel = makePanel({ title: 'Hra bez lišt prohlížeče', narrow: true, onClose: () => panel.root.remove() });
+  if (apple && toolbar) {
+    panel.body.append(el('p', 'atc-toolbar-help',
+      'V Safari otevři Nabídku stránky a zvol Skrýt panel nástrojů.'));
+    panel.body.append(el('strong', '', 'Pro hraní bez lišt Safari'));
+  }
   const steps = el('ol', 'atc-install-steps');
   for (const s of apple ? [
-    'V Safari otevři nabídku Sdílet.',
-    'Vyber Přidat na plochu.',
-    'Pokud vidíš volbu Otevřít jako webovou aplikaci, zapni ji a klepni na Přidat.',
+    'V Safari klepni na Sdílet a vyber Přidat na plochu.',
+    'Zapni Otevřít jako webovou aplikaci, pokud tu volbu vidíš, a klepni na Přidat.',
   ] : [
     'Otevři nabídku prohlížeče.',
     'Vyber Nainstalovat aplikaci nebo Přidat na plochu a potvrď.',
@@ -110,6 +139,7 @@ function instructions() {
   row.append(icon, el('strong', '', 'Potom spusť Among The City z ikony na ploše.'));
   panel.body.append(steps, row);
   panel.open();
+  panel.card.querySelector('.atc-pn-close').focus({ preventScroll: true });
 }
 
 function installControl() {
@@ -138,6 +168,11 @@ export function appMenuActions() {
 
 export function initWebApp() {
   document.getElementById('hud')?.append(fullscreenControl());
+  if (MOBILE) {
+    document.addEventListener('click', enterOnPlay, true);
+    for (const mode of ['standalone', 'fullscreen'])
+      matchMedia('(display-mode: ' + mode + ')').addEventListener('change', refresh);
+  }
   window.addEventListener('beforeinstallprompt', e => {
     e.preventDefault();
     if (windows) return;

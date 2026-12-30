@@ -107,13 +107,16 @@ export function endCarTerrain(car, world, kind, rearShare, gas, hb, foot, dt) {
     }
     if (!w.grounded) { w.spin = 0; continue; }
     const side = car.wheels?.[i]?.position.x ?? (i & 1 ? 1 : -1) * car.wid * .42;
-    const roll = speed + yaw * side;
+    let roll = speed + yaw * side;
+    if (front && car._drift?.side) {
+      roll = roll * Math.cos(car.steer) + (car._lat - car.len * .27 * yaw) * Math.sin(car.steer);
+    }
     const share = front ? 1 - rearShare : rearShare;
     const spin = drive * share * (1.85 * w.loose + 4.8 * w.soft);
     w.spin = drive && w.loose ? (w.spin ?? 0) + (spin - (w.spin ?? 0)) * k : 0;
     const locked = !front && hb;
     const scrub = foot * (.08 + .08 * w.loose + .17 * w.soft);
-    w.treadSpeed = locked ? 0 : roll * (1 - scrub) + w.spin;
+    w.treadSpeed = locked ? 0 : roll * (1 - scrub) + w.spin + (front ? 0 : car._drift?.spin ?? 0);
     const slide = front ? car.slipF : car.slipR;
     w.slip = Math.min(1, Math.max(slide / 9, Math.abs(w.treadSpeed - roll) / 6));
   }

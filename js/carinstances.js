@@ -50,10 +50,11 @@ const applyLayer = (m) => m.node.layers.set(_enabled && !m.solo ? POOL_LAYER : 0
 export function soloPart(group, mesh, solo, reason = 'damage') {
   const m = group.userData.members?.find(m => m.node === mesh);
   if (m) {
-    // Repairing a puncture and washing a tyre are independent.
+    // Repair, washing and a rim change are independent.
     if (reason === 'mud') m.muddy = solo;
+    else if (reason === 'tuning') m.tuned = solo;
     else m.damaged = solo;
-    m.solo = m.muddy || m.damaged;
+    m.solo = m.tuned || m.muddy || m.damaged;
     applyLayer(m);
   }
 }

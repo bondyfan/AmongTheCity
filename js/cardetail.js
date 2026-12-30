@@ -21,6 +21,7 @@ import { Soup, makeShape, buildHull, drape, rect, rrect, ellipse } from './carbo
 import { wheelGeo } from './carwheels.js';
 import { TRANSIT_BODY } from './transitbody.js';
 import { semiCab } from './semi-cab.js';
+import { redTransit } from './transit/red.js';
 import { cityBus } from './transit/urban.js';
 import { passengerLamp } from './carlights.js';
 import { bmwStyle, dressBMW } from './bmw.js';
@@ -561,15 +562,14 @@ DRESS.semi = (c) => {
   for (const sg of [1, -1]) c.tail.add(box(0.16, 0.10, 0.03, sg * 0.86, 0.78, zEnd + 0.02), null, 0.9);
 };
 
-// SOR NS 12 in DPMP red: a flat face with a deep one-piece screen and a lit
-// destination box, one black glazing band down each flank with the pillars
-// inside it, three curbside doors, white livery bands, the A/C pod on the roof
 DRESS.bus = (c) => {
-  if (c.K.cityBus) {
-    cityBus(c,TOOLS);
+  if (!MAHE) {
+    if (c.K.cityBus) cityBus(c,TOOLS);
+    else redTransit(c,TOOLS);
     displays(c,'bus');
     return;
   }
+  // The island fleet keeps its left-hand boarding layout and blue body.
   const { S, K } = c, z0 = S.z0, z1 = S.z1, W = K.wid / 2, rr = c.lod ? rect : rrect;
   // ---- face ----
   c.d('front', rr(-1.14, 1.22, 1.14, 2.58, 0.10, 3), M.gloss, { eps: 0.003, h: 0.15, hu: 0.25 });
@@ -637,50 +637,10 @@ function displays(c, kind) {
   if (!c.lod) c.detail.add(box(0.06, sd.h + 0.05, sd.w + 0.08, S.halfAt(sd.z, sd.y) - 0.012, sd.y, sd.z), M.gloss);
 }
 
-// Škoda 32Tr (SOR TNS 12): the solo low-floor trolleybus. A black mask from the
-// screen header down to the lamps, a glazing band with three double doors cut
-// through it on the kerb side, and on the roof what makes it a trolleybus: the
-// long traction container, the frame the two pole bases turn on, the hooks the
-// poles are tied down under, and the two rope retrievers on the tail.
 DRESS.trolleybus = (c) => {
-  const { S, K } = c, z0 = S.z0, z1 = S.z1, W = K.wid / 2, rr = c.lod ? rect : rrect;
-  // ---- face ----
-  c.d('front', rr(-1.17, 1.02, 1.17, 2.90, 0.12, 3), M.gloss, { eps: 0.003, h: 0.15, hu: 0.25 });
-  c.g('front', rr(-1.12, 1.24, 1.12, 2.54, 0.10, 3), { h: 0.15, hu: 0.25 });
-  displays(c, 'trolleybus');
-  headlamp(c, 0.66, 1.10, 0.62, 0.80, 0.64, 0.84, { drl: 'top', proj: 2, drlT: 0.022 });
-  c.d('front', [[-1.20, 0.28], [1.20, 0.28], [1.20, 0.56], [-1.20, 0.56]], M.dark, { eps: 0.004, h: 0.1, hu: 0.1 });
-  c.d('front', rect(-0.62, 0.86, 0.62, 0.98), M.white, { eps: 0.004, h: 0.1, hu: 0.2 });
-  c.near(() => {
-    for (const [x0, x1] of [[-0.98, -0.22], [0.12, 0.88]]) c.d('front', [[x0, 1.28], [x0 + 0.03, 1.28], [x1 + 0.03, 1.35], [x1, 1.35]], M.dark, { eps: 0.014, h: 0.1, hu: 0.2 });
-  });
-  // ---- flanks: the white skirt band, the glazing band, the panes ----
-  const y0 = 1.36, y1 = 2.44;
-  const doors = [[-5.78, -4.46], [-0.72, 0.72], [4.46, 5.78]];
-  for (const sg of [1, -1]) {
-    const f = { flip: sg < 0, h: 0.5, hu: 0.25 };
-    c.band(c.detail, z0 + 0.35, z1 - 0.3, 0.62, 0.80, M.white, { ...f, eps: 0.004 });
-    c.band(c.detail, z0 + 0.35, z1 - 0.3, 2.52, 2.74, M.white, { ...f, eps: 0.004 });
-    if (!c.lod) c.band(c.detail, z0 + 0.30, z1 - 0.25, y0 - 0.02, y1 + 0.02, M.gloss, { ...f, eps: 0.003 });
-    else c.band(c.detail, z0 + 0.30, z1 - 0.25, y0, y1, M.glassFar, { ...f, eps: 0.004 });
-    const panes = sg > 0 ? [[-4.38, -2.92], [-2.84, -0.80], [0.80, 2.84], [2.92, 4.38]]
-      : [[-5.72, -4.50], [-4.42, -2.96], [-2.88, -1.42], [-1.34, 0.12], [0.20, 1.74], [1.82, 3.36], [3.44, 4.98], [5.06, 5.80]];
-    if (!c.lod) for (const [a, b] of panes) c.g('side', rr(a, y0, b, y1, 0.05, 2), { ...f });
-  }
-  // three double doors, glazed to the floor
-  for (const [a, b] of doors) {
-    c.d('side', rr(a, 0.36, b, y1 + 0.04, 0.04, 2), M.gloss, { h: 0.5, hu: 0.3, eps: 0.0045 });
-    const m = (a + b) / 2;
-    c.g('side', rr(a + 0.05, 0.48, m - 0.02, y1, 0.03, 2), { h: 0.5, hu: 0.3, eps: 0.0075 });
-    c.g('side', rr(m + 0.02, 0.48, b - 0.05, y1, 0.03, 2), { h: 0.5, hu: 0.3, eps: 0.0075 });
-  }
-  // ---- tail ----
-  c.d('rear', rr(-1.00, 1.78, 1.00, 2.60, 0.08, 3), M.gloss, { eps: 0.003, h: 0.15, hu: 0.25 });
-  c.g('rear', rr(-0.97, 1.81, 0.97, 2.57, 0.07, 3), { h: 0.15, hu: 0.25 });
-  c.d('rear', rr(-0.80, 0.98, 0.80, 1.50, 0.05, 2), M.dark, { eps: 0.004, h: 0.15, hu: 0.25 });
-  c.d('rear', [[-1.20, 0.28], [1.20, 0.28], [1.20, 0.56], [-1.20, 0.56]], M.dark, { eps: 0.004, h: 0.1, hu: 0.1 });
-  taillamp(c, 0.98, 1.16, 0.74, 1.34, 0.74, 1.34, { t: 0.06 });
-  c.near(() => c.put(c.brake, 'rear', rect(-0.2, 2.66, 0.2, 2.69), null, { eps: 0.009 }));
+  redTransit(c,TOOLS);
+  displays(c,'trolleybus');
+  const {S}=c, z1=S.z1;
   // ---- roof gear ----
   const D = c.detail, P = TRANSIT_BODY.trolleybus.poles;
   const top = (z) => S.topAt(z, 0) - 0.02;
@@ -707,11 +667,6 @@ DRESS.trolleybus = (c) => {
       r.translate(sg * 0.42, 1.62, z1 + 0.05);
       D.add(r, M.dark);
     }
-  }
-  // long-arm mirrors hanging off the screen pillars
-  for (const sg of [1, -1]) {
-    c.detail.add(box(0.11, 0.38, 0.07, sg * (W + 0.20), 2.10, z0 + 0.02), M.dark);
-    if (!c.lod) c.detail.add(box(0.30, 0.03, 0.03, sg * (W + 0.07), 2.36, z0 + 0.10), M.dark);
   }
 };
 
@@ -756,7 +711,7 @@ function assemble(kind, K, lod, cut) {
   // wheels: the tyre's outer face sits a finger inside the arch lip, per axle
   const W = K.wheelW ?? (K.wheelR > 0.34 ? 0.25 : 0.225);
   const wx = [-ax, ax].map((z) => K.track ? K.track / 2 : S.halfAt(z, K.wheelR + S.R * 0.55) - 0.022 - W / 2);
-  const design = K.cityBus ? 'transit' : st.wheel ?? 'five';
+  const design = !MAHE && TRANSIT_BODY[kind] ? 'transit' : st.wheel ?? 'five';
   if (lod) {
     for (let i = 0; i < 4; i++) {
       const side = i & 1 ? 1 : -1, g = wheelGeo(K.wheelR, W, design, side, true).clone();

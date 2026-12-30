@@ -59,8 +59,9 @@ test('S15 links opposite powered slides in second and recovers on lift',t=>{
   const dt=1/60,L=new Float32Array(128),R=new Float32Array(128);
   const slides=[[],[]];
   let valve=0, peak=0;
-  for (let i=0;i<900;i++) {
-    const gas=i<720?1:0, brake=i>=175 && i<191, steer=i<175?0:i<445?1:i<720?-1:0;
+  // Wait for the tail to cross through neutral under sustained opposite lock.
+  for (let i=0;i<1020;i++) {
+    const gas=i<840?1:0, brake=i>=168 && i<182, steer=i<168?0:i<450?1:i<840?-1:0;
     driveStep(car,{gas,steer,brake},dt,world);
     const lever=car._drift ? car._hbPrev : brake;
     audio.frame(dt,{speed:Math.abs(car.speed),throttle:car.driveLoad,slip:car.slip01,
@@ -72,16 +73,16 @@ test('S15 links opposite powered slides in second and recovers on lift',t=>{
       for (const sample of L) peak=Math.max(peak,Math.abs(sample));
     }
     const angle=-Math.atan2(car._lat,car.speed)*180/Math.PI;
-    if (i>=260 && i<720) {
+    if (i>=260 && i<840) {
       assert.equal(gear,1);
-      if (i<442 || i>545) {
+      if ((i>=300 && i<450) || i>=660) {
         assert.ok(angle*steer>60 && angle*steer<70);
         assert.ok(car.steer*steer<-.7);
         assert.ok(car.vGround>20 && car.driveLoad>0);
         slides[steer>0?0:1].push({rpm,cut});
       }
     }
-    if (i>=720 && i<740) valve=Math.max(valve,mixer.voices[0].eng.bovE);
+    if (i>=840 && i<860) valve=Math.max(valve,mixer.voices[0].eng.bovE);
   }
   for(const rows of slides) {
     const rpm=rows.map(f=>f.rpm), cuts=rows.filter((f,i)=>f.cut && !rows[i-1]?.cut).length;

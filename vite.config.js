@@ -2,6 +2,9 @@ import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { copyPublicFiles } from './scripts/lib/publish-data.mjs';
 import { accountRoutes } from './dev/account.js';
+import { premiumBillingDev } from './js/premium/billing/vite.js';
+import { challengeRoutes } from './js/premium/challenges/dev.js';
+import { privateRoomsDev } from './js/premium/rooms/dev.js';
 import { defineConfig } from 'vite';
 
 // Stamp the document and its small public version file together. Even a tab
@@ -13,7 +16,7 @@ export default defineConfig({
   // The bundle goes to dist/bundle/, NOT dist/assets/ — public/assets/sounds
   // is copied to dist/assets/ verbatim and the two must not share a folder.
   build: { assetsDir: 'bundle', copyPublicDir: false },
-  plugins: [accountRoutes, {
+  plugins: [premiumBillingDev, accountRoutes, challengeRoutes, privateRoomsDev, {
     name: 'atc-release',
     apply: 'build',
     transformIndexHtml() {

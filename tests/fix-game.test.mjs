@@ -156,7 +156,8 @@ for (const which of ['lot', 'kerb']) {
     assert.deepEqual(onTopOf(w), []);
     // sold in part exchange, it is an ordinary parked car again and still nobody removes it
     const other = w.parked.filter(mine(which)).find((c) => c !== car);
-    assert.equal(w.garage.buy(other), true);
+    const trade = w.garage.quote(w.garage.view(other).offer.price, true);
+    assert.equal(w.garage.buy(other, trade), true);
     assert.equal(car.owned, false);
     for (let d = 0; d <= 1000; d += 50) w.sweep({ x: here.x, z: here.z + d });
     assert.ok(!w.vehicles.removed.has(car) && !w.vehicles.removed.has(other));

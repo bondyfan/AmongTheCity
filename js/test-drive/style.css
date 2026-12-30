@@ -1,0 +1,50 @@
+.show-test { display:flex; gap:12px; align-items:center; margin:9px 0; }
+.show-test small { font-size:12px; line-height:1.35; color:#bad1d7; }
+.show-test .show-try {
+  border:1px solid #60e7cf; color:#a0f8e7; background:#0b3739; font:inherit;
+  font-weight:700; border-radius:9px; padding:10px 18px; cursor:pointer; white-space:nowrap;
+}
+.show-test .show-try:hover, .show-test .show-try:focus-visible { background:#acf8e6; color:#082628; }
+.show-test .show-try:disabled { opacity:.58; }
+.td-hud {
+  position:absolute; top:max(16px,env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+  display:grid; grid-template-columns:104px auto; align-items:center; column-gap:12px;
+  color:#edf9fa; padding:10px 14px; border:1px solid #b6f4f429; border-radius:15px;
+  background:linear-gradient(125deg,#061721e8,#142639cf); box-shadow:0 6px 21px #02122025;
+  pointer-events:none; font:600 13px/1.26 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+}
+.td-hud svg { width:104px; }
+.td-times { display:grid; gap:1px; min-width:125px; }
+.td-times b { color:#80e7ce; letter-spacing:1.4px; text-transform:uppercase; font-size:11px; }
+.td-times strong { font-size:24px; }
+.td-times small { color:#bcd3de; }
+.td-guide,.td-actions { grid-column:1/-1; }
+.td-guide { text-align:center; font-size:12px; margin:7px 0; }
+.td-guide.warn { color:#ffb19a; }
+.td-actions { display:flex; gap:6px; pointer-events:auto; }
+.td-actions button { background:#ffffff19; color:#edf9fa; flex:1; border:none; font:inherit; font-size:12px; border-radius:6px; padding:7px; cursor:pointer; }
+.td-actions button:hover,.td-actions button:focus-visible { background:#2b746c; }
+.td-actions kbd { color:#91f5dd; margin-right:6px; font:inherit; }
+body[data-panel-open] .td-hud { visibility:hidden; }
+#hud:has(.td-hud) .car-camera-hint { display:none; }
+@media (min-width:761px) and (min-height:621px) {
+  .td-hud { left:max(16px,env(safe-area-inset-left)); transform:none; }
+  #hud:has(.td-hud) .car-camera-hint {
+    display:flex; transform:none; left:max(16px,env(safe-area-inset-left));
+    top:calc(max(16px,env(safe-area-inset-top)) + 156px); font-size:12px;
+  }
+  body[data-panel-open] #hud:has(.td-hud) .car-camera-hint { display:none; }
+}
+@media (max-height:620px), (max-width:760px) {
+  .td-hud { top:max(4px,env(safe-area-inset-top)); grid-template-columns:65px auto; padding:4px 8px; gap:2px 6px; }
+  .td-hud svg { width:64px; }
+  .td-times { min-width:124px; }
+  .td-times b,.td-times small { font-size:9px; }
+  .td-times strong { font-size:17px; }
+  .td-guide { margin:2px 0; font-size:10px; }
+  .td-actions button { padding:5px 6px; font-size:11px; }
+}
+@media (pointer:coarse) {
+  .td-actions button { min-height:32px; }
+  .td-actions kbd { display:none; }
+}

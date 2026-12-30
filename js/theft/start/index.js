@@ -1,4 +1,5 @@
 import { el, makePanel } from '../../panel.js';
+import { needsLandscape } from '../../mobile-screen.js';
 import { createMechanism, inZone, interrupt, press, release, tick } from './mechanism.js';
 import { bindControls } from './controls.js';
 import { padView, tileView } from './instruments.js';
@@ -109,7 +110,7 @@ export function openStartGame(options = {}) {
     // Judge the visible hand, not wall time missed while the city streamed.
     const dt = last == null ? 0 : Math.min(.09,Math.max(0,(now-last)/1000));
     last = now;
-    if (!document.hidden && document.hasFocus()) {
+    if (!needsLandscape && !document.hidden && document.hasFocus()) {
       const event = tick(s,dt);
       if (event || s.mode === 'pulse' || s.held != null) update(event);
     }

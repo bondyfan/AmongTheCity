@@ -18,11 +18,13 @@
 
 import { rect, rrect } from './carbody.js';
 import { dressPicasso, picassoStyle } from './picasso.js';
+import { dressRanger, rangerStyle } from './ranger.js';
 import { dressRX7, rx7Style } from './rx7.js';
 import { dressSilvia, silviaStyle } from './silvia.js';
 import { dressGolf, golfStyle } from './golf4.js';
 
 export const STYLE_NEW = {
+  ranger: rangerStyle,
   rx7: rx7Style,
   picasso: picassoStyle,
   silvia: silviaStyle,
@@ -80,6 +82,7 @@ function octaviaFace(c, T) {
 }
 
 export const DRESS_NEW = {
+  ranger: dressRanger,
   rx7: dressRX7,
   picasso: dressPicasso,
   silvia: dressSilvia,

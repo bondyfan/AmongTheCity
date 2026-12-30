@@ -148,7 +148,9 @@ test('Palác, exterior lights, frames and inner glazing have independent collisi
   const masonry=ray(29,173,7);
   assert.ok(!bullet(w,masonry).destroyed);
   const blast={...masonry.point,r:4,id:'afi-1'};
-  assert.ok(w.applyHit(blast));
+  const outcome={};
+  assert.ok(w.applyHit(blast,false,outcome));
+  assert.equal(outcome.damaged,true);
   assert.equal(w.applyHits([blast]),0);
   // The stair truss farther inside the mall is still a valid obstruction.
   const through=()=>assert.ok((ray(29,173,7)?.distance??Infinity)>masonry.distance+.8);
@@ -187,7 +189,9 @@ test('Hotel Březůvky, the pool window and masonry in the same instanced shell'
   const wall=fire(w,q(16.7),d,2);
   assert.equal(wall.material,'concrete');
   assert.ok(!bullet(w,wall).destroyed);
-  w.applyHit({...wall.point,r:3.2});
+  const outcome={};
+  w.applyHit({...wall.point,r:3.2},false,outcome);
+  assert.equal(outcome.damaged,true);
   assert.ok(!fire(w,q(16.7),d,2));
   expire(w);
   assert.ok(contact());
@@ -433,7 +437,9 @@ test('Východočeské divadlo, quantized mesh, real pane grid, retained frame, h
   assert.ok(!bullet(w,wall).destroyed);
   const before=geo.attributes.position;
   const p={...wall.point,r:4};
-  assert.ok(w.applyHit(p));
+  const outcome={};
+  assert.ok(w.applyHit(p,false,outcome));
+  assert.equal(outcome.damaged,true);
   assert.ok(!fire(w,q,d,6));
   assert.ok(!missile(w,q,d,6));
   assert.equal(model.holes.length,1);
@@ -442,7 +448,8 @@ test('Východočeské divadlo, quantized mesh, real pane grid, retained frame, h
   assert.ok(packVertices(geo.attributes).every((v,i)=>i%12>=3||Number.isFinite(v)));
   assert.equal(w.applyHit(p),false);
   const second={...p,id:'other'};
-  w.applyHit(second);
+  w.applyHit(second,false,outcome);
+  assert.equal(outcome.damaged,false,'no new damage in the same opening');
   w.modelDamage.blast(p,true);
   assert.ok(!fire(w,q,d,6));
   expire(w);

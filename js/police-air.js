@@ -3,6 +3,7 @@
 import { makeGunship, makeTransport } from './airframes/gunship.js';
 import { rotorSound } from './airframes/patrol-rotor.js';
 import { flyTransport } from './police-airlift.js';
+import { AirSearch } from './police-air-search.js';
 import { validTarget } from './police-orders.js';
 import { trace } from './foot-trace.js';
 import { CAR_CY, FOOT_CY } from './policetune.js';
@@ -16,7 +17,7 @@ const BURST = 6;
 const ROUND_GAP = 0.155;
 
 export class PoliceAir {
-  constructor({ scene, city, groundAt, gunfire, officers, los, rnd = Math.random } = {}) {
+  constructor({ scene, city, groundAt, gunfire, officers, los, search, traffic, rnd = Math.random } = {}) {
     this.scene = scene;
     this.city = city;
     this.groundAt = groundAt;
@@ -25,6 +26,7 @@ export class PoliceAir {
     this.los = los;
     this.rnd = rnd;
     this.units = [];
+    this.lights = new AirSearch(search, traffic);
     this.sees = false;
     this.dispatched = false;
   }
@@ -40,8 +42,8 @@ export class PoliceAir {
       // No new wave at the fugitive's actual location after the search expires.
       if (ctx.unidentified || (!ctx.seen && (this.dispatched || ctx.fix === null))) return;
       const fix = !ctx.seen && ctx.fix;
-      this._fix(fix ? {px:fix.x,pz:fix.z,py:fix.y,pspeed:fix.speed} : ctx);
       const heading = fix ? Math.atan2(-fix.fx,-fix.fz) : ctx.heading ?? ctx.pcar?.heading ?? this.rnd() * Math.PI * 2;
+      this._fix(fix ? {px:fix.x,pz:fix.z,py:fix.y,pspeed:fix.speed,heading} : ctx);
       const h = heading + (this.rnd() - 0.5) * 0.6;
       this._launch('gunship', 1, h + 0.58, 158);
       this._launch('transport', -1, h - 0.26, 132);
@@ -64,6 +66,7 @@ export class PoliceAir {
       u.audio?.update(u, ctx, dt);
     }
     if (this.lost > SEARCH_TIME) this._standDown();
+    else this.lights.update(this, dt, SEARCH_TIME);
   }
 
   _fix(ctx) {
@@ -71,6 +74,7 @@ export class PoliceAir {
     this.tz = ctx.pz;
     this.ty = Number.isFinite(ctx.py) ? ctx.py : 0;
     this.speed = Number.isFinite(ctx.pspeed) ? Math.abs(ctx.pspeed) : 0;
+    this.lights.observe(ctx);
     this.lost = 0;
   }
 
@@ -99,6 +103,7 @@ export class PoliceAir {
     const index=this.units.indexOf(u);
     if (index<0) return;
     this.units.splice(index,1);
+    u.model.light?.off();
     u.sees=false;
     for (const line of u.drop?.lines??[]) {
       if (line.officer?.state==='rappel') this.officers?.cancelRappel?.(line.officer);
@@ -261,6 +266,7 @@ export class PoliceAir {
       u.audio?.dispose();
     }
     this.units.length = 0;
+    this.lights.reset();
     this.sees = false;
   }
 

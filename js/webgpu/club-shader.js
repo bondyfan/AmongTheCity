@@ -55,7 +55,7 @@ fn dxFalloff(p:vec2f,width:vec2f) -> f32 {
   let d=p/width;
   return exp(-dot(d,d));
 }
-fn dxRig(slot:u32,p:vec3f,n:vec3f,ray:vec3f,edm:bool,floorImage:bool) -> vec3f {
+fn stageRig(slot:u32,p:vec3f,n:vec3f,ray:vec3f,edm:bool,hall:bool,gloss:f32) -> vec3f {
   var sum=vec3f(0.);
   for(var i=0u;i<6u;i++) {
     let source=bones[slot+1u+i/4u][i%4u];
@@ -72,13 +72,14 @@ fn dxRig(slot:u32,p:vec3f,n:vec3f,ray:vec3f,edm:bool,floorImage:bool) -> vec3f {
     let lamp=key*max(0.,1.-r2)*smoothstep(.0,.24,along);
     let cool=select(${lens(3,0)},${lens(3,1)},i%2u==1u);
     let warm=select(${lens(2,0)},${lens(2,2)},i/2u==1u);
-    let colour=select(warm,cool,edm);
+    var colour=select(warm,cool,edm);
+    if(hall) {colour=bones[slot+4u][1u+i%3u].rgb;}
     var reflection=0.;
-    if(floorImage && ray.y>.04) {
+    if(gloss>0. && ray.y>.04) {
       let diff=delta.xz+ray.xz*(source.y/ray.y);
       reflection=.53*dxFalloff(diff,vec2f(.36,1.24))+.09*dxFalloff(diff,vec2f(.91,2.4));
     }
-    sum+=source.w*colour*(2.15*lamp+reflection);
+    sum+=source.w*colour*(2.15*lamp+gloss*reflection);
   }
   return sum;
 }
@@ -148,7 +149,7 @@ fn dxRoom(v:Varying,style:u32,slot:u32,base:vec4f,normal:vec3f,view:vec3f,aa:f32
     light+=violet*(.061+.071*exp(-abs(length(p.xz-vec2f(-3.,18.))-2.3)));
     light+=room*(tint*(.38+.23*beat+.33*side)+screen*(.26+.2*beat)*lens);
     light+=dj*(vec3f(.43,.34,.31)+1.55*pearl*lens);
-    light+=dxRig(slot,p,n,ray,edm,floorImage);
+    light+=stageRig(slot,p,n,ray,edm,false,select(0.,1.,floorImage));
     terrace=select(max(smoothstep(13.9,14.2,p.x),1.-smoothstep(6.88,7.15,p.z)),
       1.-smoothstep(-9.2,-8.9,p.x),edm);
     let cove=select(min(abs(p.z-6.57),abs(p.x-13.84)),abs(p.x+9.),edm);

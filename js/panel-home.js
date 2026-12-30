@@ -54,9 +54,12 @@ export function homeDetails(house, unit) {
   };
   // Trim the same openings that are cut through the solid partition.
   const windows = unit.windows;
+  const decor = house.m?.homeDecor;
+  const finish = decor?.unit === unit ? decor.wall : null;
   const wall = (lo, hi, bottom, top) => {
     if (hi - lo > 0.01 && top > bottom)
-      put((lo + hi) / 2, (top + bottom) / 2, depth - 0.012, hi - lo, top - bottom, 0.028, 0xf3eddd, 'plaster');
+      put((lo + hi) / 2, (top + bottom) / 2, depth - 0.012, hi - lo, top - bottom, 0.028,
+        finish?.[1] ?? 0xf3eddd, finish?.[2] ?? 'plaster');
   };
   let at = -r + 0.08;
   for (const { left, right, base, top, reach } of windows) {
@@ -95,6 +98,7 @@ export function homeDetails(house, unit) {
     shade((r - .113) * s, .022, depth / 2, .22, depth - .18);
     put((r - 0.091) * s, floor.h - 0.051, depth / 2, 0.04, 0.094, depth - 0.17, ivory);
   }
+  if (decor?.unit === unit) return items;
   // Framed landscape on the side wall, above the sofa and clear of windows.
   if (r > 1.75) {
     const mid = depth - 1.14, size = Math.min(1.37, depth * 0.36);

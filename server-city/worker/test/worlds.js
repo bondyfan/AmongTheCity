@@ -95,6 +95,14 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   await api('save', A.session, {...save, slot:'atc-save-free',revision:crypto.randomUUID()});
   const free = (await api('profile',A.session)).saves['atc-save-free'];
   await api('save', A.session, {...save, slot:'atc-save-free', base:free.revision,revision:crypto.randomUUID(),state:null});
+  const extra = 'atc-save-free-p-'+'d'.repeat(32);
+  const named = {...save,slot:extra,revision:crypto.randomUUID(),
+    state:{...save.state,freeCharacter:{name:'Božena Černá',realistic:false,bag:{voda:3}}}};
+  await api('save', A.session, {...save,slot:extra},422);
+  await api('save', A.session, {...named,slot:extra+':pending'},422);
+  await api('save', A.session, named);
+  await api('save', A.session, {...named,revision:crypto.randomUUID()},409);
+  assert.equal((await api('profile',A.session)).character,null);
   assert.deepEqual((await api('profile',B.session)).saves,{});
   await api('join', A.session, { world: 'relaxed' }, 409);
   for (const [name, look] of [['  ', '1-m01-m01'], ['Petr', '1-bad-bad']]) {
@@ -168,6 +176,7 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   w = await startWorker(vars, { persist: w.dir });
   const again = await login('alpha');
   assert.equal(again.saves[slot].state.money,4521);
+  assert.deepEqual(again.saves[extra].state.freeCharacter,named.state.freeCharacter);
   assert.equal(again.saves[slot].state.privateData,undefined);
   assert.equal(again.saves['atc-save-free'].state,null);
   assert.equal(again.character.name, 'Matěj');

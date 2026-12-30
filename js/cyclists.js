@@ -105,7 +105,7 @@ export class Cyclists {
     this.playerCar = opt.playerCar ?? (() => null);
     this.parked = opt.parked ?? null;
     this.walker = opt.walker ?? null;   // () => where the player stands when on foot, or null
-    this.net = new CycleNet();
+    this.net = new CycleNet(ground);
     // the carriageways and the zebras: the crowd's own indexes where there is a crowd
     this.drive = this.peds?.drive ?? new RoadIndex();
     this._ownDrive = !this.peds?.drive;
@@ -292,7 +292,7 @@ export class Cyclists {
     for (let i = n - 1; i >= 0; i--) {
       const r = riders[i];
       if ((i + this._senseN) % per === 0) senseStep(this, r, pc, foot);
-      rideStep(this, r, dt, wt, cx, cz);
+      if (rideStep(this, r, dt, wt, cx, cz) === false) { this._drop(i); continue; }
       if (hitStep(this, r, pc, (i + this._senseN) % per === 0)) riders.splice(i, 1);
     }
     for (let i = this.wrecks.length - 1; i >= 0; i--) wreckStep(this, this.wrecks[i], dt, cx, cz);
@@ -367,8 +367,7 @@ export class Cyclists {
       }
       if (this.street ? this.street.covers(2,s,p) : !this._hidden(p.x, p.z, fx, fz)) continue;
       if (this._crowded(p.x, p.z)) continue;               // not on top of somebody (two riders at one red light)
-      this._attach(s, wt);
-      alive++;
+      if (this._attach(s, wt)) alive++;
     }
   }
 
@@ -380,6 +379,7 @@ export class Cyclists {
   // Give a schedule a body: a citizen on the bicycle its seed says (js/cyclistmint.js).
   _attach(s, wt) {
     const r = mountRider(this, s, wt);
+    if (!r) return null;
     s.body = r;
     this.riders.push(r);
     this.stats.attached++;

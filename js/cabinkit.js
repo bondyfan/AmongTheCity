@@ -45,6 +45,7 @@ function strHash(s) {
 /** { wheel: 0..2, seat: index into SEATS } for a kind and a paint colour. */
 export function cabinVariant(kind, hex) {
   const h = hash(strHash(String(kind)), hex | 0);
+  if (kind === 'ranger') return { wheel: 0, seat: 5 };
   let wheel = h % WHEELS;
   // the marques keep some character: the BMW is a sport wheel more often than
   // not, the commercial kinds never are

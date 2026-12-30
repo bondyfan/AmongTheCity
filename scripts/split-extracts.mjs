@@ -65,6 +65,7 @@ const YARD_LANDUSE = /^(railway|industrial|retail|commercial|construction|quarry
 
 const wantWay = (t) => !!t && (
   !!t.building
+  || t.amenity === 'grave_yard'
   || !!t.highway
   || t.railway === 'platform' || t.public_transport === 'platform'
   || YARD_LANDUSE.test(t.landuse ?? '')
@@ -97,6 +98,7 @@ const wantWay = (t) => !!t && (
 // outline has holes. Route/boundary relations carry no geometry we render.
 const wantRelation = (t) => !!t && (
   !!t.building
+  || t.amenity === 'grave_yard'
   || t.natural === 'water' || t.waterway === 'riverbank'
   || GREEN_LANDUSE.test(t.landuse ?? '') || GREEN_LEISURE.test(t.leisure ?? '')
   || YARD_LANDUSE.test(t.landuse ?? '')

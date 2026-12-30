@@ -1,5 +1,6 @@
-import { region } from './regions.js';
 import { vestibuleFinish } from './panel-lobby.js';
+import { region } from './regions.js';
+import { streetNumber } from './premium/homes/catalog.js';
 
 // Positive z faces the pavement. Keep the end of the bottom tread at the
 // 1.19 m joint used by frontageAccess, including in the economy model.
@@ -58,7 +59,8 @@ export function portal(at, block, w, h, door, floor, labels) {
   const plateWidth = Math.min(.37, space - .315), plateHeight = plateWidth * .64;
   const plateX = w / 2 + .294 + plateWidth / 2;
   at(plateX, 1.82, .034, plateWidth + .012, plateHeight + .014, .078, 0x541e19, 'entryMetal');
-  sign(String(100 + (block.seed % 730) + index), plateX, 1.82, .076, plateWidth, plateHeight, '#882119', '#fdf6e3');
+  const number = streetNumber(door.entry) ?? 100 + (block.seed % 730) + index;
+  sign(String(number), plateX, 1.82, .076, plateWidth, plateHeight, '#882119', '#fdf6e3');
   for (const side of [-1, 1]) for (const edge of [-1, 1])
     at(plateX + side * (plateWidth / 2 - .019), 1.82 + edge * (plateHeight / 2 - .02), .078, .009, .009, .006, zinc);
   for (let j = 0; j < rows; j++) {

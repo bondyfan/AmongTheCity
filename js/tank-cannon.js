@@ -99,11 +99,11 @@ export class TankCannon {
       this.live.splice(i,1);
       if (!hit) continue;
       const {x,y,z}=hit.point;
-      if ((hit.kind==='body' || hit.kind==='head') && hit.source?.hurt)
+      const injury=(hit.kind==='body' || hit.kind==='head') && hit.source?.hurt &&
         this.combat.bullet(hit,150,this.player);
       const vehicle=hit.kind==='car' ? hit.object : null;
       this.weapons.detonate(x,y,z,hit.kind==='wall' ? hit.object : null,
-        {cars,peds:this.peds},{owner:r.car,vehicle});
+        {cars,peds:this.peds},{owner:r.car,vehicle,origin:injury ? null : r.origin});
       this.refresh=0;
     }
   }

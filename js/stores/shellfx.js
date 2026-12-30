@@ -84,7 +84,7 @@ function quadGeo(quads) {
 /** The ceiling height over local (u, v): the roof's own underside. */
 export function ceilAt(site, v) {
   // (`arch.ceil`: a hung ceiling, where a lower neighbour's eaves would show under the roof)
-  if (site.hF === site.hB) return Math.min(site.hF - 0.78, site.chain.arch.ceil ?? Infinity);
+  if (site.hF === site.hB) return Math.min(site.hF - 0.78, site.ceiling ?? site.chain.arch.ceil ?? Infinity);
   const t = Math.max(0, Math.min(1, (v + site.hv) / Math.max(1, 2 * site.hv)));
   return site.hB + (site.hF - site.hB) * t - 0.33;
 }
@@ -151,7 +151,7 @@ export function buildShellFx(site, base) {
   const glazing=panes.length ? add(quadGeo(panes), glassMaterial(), 3) : null;
   // Only the fixed, outward-facing sheets receive a reflected street view.
   // Keep the shared glass material and each pane's damage indices intact.
-  if (glazing && (site.chain.id === 'mcdonalds' || site.chain.id === 'lidl')) glazing.userData.shopWindow = true;
+  if (glazing && (site.chain.id === 'mcdonalds' || site.chain.kind === 'fuel' || site.chain.id === 'billa' || site.chain.id === 'albert' || site.chain.id === 'lidl')) glazing.userData.shopWindow = true;
   const lighting=storeLighting(site,ceilAt(site,0)-.01,shopExposure);
   const { wallMat,floorMat,ceilMat }=lighting.mats;
   add(quadGeo(walls), wallMat);
@@ -190,6 +190,17 @@ export function buildShellFx(site, base) {
     g.add(glass); made.push(glass.geometry);
     if (site.chain.id === 'lidl') {
       const stripe = new THREE.Mesh(new THREE.BoxGeometry(lw - .1, .044, .029), litMaterial(0x0050aa, .4));
+      glass.add(stripe);
+      made.push(stripe.geometry, stripe.material);
+    }
+    if (site.chain.id === 'albert') {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(lw - .09, .06, .034), litMaterial(0x87ce35, .39));
+      stripe.position.y = 1.26 - DOOR_H / 2;
+      glass.add(stripe);
+      made.push(stripe.geometry, stripe.material);
+    }
+    if (site.chain.id === 'billa') {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(lw - .09, .052, .026), litMaterial(0xffdb14, .45));
       glass.add(stripe);
       made.push(stripe.geometry, stripe.material);
     }

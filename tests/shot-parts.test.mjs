@@ -44,6 +44,7 @@ function wheel(c,i,offset=.86) {
 // Points inside actual lenses, including a continuous tail strip and a
 // tractor's separate trailer. A bounding box cannot pass these tests.
 const lenses = {
+  ranger:[.785,1.103,.801,1.202],
   picasso:[.66,.649,.718,.883],
   golf4:[.633,.622,.645,.832],
   miniHatch:[.56,.618,.61,.702], compactSUV:[.59,.78,.62,.91], short4x4:[.554,.81,.61,.46],
@@ -52,7 +53,7 @@ const lenses = {
   fabia:[.667,.612,.667,.732], bmw:[.683,.599,.692,.753],
   mercedes:[.695,.599,.670,.770], van:[.703,.788,.818,.940],
   truck:[.80,.62,.86,.78], bus:[.86,.74,1.05,.98],
-  trolleybus:[.88,.723,1.07,1.04], semi:[.8,.62,.88,.95],
+  trolleybus:[.956,.855,.988,1.232], semi:[.8,.62,.88,.95],
 };
 function lamp(c,i) {
   const [x,y,rx,ry] = lenses[c.kind], s = i&1 ? 1 : -1;
@@ -76,6 +77,21 @@ for (const kind of [...CAR_KINDS,'semi','trolleybus','roadster']) {
     fleet.remove(c);
   });
 }
+
+test('32Tr distinguishes the second projector, rear lens and metal between lights',()=>{
+  const c=add('trolleybus',1.13);
+  try {
+    for (const sign of [-1,1]) {
+      const front=shoot(c,sign*.738,.788,-9,0,0,1);
+      const rear=shoot(c,sign*.988,.715,18,0,0,-1);
+      assert.equal(front?.part,'lamp');
+      assert.equal(front.index,sign>0 ? 1 : 0);
+      assert.equal(rear?.part,'lamp');
+      assert.equal(rear.index,sign>0 ? 3 : 2);
+      assert.equal(shoot(c,sign*.88,.723,-9,0,0,1)?.part,'body');
+    }
+  } finally { fleet.remove(c); }
+});
 
 function emission(m) {
   const {cfx,position} = m.geometry.attributes;

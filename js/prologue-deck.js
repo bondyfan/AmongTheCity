@@ -44,6 +44,11 @@ export const endWall = (p, r, a, b) => wall(p, r, a, b, -1.51, 1.51);
 
 export function trainDeck(state) {
   return {
+    inside(x, z, y) {
+      if (Math.abs(y - state.base - FLOOR) >= 1.2) return false;
+      const { u, v } = localAt(state.pose, x, z);
+      return inside(u, v);
+    },
     carrying(x, z) {
       const { aboard, travelling, pose } = state;
       if (!aboard || !travelling) return false;

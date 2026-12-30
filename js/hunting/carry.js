@@ -1,4 +1,9 @@
 import { Vector3 } from 'three';
+import { createFalls, slideCargo } from './cargo-physics.js';
+import { settleStag } from './cargo-joints.js';
+import { restoreCargo } from './trunk-cargo.js';
+import { releaseKit, removeBelts } from './cargo-belts.js';
+import { findId } from './trunk-finds.js';
 import { hullContains } from '../carhull.js';
 import { clearGround } from '../wildlife/habitat.js';
 import { ANIMALS } from '../wildlife/species.js';
@@ -29,8 +34,11 @@ export function createHunting({world,scene,player,game,wallet,notify,stow,trunk,
   const herd=world.wildlife, loads=new Map(), ground=new Set(), streamed=new Map();
   let held=null, action=null, motion=null, receiving=null, selling=false, disposed=false, delay=0;
   let turn=null, pass=null;
-  const cargo=car=>loads.get(car)??null;
-  const ctx={world,scene,player,game,wallet,notify,dt:0,cars:[],cargo,transfer,sell,
+  const falls=createFalls(scene,world,putDown);
+  const manifest=car=>loads.get(car)??[];
+  const cargo=car=>manifest(car)[0]?.animal??null;
+  const ctx={world,scene,player,game,wallet,notify,dt:0,cars:[],manifest,transfer,sell,reach,
+    ready:()=>!busy() && walking() && player.grounded && !ctx.pickupVisit && (!game.mode || game.mode==='play'),
     get held(){return held;},get pickupVisit(){return visit?.();}};
   const busy=()=>disposed || selling || action!==null;
   const walking=()=>!game.car && !game.heli && !game.jet && !player.inCar && !player.bike &&
@@ -55,21 +63,26 @@ export function createHunting({world,scene,player,game,wallet,notify,stow,trunk,
     layDown(a,scene);
     ground.add(a);
   }
-  function transfer(car,hand,load) {
-    if(busy() || !walking() || !car || !ctx.cars.includes(car) ||
-       hand!==held || load!==cargo(car) || !!hand===!!load) return false;
+  function transfer(car,hand,load,entry) {
+    const list=manifest(car);
+    if(!ctx.ready() || !car || !ctx.cars.includes(car) ||
+       hand!==held || !!hand===!!load || entry?.animal!==(hand??load)) return false;
     if(hand) {
-      loads.set(car,hand);
-      pass={car,a:hand,motion,t:0,out:false};
+      if(list.includes(entry)) return false;
+      list.push(entry);
+      loads.set(car,list);
+      pass={car,entry,motion,t:0,out:false};
       free();
       fold(hand);
       hand.root.visible=false;
     } else {
       // The hatch animation has brought the very same rib cage to the
       // player. Absorb the last few centimetres as the hands close.
+      if(!list.includes(entry) || entry.bag) return false;
       receiving={center:load.root.children[0].getWorldPosition(new Vector3()),t:0};
       take(load);
-      loads.delete(car);
+      list.splice(list.indexOf(entry),1);
+      if(!list.length) loads.delete(car);
       delay=.35;
     }
     return true;
@@ -99,6 +112,11 @@ export function createHunting({world,scene,player,game,wallet,notify,stow,trunk,
   }
   function pick(a) {
     if(held || busy() || !walking() || !player.grounded || nearest()!==a) return false;
+    if(a.kit && !releaseKit(a.kit)) {
+      notify('Na vrácení popruhů potřebuješ místo v tašce.');
+      return true;
+    }
+    delete a.kit;
     if(!ground.delete(a) && !herd.claim(a)) return false;
     take(a);
     action={approach:true,elapsed:0,t:0};
@@ -113,27 +131,12 @@ export function createHunting({world,scene,player,game,wallet,notify,stow,trunk,
     player.huntLoad.plant=true;
     return true;
   }
-  // The trunk decides eligibility and ownership. Aim the pose at the nearest
-  // rear edge only after it accepts an action, never just for walking past.
-  function useBoot(boot) {
-    if(!boot.run()) return false;
-    turn=null;
-    let distance=2;
-    for(const car of ctx.cars) {
-      const {x,z,heading:h,len}=car;
-      const dx=player.pos.x-x,dz=player.pos.z-z;
-      const d=hypot(dx-sin(h)*len*.5,dz-cos(h)*len*.5);
-      if(d<distance && abs(player.y-car.y)<1.5) {
-        distance=d;
-        turn={car,yaw:Math.atan2(dx,dz)};
-      }
-    }
-    const car=turn?.car, a=cargo(car);
-    if(boot.alt && !held && !pass && a?.root.visible) {
+  function reach(car,entry,out,yaw) {
+    turn={car,yaw};
+    if(out) {
       stow();
-      pass={car,a,motion:carryMotion(player,a),t:1,out:true};
+      pass={car,entry,motion:carryMotion(player,entry.animal),t:1,out:true};
     }
-    return true;
   }
   function handoff(dt,interrupted) {
     if(interrupted || !walking() || player.speed>.35 || !player.grounded) {
@@ -148,7 +151,8 @@ export function createHunting({world,scene,player,game,wallet,notify,stow,trunk,
       if(abs(delta)<.01) turn=null;
     }
     if(!pass) return;
-    if(held || cargo(pass.car)!==pass.a || !pass.a.root.visible || pass.motion.cit!==player._cit) {
+    if(pass.out && !trunk.unloading(pass.car,pass.entry)) pass.out=false;
+    if(held || !manifest(pass.car).includes(pass.entry) || !pass.entry.animal.root.visible || pass.motion.cit!==player._cit) {
       pass=null;
       return;
     }
@@ -156,18 +160,12 @@ export function createHunting({world,scene,player,game,wallet,notify,stow,trunk,
     if(pass.t<=0 || pass.t>=1) pass=null;
     else pass.motion.reach(pass.t);
   }
-  function closeBoot(alt) {
-    if(!alt.run()) return false;
-    if(pass) pass.out=false;
-    return true;
-  }
   function offer() {
-    if(busy() || !walking() || !player.grounded) return null;
+    if(busy() || (!pass && delay>0) || !walking() || !player.grounded) return null;
     const shop=sale.offer(ctx);
     if(shop || ctx.pickupVisit) return shop;
     const boot=trunk.offer(ctx);
-    if(boot) return {...boot,run:()=>useBoot(boot),
-      alt:boot.alt && {...boot.alt,run:()=>closeBoot(boot.alt)}};
+    if(boot) return boot;
     const a=held??nearest();
     if(!a) return null;
     const verb=held?'Odložit':smallGame(a)?'Vzít do rukou':'Vzít na ramena';
@@ -229,22 +227,57 @@ export function createHunting({world,scene,player,game,wallet,notify,stow,trunk,
     }
   }
 
+  function restore(car,e) {
+    restoreCargo(car,e);
+    if(e.overGate) trunk.restoreGate(car,e);
+  }
   function reconcile(cars) {
-    // Mapped kerb and lot stalls recreate the car object from a stable id.
-    // Keep only the animal while its tile is absent, never the old vehicle.
-    for(const [car,a] of loads) {
-      if(cars.includes(car) || car.sinking) continue;
+    // Mapped stalls can unload a whole tile. Keep the rigs and their
+    // individual placements, never a reference to the old vehicle.
+    for(const [car,list] of loads) {
+      if(cars.includes(car) && !car.sinking) {
+        for(const e of list) if(e.animal.root.parent!==car.mesh?.userData.body) restore(car,e);
+        continue;
+      }
       loads.delete(car);
-      a.root.removeFromParent();
-      if(/^[kl]:/.test(car.cid)) streamed.set(car.cid,a);
-      else putDown(a,{x:car.x,y:car.y,z:car.z,heading:car.heading});
+      const id=!car.sinking && findId(car);
+      for(const e of list) {
+        e.animal.root.removeFromParent();
+        e.belts?.removeFromParent();
+      }
+      if(id && !streamed.has(id)) streamed.set(id,list);
+      else for(const e of list) {
+        if(e.bag && !releaseKit(e)) e.animal.kit=e;
+        const x=car.x+e.x*cos(car.heading)+e.z*sin(car.heading);
+        const z=car.z-e.x*sin(car.heading)+e.z*cos(car.heading);
+        putDown(e.animal,{x,y:world.surfaceY(x,z,car.y).y,z,heading:car.heading+e.yaw});
+      }
     }
     if(streamed.size) for(const car of cars) {
-      const a=streamed.get(car.cid);
-      if(a && !car.proxy && !car.ai && !loads.has(car)) {
-        loads.set(car,a);
-        streamed.delete(car.cid);
+      const id=findId(car), list=streamed.get(id);
+      if(list && !car.proxy && !car.ai && !car.sinking && !loads.has(car)) {
+        loads.set(car,list);
+        streamed.delete(id);
+        for(const e of list) restore(car,e);
       }
+    }
+  }
+
+  function ride(dt) {
+    falls.step(dt,ctx.cars);
+    for(const [car,list] of loads) {
+      for(let i=list.length-1;i>=0;i--) {
+        const e=list[i];
+        if(trunk.moving(car,e)) continue;
+        const velocity=slideCargo(car,e,dt,list,trunk.open(car));
+        settleStag(car,e,dt);
+        if(!velocity) continue;
+        list.splice(i,1);
+        falls.launch(e,car,velocity);
+        if(game.car===car || hypot(car.x-player.pos.x,car.z-player.pos.z)<12)
+          notify('Úlovek spadl! Po zastavení ho můžeš znovu zvednout.');
+      }
+      if(!list.length) loads.delete(car);
     }
   }
   function update(dt,cars,interrupted=false) {
@@ -254,17 +287,20 @@ export function createHunting({world,scene,player,game,wallet,notify,stow,trunk,
     delay=Math.max(0,delay-dt);
     reconcile(cars);
     trunk.update(ctx);
+    ride(dt);
     sale.update(ctx);
     if(turn || pass) handoff(dt,interrupted);
     for(const a of ground) {
       const close=hypot(a.x-player.pos.x,a.z-player.pos.z)<95;
       a.root.visible=close;
-      if(close && (a.age+=dt)>180) {
-        ground.delete(a);
-        herd.release(a);
-      }
     }
     animate(dt,interrupted);
+  }
+  function closeKit(e) {
+    if(!e?.bag || releaseKit(e)) return;
+    // The reserved kit remains in this save for recovery on the next visit.
+    removeBelts(e);
+    notify('Sada se vrátí do tašky, až v ní bude místo a půjde ji uložit.');
   }
   function dispose() {
     if(disposed) return;
@@ -273,13 +309,22 @@ export function createHunting({world,scene,player,game,wallet,notify,stow,trunk,
     trunk.dispose();
     sale.dispose();
     if(held) herd.release(held);
-    for(const list of [ground,loads,streamed]) {
-      for(const a of list.values()) herd.release(a);
-      list.clear();
+    falls.dispose(herd);
+    for(const a of ground) {
+      closeKit(a.kit);
+      herd.release(a);
+    }
+    ground.clear();
+    for(const map of [loads,streamed]) {
+      for(const list of map.values()) for(const e of list) {
+        closeKit(e);
+        herd.release(e.animal);
+      }
+      map.clear();
     }
     free();
   }
-  return {update,offer,dispose,cargo,get held(){return held;},
+  return {update,offer,dispose,cargo,contents:car=>manifest(car).map(e=>e.animal),get held(){return held;},
     get handsBusy(){return !!(held || pass);},
     get blocked(){return busy() || delay>0;},resetPose(){(motion??pass?.motion)?.reset();}};
 }

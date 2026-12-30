@@ -1,0 +1,255 @@
+// Operates on one temporary, offline page. Opt in only through atc-heavy.
+// Set PLAYWRIGHT_MODULE to the path of playwright-core when installed elsewhere.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { FREE_PRESETS } from '../js/premium/creator/model.js';
+import { decodeLook } from '../js/characters/appearance.js';
+import { setCatalog } from '../js/characters/cast.js';
+import { authorizeCharacterLook } from '../js/premium/creator/authorize.js';
+
+const { ATC_HEAVY_SLOT, ATC_CREATOR_WEBGPU, PLAYWRIGHT_MODULE, CAPTURE_DIR } = process.env;
+test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR_WEBGPU!=='1'}, async t => {
+  assert.ok(ATC_HEAVY_SLOT,'Run via atc-heavy');
+  const { createServer } = await import('vite');
+  const { chromium } = await import(PLAYWRIGHT_MODULE || 'playwright-core');
+  const server = await createServer({server:{host:'127.0.0.1',port:5597,watch:null,hmr:false},logLevel:'error'});
+  let browser, page;
+  t.after(async()=>{
+    try { await page?.close(); } finally {
+      try { await browser?.close(); } finally { await server.close(); }
+    }
+  });
+  await server.listen();
+  const base = server.resolvedUrls.local[0];
+  const uid='p'+'1'.repeat(32);
+  const profile={uid,character:null,positions:{},saves:{},premiumBilling:'test'};
+  const errors=[], writes=[];
+  let paid=false;
+  const manifest=new URL('../public/assets/people/hg/manifest.json',import.meta.url);
+  setCatalog(JSON.parse(await readFile(manifest,'utf8')).avatars);
+  const status=()=>({uid,active:paid,mode:'test',serverTime:Date.now(),expiresAt:Date.now()+60000,plan:'monthly'});
+  const env={PREMIUM_ACCOUNTS:{getByName:()=>({status})}};
+  browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
+  page=await browser.newPage({serviceWorkers:'block',viewport:{width:1280,height:760},hasTouch:true});
+  page.setDefaultTimeout(45000);
+  page.on('pageerror',error=>{errors.push(error.message);console.error(error.stack?.slice(0,600));});
+  page.on('console',message=>{
+    if (/GPUValidation|WebGPU error|WGSL/i.test(message.text())) errors.push(message.text().slice(0,300));
+  });
+  page.on('response',response=>{
+    if (response.status()>=400 && response.request().method()==='GET') console.log(response.status(),response.url());
+  });
+  await page.routeWebSocket('**/*',ws=>{
+    if (new URL(ws.url()).host===new URL(base).host) ws.connectToServer();
+    else ws.close();
+  });
+  await page.route('**/*',async r=>{
+    const url=new URL(r.request().url()), path=url.pathname;
+    if (path==='/health') return r.fulfill({json:{worlds:[],clientId:'fixture'}});
+    if (url.origin!==new URL(base).origin) return r.abort();
+    if (path==='/creator-check') return r.fulfill({contentType:'text/html',body:
+      '<!doctype html><html lang="cs"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;background:#0a0c1a"></body></html>'});
+    // Keep the entire real HG bank and its morph assets. The old GLBs and
+    // combat clips are unrelated to this isolated picker test.
+    if (path==='/assets/people/manifest.json') return r.fulfill({json:{avatars:[]}});
+    if (r.request().method()==='GET') return r.continue();
+    if (path==='/account/premium/status') return r.fulfill({json:status()});
+    if (path==='/account/profile') {
+      if (r.request().postDataJSON().social) return r.fulfill({status:503,json:{}});
+      return r.fulfill({json:profile});
+    }
+    if (path==='/account/character') {
+      const row=r.request().postDataJSON();
+      if (!await authorizeCharacterLook(env,profile,row)) {
+        errors.push('Rejected character update');
+        return r.fulfill({status:403,json:{}});
+      }
+      writes.push(row);
+      profile.character={name:row.name,look:row.look,version:(profile.character?.version||0)+1};
+      return r.fulfill({json:{character:profile.character}});
+    }
+    return r.abort();
+  });
+  const button = name=>page.getByRole('button',{name,exact:true});
+  const click = name=>button(name).click();
+  const canvas = '.atc-cr-stage canvas, .fp-stage canvas';
+  const code = ()=>page.evaluate(()=>document.getElementById('atc-creator').__creator.code());
+  const view = (width,height)=>page.setViewportSize({width,height});
+  async function active(){
+    await page.waitForFunction(sel=>document.querySelector(sel)?.dataset.api==='webgpu' ||
+      document.querySelector('.atc-cr-error'),canvas,{timeout:125000}).catch(async error=>{
+      console.error(await page.evaluate(()=>document.body.innerText.slice(0,240)),errors);
+      throw error;
+    });
+    const gpu=await page.evaluate(sel=>{
+      const c=document.querySelector(sel), context=c?.getContext('webgpu'), device=context?.getConfiguration()?.device;
+      return {api:c?.dataset.api,active:context instanceof GPUCanvasContext && device instanceof GPUDevice &&
+        !!c.getClientRects().length, vendor:device?.adapterInfo?.vendor};
+    },canvas);
+    assert.ok(gpu.api==='webgpu' && gpu.active,JSON.stringify(gpu));
+    t.diagnostic('Active '+gpu.api+' '+gpu.vendor);
+  }
+  async function layout(name){
+    await active();
+    const bad=await page.locator('.atc-cr-foot, .atc-cr-list, .fp-actions, .fp-scroll').evaluateAll(nodes=>
+      nodes.filter(n=>n.scrollWidth>n.clientWidth+1 || n.getBoundingClientRect().bottom>innerHeight+1 ||
+        n.clientHeight<48).map(n=>[n.className,n.clientWidth,n.scrollWidth,n.clientHeight]));
+    assert.deepEqual(bad,[],name+' '+JSON.stringify(bad));
+    if (CAPTURE_DIR) {
+      await page.waitForFunction(()=>{
+        const modal=document.getElementById('atc-creator');
+        return !modal || getComputedStyle(modal).opacity==='1';
+      });
+      await mkdir(CAPTURE_DIR,{recursive:true});
+      await page.screenshot({path:join(CAPTURE_DIR,name+'.jpg'),quality:86});
+    }
+  }
+  async function steps(){
+    await click('Další');
+    const eye=page.locator('[data-face="13"]');
+    await eye.waitFor();
+    assert.equal(await page.locator('[data-face]').count(),50);
+    await eye.press('End');
+    await page.locator('canvas[data-shaped="true"]').waitFor();
+    await click('Další');
+    const shoulders=page.locator('[data-body-field="0"]');
+    await shoulders.waitFor();
+    assert.equal(await page.locator('[data-body-field]').count(),4);
+    await shoulders.press('Home');
+    await page.locator('canvas[data-proportioned="true"]').waitFor();
+  }
+  async function refresh(active){
+    paid=active;
+    const result=await page.evaluate(async()=> (await (await import('/js/premium/access.js')).refreshPremium()).active);
+    assert.equal(result,active);
+  }
+  await page.goto(base+'creator-check',{waitUntil:'domcontentloaded',timeout:90000});
+  await page.evaluate(async()=>{
+    await import('/js/premium/pricing/keys.js');
+    const bank=await import('/js/characters/peopleload.js');
+    if (!await bank.loadPeople('/assets/people/')) throw Error('HG bank could not load');
+    const {showCreator}=await import('/js/characters/creator.js');
+    window.settings=showCreator({modal:true});
+  });
+  await active();
+  assert.equal(await button('Muž').getAttribute('aria-pressed'),'true');
+  const ids=[];
+  for (const sex of ['Muž','Žena']) {
+    await click(sex);
+    const shown=await page.locator('.atc-cr-opt').evaluateAll(bs=>bs.map(b=>b.dataset.field.slice(4)));
+    assert.equal(shown.length,4);
+    ids.push(...shown);
+    await page.waitForFunction(()=>[...document.querySelectorAll('.atc-cr-opt')].every(b=>b.style.backgroundImage));
+    await layout(sex==='Muž'?'men':'women');
+  }
+  assert.deepEqual(ids,FREE_PRESETS);
+  for (let i=0;i<5;i++){
+    await click('🎲 Náhodně');
+    assert.ok(ids.includes(decodeLook(await code()).body));
+  }
+  const before=await code();
+  await page.evaluate(()=>{
+    const side=document.querySelector('.atc-cr-side');
+    for (const [type,id] of [['pointerdown',1],['pointercancel',1],['pointerup',1],['click',1],
+      ['pointerdown',2],['pointerup',3],['click',3]]) {
+      side.dispatchEvent(new PointerEvent(type,{bubbles:true,clientX:innerWidth-3,clientY:3,pointerId:id}));
+    }
+  });
+  await page.mouse.move(900,370);
+  await page.mouse.down();
+  await page.mouse.move(1277,3);
+  await page.mouse.up();
+  assert.equal(await code(),before);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('atc-look')),null);
+  for (const css of ['style','loading','free-character']) await page.addStyleTag({url:base+'css/'+css+'.css'});
+  await page.evaluate(async()=>{
+    await (await import('/js/premium/access.js')).bindPremiumAccount(null);
+    const template=new DOMParser().parseFromString(await (await fetch('/')).text(),'text/html');
+    document.body.append(template.getElementById('enter-overlay'),Object.assign(document.createElement('div'),{id:'atc-menu'}));
+    window.choice=(await import('/js/free-character.js')).chooseFreeCharacter();
+  });
+  await active();
+  await click('Nová postava');
+  await page.locator('.fp-name input').fill('Jana Testovací');
+  await click('Vybrat vzhled');
+  assert.match(await page.locator('.atc-cr-access').innerText(),/Premium/);
+  await view(390,844);
+  await button('Žena').tap();
+  await button('Gwen').tap();
+  await layout('free-mobile');
+  await steps();
+  assert.equal(await page.locator('.atc-offer').count(),0);
+  await layout('free-body');
+  await view(844,390);
+  await layout('landscape');
+  await click('Uložit s Premium');
+  await page.locator('dialog.atc-offer[open]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('dialog.atc-offer').waitFor({state:'detached'});
+  assert.equal(await page.locator('[data-body-field="0"]').inputValue(),'-3');
+  assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('atc-save'))),false);
+  await click('Bez úprav');
+  await click('Začít v Pardubicích');
+  const choice=await page.evaluate(()=>window.choice);
+  assert.equal(choice.freeLook,'1-hg_gwen-hg_gwen');
+  assert.equal(choice.freeName,'Jana Testovací');
+  t.diagnostic('Free preset and cancel from Premium preserved the draft and skipped all paid writes');
+  await view(1280,760);
+  paid=true;
+  await page.evaluate(async()=>{
+    await (await import('/js/account.js')).request('profile');
+    window.accountOpen=(await import('/js/multiplayer.js')).openAccount();
+  });
+  await refresh(true);
+  await click('Vytvořit postavu pro multiplayer');
+  await page.locator('input[aria-label="Přezdívka"]').fill('Jana');
+  await click('Vybrat vzhled');
+  await active();
+  await click('Muž');
+  assert.equal(await page.locator('.atc-cr-pager').count(),1);
+  await click('Frank');
+  await steps();
+  const draft=await code();
+  assert.match(draft,/^5-F-/);
+  await refresh(false);
+  await button('Uložit s Premium').waitFor();
+  assert.equal(await code(),draft);
+  assert.deepEqual(writes,[]);
+  await refresh(true);
+  await click('Uložit postavu');
+  await button('Upravit postavu pro multiplayer').waitFor();
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].look,draft);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('atc-look')),null);
+  await click('Zpět do hry');
+  await page.evaluate(()=>window.accountOpen);
+  await refresh(false);
+  await page.evaluate(async()=>{window.multi=(await import('/js/multiplayer.js')).chooseMultiplayer();});
+  await click('Upravit postavu');
+  await click('Vybrat vzhled');
+  await active();
+  assert.equal(await code(),draft);
+  await view(390,844);
+  await layout('expired');
+  await click('Owen');
+  assert.equal(await code(),'1-hg_owen-hg_owen');
+  await click('Uložený vzhled');
+  assert.equal(await code(),draft);
+  await click('Další');
+  await page.locator('[data-face="13"]').press('Home');
+  await click('Další');
+  await click('Obnovit vzhled');
+  assert.equal(await code(),draft);
+  await click('Uložit postavu');
+  await click('Upravit postavu');
+  await page.locator('input[aria-label="Přezdívka"]').fill('Petra');
+  await click('Uložit jen přezdívku');
+  await button('Upravit postavu').waitFor();
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[1],{uid,name:'Petra',version:1,look:draft});
+  await page.keyboard.press('Escape');
+  assert.deepEqual(errors,[]);
+});

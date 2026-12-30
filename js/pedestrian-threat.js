@@ -73,7 +73,10 @@ function position(sys,p,arc,lane,ground=true) {
   const q={}, flow=p.sch?.flow ?? p.trailFlow;
   if (flow) groupPose(flow,arc,lane,q);
   else sys._walkPose(p.steps,arc,lane,p.side*sys._latK(p.tight,arc,lane),p.fSpan,q,p.bay);
-  if (ground) q.y=sys._gy(q.x,q.z);
+  if (ground) {
+    const way=sys._way?.(p.steps,arc);
+    q.y=sys.terrain?.fit?.(q,way)===false ? NaN : sys._gy(q.x,q.z,way);
+  }
   return q;
 }
 
@@ -243,7 +246,10 @@ export function stepFright(sys,p,dt,wt) {
       // m.arc is a signed offset, not the distance along the entire walk.
       p.fright={...m.fright};
       arc=Math.max(p.fLo,Math.min(p.fSpan,sys._arcAt(s,m.time).arc+m.arc));
-      p.x=m.x; p.z=m.z; p.gy=sys._gy(p.x,p.z);
+      const way=sys._way?.(p.steps,arc), sample={x:m.x,z:m.z};
+      if (sys.terrain?.fit?.(sample,way)!==false) {
+        p.x=sample.x; p.z=sample.z; p.gy=sys._gy(p.x,p.z,way);
+      }
       since=m.time;
     }
   }

@@ -26,6 +26,22 @@ function party(t,seed=12,speed=1.36) {
   return {sys,p};
 }
 
+test('a free walker entering without a schedule gets one persistent stride', t=>{
+  const {sys,p}=party(t);
+  sys.now=()=>1;
+  sys._sweepT=5;
+  sys._release(p);
+  delete p.stride;
+  const focus={x:p.x,z:p.z};
+  sys.update(1/30,focus);
+  const first=p.stride;
+  assert.equal(first.at,1);
+  assert.ok(first.speed>0);
+  assert.equal(first.metres,0);
+  sys.update(1/30,focus);
+  assert.equal(p.stride,first);
+});
+
 test('mismatched frame and street clocks keep a constant stride at 20, 30, 60 and 120 Hz across both LOD boundaries', t=>{
   let final;
   for (const fps of [20,30,60,120]) {

@@ -1,0 +1,76 @@
+/* The station shortcut stays out of the walking and aiming areas. */
+.atc-trip-stop {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  color: #fff;
+  background: #10233bec;
+  border: 1px solid #d5faff70;
+  border-radius: 24px;
+  min-height: 44px;
+  padding: 8px 16px;
+  font: 650 14px/1.2 system-ui;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.atc-trip-stop:hover, .atc-trip-stop:focus-visible { background: #1a4763; }
+.atc-trip-stop kbd { color: #8bf3dc; margin-right: 8px; }
+.mobile .atc-trip-stop kbd, [data-panel-open] .atc-trip-stop, .story-cinema .atc-trip-stop { display: none; }
+.atc-phone .trip-list { display: grid; gap: 9px; }
+.atc-phone .trip-list button { display: grid; text-align: left; gap: 3px; padding: 13px 15px; }
+.atc-phone .trip-list button small { font-size: 13px; font-weight: 500; }
+.atc-phone .trip-list button.ph-secondary { margin-top: 0; background: #ffffff10; }
+.atc-phone .trip-list button:disabled { opacity: .7; cursor: default; }
+.trip-list .ph-result { margin: 4px; }
+
+.atc-travel-cut.atc-pn-back { padding: 0; background: #080f19; z-index: 80; }
+.atc-travel-cut .atc-pn {
+  width: 100%; max-height: 100%; border: none; border-radius: 0;
+  background: #11213b; box-shadow: none;
+}
+.atc-travel-cut .atc-pn-head, .atc-travel-cut [hidden] { display: none; }
+.atc-travel-cut .atc-pn-body {
+  position: relative; isolation: isolate; overflow: auto;
+  min-height: min(220px,100dvh); height: 74dvh;
+  display: flex; flex-wrap: wrap; align-content: end; align-items: end;
+  justify-content: space-between; gap: 16px; padding: 5vh max(5vw,env(safe-area-inset-left));
+}
+.trip-scenery, .trip-scenery::after, .trip-scenery div { position: absolute; inset: 0; }
+.trip-scenery {
+  z-index: -1; overflow: hidden;
+  background: radial-gradient(circle at 71% 46%, #fff8cc 0 3%, #ffc87780 4%, transparent 25%),
+    linear-gradient(#315275, #d49589 36%, #ffd698 55%, #3c5264 80%);
+}
+.trip-scenery div { width: 160%; animation: atc-trip-roll 2.1s linear both; }
+.trip-scenery .trip-ridge {
+  background: #776681; animation-duration: 7s;
+  clip-path: polygon(0 58%,8% 49%,12% 54%,20% 46%,27% 56%,33% 49%,40% 60%,52% 51%,
+    60% 48%,69% 59%,78% 46%,83% 52%,90% 50%,100% 58%,100% 100%,0 100%);
+}
+.trip-scenery .trip-city {
+  background: linear-gradient(#1d3047,#3c4259); animation-duration: 3.6s;
+  clip-path: polygon(0 60%,9% 60%,9% 54%,13% 54%,13% 63%,17% 63%,17% 50%,18% 44%,19% 50%,
+    19% 60%,24% 60%,24% 58%,34% 58%,34% 65%,40% 65%,40% 60%,44% 60%,44% 49%,46% 49%,
+    46% 63%,52% 63%,52% 54%,56% 54%,56% 64%,58% 64%,58% 60%,63% 60%,63% 50%,64% 38%,
+    65% 50%,65% 58%,72% 58%,72% 62%,82% 62%,82% 55%,86% 55%,86% 61%,100% 61%,100% 100%,0 100%);
+}
+.trip-scenery .trip-bridge {
+  width: 200%;
+  background: linear-gradient(transparent 69%,#121e31 69% 70%,transparent 70% 76%,#121e31 76%),
+    repeating-linear-gradient(102deg,transparent 0 19vw,#182638 19vw 19.8vw,transparent 19.8vw 30vw);
+}
+.trip-scenery::after { content: ''; background: linear-gradient(transparent 38%,#07111ef0 92%); }
+.trip-scenery.still div { animation-play-state: paused; }
+.trip-info { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+.trip-info small { color: #ffda96; font: 700 13px system-ui; letter-spacing: .14em; text-transform: uppercase; }
+.trip-info h2 { color: white; margin: 6px 0; font: 750 clamp(22px,4.2vw,56px)/1.07 system-ui; }
+.trip-info p { margin: 0; color: #c9d8e6; }
+.trip-controls { display: flex; gap: 10px; flex-wrap: wrap; }
+.trip-controls button { min-height: 44px; }
+@keyframes atc-trip-roll { to { transform: translateX(-36%); } }
+@media (prefers-reduced-motion: reduce) { .trip-scenery div { animation: none; } }
+@media (max-height: 400px) {
+  .atc-travel-cut .atc-pn-body { height: 92dvh; padding-block: 12px; }
+}

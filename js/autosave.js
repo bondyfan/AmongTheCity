@@ -24,6 +24,9 @@ export const POINTS = Object.freeze({
   haircut: Object.freeze({ sub: 'Nový účes' }),
   mission: Object.freeze({ sub: 'Mise splněna' }),
   sleep: Object.freeze({ sub: 'Vyspal ses doma' }),
+  ventures: Object.freeze({ sub: 'Přístav a peněženka' }),
+  homes: Object.freeze({ sub: 'Bydlení a peněženka' }),
+  equipment: Object.freeze({ sub: 'Vybavení a peněženka' }),
 });
 
 export const isPoint = (p) => typeof p === 'string' && Object.hasOwn(POINTS, p);

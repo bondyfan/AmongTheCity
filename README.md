@@ -19,7 +19,7 @@ Pardubice, Prahu, Brno nebo Zlín. Ve výchozím nastavení je volná hra
 bez policie a plateb, zaparkovaná auta jsou odemčená. Zaškrtni
 **Realistická pravidla** pro běžné hlídky, zámky a ceny. Volba platí
 pro celé hraní včetně letů mezi regiony. V obou případech na tebe při
-startu a po oživení u nemocnice čeká odemčená modrá Škoda Octavia.
+startu a po oživení u nemocnice čeká odemčený modrý Volkswagen Golf IV.
 
 Kampaň a multiplayer používají původní uloženou hru. Volná hra ukládá
 postup samostatně, například při potvrzení změny oblečení. Mapu otevře klávesa M.

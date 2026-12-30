@@ -1,4 +1,5 @@
 import { makePanel } from '../../panel.js';
+import { needsLandscape } from '../../mobile-screen.js';
 import { Lock } from './mechanism.js';
 import { makeCues } from './sound.js';
 import { bindControls } from './input.js';
@@ -44,7 +45,7 @@ export function openLockGame(options = {}) {
     const now = performance.now();
     const dt = Math.min(.09, (now - last) / 1000);
     last = now;
-    if (document.hidden || !document.hasFocus() || !panel.isOpen) return;
+    if (needsLandscape || document.hidden || !document.hasFocus() || !panel.isOpen) return;
     controls.steer(dt);
     lock.tick(dt);
     if (lock.done && !lock.cooldown) close('success');

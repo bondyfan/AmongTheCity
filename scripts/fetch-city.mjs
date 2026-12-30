@@ -46,6 +46,8 @@ const LAYERS = {
     relation["waterway"="riverbank"](${BBOX});
   );out geom;`,
   green: `(
+    way["amenity"="grave_yard"](${BBOX});
+    relation["amenity"="grave_yard"](${BBOX});
     way["landuse"~"^(grass|forest|meadow|recreation_ground|cemetery|allotments|village_green|orchard)$"](${BBOX});
     relation["landuse"~"^(grass|forest|meadow|recreation_ground|cemetery|allotments|village_green)$"](${BBOX});
     way["leisure"~"^(park|garden|pitch|playground|golf_course|stadium)$"](${BBOX});

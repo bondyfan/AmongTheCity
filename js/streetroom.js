@@ -346,6 +346,7 @@ export class StreetRoom {
         if (s.held) continue;
       }
       const b=s.body || sys._attach(s,wt);
+      if (!b) continue;
       if (type===1 && b.state==='walk') { b.rush=m.arc; b.motion=m; }
       if (type===2) { b.arc=m.arc; b.v=m.v; b.motion=m; }
     }

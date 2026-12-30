@@ -308,6 +308,7 @@ function onContact(pol, u, P, t, tier) {
 export function rejoin(pol, u) {
   const edges = pol.traffic?.edges;
   if (!edges || !edges.length) return false;
+  const stoppedOn = u.mode==='parked' && u.car?.patrolCrew ? u.edge : null;
   const fx = -Math.sin(u.heading), fz = -Math.cos(u.heading);
   let best = null, bd = Infinity, bs = 0, bseg = 0;
   for (let i = 0; i < edges.length; i++) {
@@ -318,7 +319,9 @@ export function rejoin(pol, u) {
     const mz = e.mz ?? (pts[0][1] + pts[pts.length - 1][1]) / 2;
     const reach = e.len / 2 + REJOIN_R;
     const ddx = u.x - mx, ddz = u.z - mz;
-    if (ddx * ddx + ddz * ddz > reach * reach) continue;
+    // The grid key is the middle vertex (an endpoint on two-point roads).
+    // Test the lane of a roadside check against the actual segments.
+    if (e !== stoppedOn && ddx * ddx + ddz * ddz > reach * reach) continue;
     for (let k = 0; k < pts.length - 1; k++) {
       const a = pts[k], b = pts[k + 1];
       let dd = distPointToSegment(u.x, u.z, a[0], a[1], b[0], b[1], _s);

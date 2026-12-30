@@ -20,21 +20,108 @@ function incident(before = 0) {
   const report = (...args) => { reports.push(args[0]); law.report(...args); };
   combat.onCrime(report);
   const gun = Object.assign(Object.create(FootCombat.prototype), {
-    combat, report, world:{}, stats:{ shots:0 }, alertAt:0, cars:()=>[],
-    hands:{}, sounds:{ fire(){} }, hud:{ feedback(){} }, fx:{ fire(){} },
+    combat, report, world:{}, stats:{ shots:0, hunted:0 }, alertAt:0, cars:()=>[],
+    hands:{}, sounds:{ fire(){} }, hud:{ feedback(){} }, fx:{ fire(){}, impact(){} },
   });
   const advance = secs => {
     for(let i=0;i<Math.round(secs*60);i++) { law.update(1/60); W.update(1/60); }
   };
   advance(1);
   function shoot(y=1.1,x=0,slot=1) {
-    gun.arms={ gun:ARMS[slot] };
+    gun.arms={ slot, gun:ARMS[slot], zoom:0 };
     gun.fire({pos:{x:0,z:0},y:0,heading:0}, {
       position:{x:0,y:1.408,z:0}, getWorldDirection:d=>d.set(x,y-1.408,-6).normalize()
     },0);
   }
   return {shoot,advance,law,gun,reports,cop};
 }
+
+for (const patrol of [true,false]) {
+  test('noise, harmless impacts and hunting never alert '+(patrol?'a patrol':'witnesses'),()=>{
+    const {gun,shoot,advance,law,reports} = incident();
+    const messages=[];
+    law.policeAt=()=>patrol;
+    law.toast=text=>messages.push(text);
+    gun.combat.targets=[];
+    shoot(10);
+    gun.world.heightAt=()=>0;
+    shoot(-1);
+    assert.equal(gun.stats.last.kind,'ground');
+    gun.world.interiors={
+      traceImpact:()=>({distance:2,kind:'solid',point:{x:0,y:1,z:-2}}),
+      applyImpact:()=>({handled:true,destroyed:false}),
+    };
+    shoot();
+    assert.equal(gun.stats.last.kind,'solid');
+    delete gun.world.interiors;
+    for (const kind of ['birds','wildlife']) {
+      const object={};
+      gun.world[kind]={trace:()=>({distance:3,object}),hit:()=>({hp:0}),name:()=>kind};
+      shoot();
+      delete gun.world[kind];
+    }
+    assert.equal(gun.stats.hunted,2);
+    assert.equal(law.calls.length,0);
+    advance(CALL_T+1);
+    assert.deepEqual([reports,messages,W.heat(),W.stars(),W.radioReports.reason],[[],[],0,0,null]);
+
+    // Missing first must not suppress a damaging shot in the same burst.
+    const car={x:0,y:0,z:-5};
+    gun.cars=()=>[car];
+    shoot();
+    shoot();
+    assert.equal(car.damage,.032);
+    assert.deepEqual(reports,['strelba']);
+    assert.equal(law.calls.length,patrol ? 0 : 1);
+    assert.equal(W.stars(),patrol ? 1 : 0);
+    advance(CALL_T+1);
+    assert.deepEqual([W.stars(),W.radioReports.reason],[1,'shooting']);
+  });
+}
+
+test('a shotgun can hit game and break a window in the same shot, with one report',()=>{
+  const {gun,shoot,reports,law} = incident();
+  gun.combat.targets=[];
+  const object={};
+  gun.world.birds={trace:(o,d)=>Math.hypot(d.x,d.y)<.001 ? {distance:2,object} : null,
+    hit:()=>({hp:0}),name:()=>'Holub'};
+  let hits=0;
+  gun.world.interiors={
+    traceImpact:(o,d)=>({distance:4,kind:'solid',point:{x:o.x+d.x*4,y:o.y+d.y*4,z:o.z+d.z*4}}),
+    applyImpact:()=>({handled:true,pane:true,stage:++hits,destroyed:false}),
+  };
+  shoot(1.408,0,9);
+  assert.equal(gun.stats.hunted,1);
+  assert.equal(hits,ARMS[9].pellets-1);
+  assert.deepEqual(reports,['strelba']);
+  assert.equal(law.calls.length,1);
+});
+
+test('only new damage counts, including a door that is still standing',()=>{
+  const {gun,shoot,reports}=incident();
+  const car={x:0,z:-3,damage:1.2};
+  gun.cars=()=>[car];
+  shoot();
+  assert.equal(gun.stats.last.kind,'car');
+  assert.deepEqual(reports,[]);
+  gun.world.interiors={
+    traceImpact:()=>({distance:.5,kind:'door',point:{x:0,y:1,z:-.5}}),
+    applyImpact:()=>({handled:true,destroyed:false}),
+  };
+  shoot();
+  assert.deepEqual(reports,['strelba']);
+});
+
+test('a burst already reported as an injury gets no second call for property damage',()=>{
+  const {gun,shoot,law,reports}=incident();
+  shoot();
+  const car={x:0,z:-4};
+  gun.cars=()=>[car];
+  shoot();
+  assert.equal(car.damage,.016);
+  assert.deepEqual(reports,['napadeni_policisty']);
+  assert.equal(law.calls.length,0);
+});
 
 test('one shot takes exactly one path from crosshair through officer health to the police report', () => {
   for (const [height,kind,hp,heat,stars] of [[1.1,'body',66,46,2],[1.61,'head',0,80,3]]) {
@@ -62,11 +149,15 @@ test('repeated shots and the later death of the same officer upgrade one charge'
 });
 
 test('the previous 200 point exploits stop at four even after a delayed call', () => {
-  for (const [prior,y,miss,total] of [[156,1.1,false,202],[120,1.61,false,200],[130,1.1,true,200]]) {
-    const {shoot,advance,law} = incident(prior);
-    if (miss) { shoot(1,5); advance(1); }
+  for (const [prior,y,damage,total] of [[156,1.1,false,202],[120,1.61,false,200],[130,1.1,true,200]]) {
+    const {gun,shoot,advance,law} = incident(prior);
+    if (damage) {
+      gun.cars=()=>[{x:5,z:-6}];
+      shoot(1,5);
+      advance(1);
+    }
     shoot(y);
-    assert.equal(law.calls.length,miss ? 1 : 0);
+    assert.equal(law.calls.length,damage ? 1 : 0);
     advance(CALL_T+1);
     assert.deepEqual([W.heat(),W.stars(),W.victims()],[total,4,1]);
   }

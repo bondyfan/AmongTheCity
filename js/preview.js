@@ -2,9 +2,11 @@
 // Direct transfers and race returns already have a destination.
 import { arrival, region } from './regions.js';
 import { previewMenuFilm, stopPreview } from './menu-film.js';
+import { initMobileScreen } from './mobile-screen.js';
 
+initMobileScreen();
 const menu = import('./launch.js');
-if (region().czech && !arrival()?.carry?.live?.choice && !history.state?.welcomeRace && !location.hash) {
+if (region().czech && !arrival()?.carry?.live?.choice && !history.state?.welcomeRace && !history.state?.kubaMemory && !location.hash) {
   previewMenuFilm(document.querySelector('.load-scene'));
 }
 menu.catch(error => {

@@ -37,7 +37,13 @@ let node = null, voices = null;
 let kind = null;                 // the running engine, null on foot or while coasting
 let onNew = false, onOld = false;   // which engine voice is running for the player
 let forceOld = false;
-let fallbackDrive = null;
+// The drift cars need a live drivetrain for the tailpipe even before the
+// audio context is unlocked. Both sound paths consume this same step.
+let driftDrive = null, driftCar = null;
+function clearDriftDrive() {
+  if (driftCar) driftCar.afterfire = null;
+  driftCar = driftDrive = pl.drivetrain = null;
+}
 let player = null;               // this frame's state of the player's car
 const pl = { speed: 0, throttle: 0, slip: 0, brake: 0, cobble: 0 };
 let cob = 0, cobT = 0, probeT = 0, rr = 0;
@@ -76,7 +82,6 @@ function startVoice() {
     if (!synth) { engineStart(kind); onOld = true; }
   } else if (stage === -1 || forceOld || !synth) {
     engineStart(kind); onOld = true;
-    if (kind === 'rx7' || kind === 'silvia') fallbackDrive = makeDrivetrain(engineKind(kind).box, kind);
   }
   // stage 1 with a synthesised voice: wait for the worklet rather than start
   // the old voice and swap a second later.
@@ -87,6 +92,7 @@ export function carStart(k) {
   if (kind === k) return;
   if (kind) carStop();
   kind = k; onNew = onOld = false;
+  if (k === 'rx7' || k === 'silvia') driftDrive = makeDrivetrain(engineKind(k).box, k);
   boot();
   startVoice();
 }
@@ -94,7 +100,7 @@ export function carStart(k) {
 /** Still seated. Keep the tyres, wind, brake air and cabin on the same mix. */
 export function carEngineStop() {
   stopStarter();
-  fallbackDrive = null;
+  clearDriftDrive();
   kind = null;
   if (onNew) voices.playerCoast();
   if (onOld) engineStop();
@@ -104,7 +110,7 @@ export function carEngineStop() {
 /** The player left the car, by the door or through the windscreen. */
 export function carStop() {
   stopStarter();
-  fallbackDrive = null;
+  clearDriftDrive();
   kind = null; player = null;
   if (onNew) voices?.playerStop();
   onNew = onOld = false;
@@ -133,8 +139,14 @@ export function carDrive(dt, car, load, gas, hb, city) {
   roadWindSet(vg);
   pl.flare = car.flare || 0;
   pl.driftPower = gas > 0 ? car.driftPower ?? 0 : 0;
-  if (fallbackDrive) drivetrainStep(fallbackDrive, v, load, dt, car.slip01, pl.driftPower);
-  if (onOld) engineSet(v, Math.max(load, .26 * pl.flare), fallbackDrive);
+  if (driftDrive) {
+    if (driftCar && driftCar !== car) driftCar.afterfire = null;
+    driftCar = car;
+    pl.drivetrain = drivetrainStep(driftDrive, v, load, dt, car.slip01, pl.driftPower);
+    car.afterfire = driftDrive.afterfire;
+  }
+  pl.pitch = car.mesh?.userData?.carState?.body?.carFinish?.pitch ?? 1;
+  if (onOld) engineSet(v, Math.max(load, .26 * pl.flare), driftDrive, pl.pitch);
   else engineDuck(v);
   let brake = gas < 0 && car.speed > 0.05 ? -gas : gas > 0 && car.speed < -0.05 ? gas : 0;
   if (hb && brake < 0.5) brake = 0.5;
@@ -150,6 +162,7 @@ export function carDrive(dt, car, load, gas, hb, city) {
  */
 export function carAudioFrame(dt, traffic, ex, ez, dirX, dirZ, cabin, city, snow = 0) {
   boot();
+  if (!player && driftCar) driftCar.afterfire = null;
   const L = Math.hypot(dirX, dirZ) || 1;
   ears.x = ex; ears.z = ez; ears.dx = dirX / L; ears.dz = dirZ / L;
   const cab = cabin && (kind || player) ? 1 : 0;
@@ -183,5 +196,5 @@ export function carHorn(model = kind) {
 export function carAudioForceOld(on) { forceOld = !!on; }
 /** 'loading' | 'ready' | 'none' | 'off', and the player's drivetrain when ready. */
 export function carAudioState() {
-  return { stage: ['off', 'none', 'loading', 'ready'][stage + 1], drivetrain: onNew ? voices?.player : fallbackDrive, voices };
+  return { stage: ['off', 'none', 'loading', 'ready'][stage + 1], drivetrain: driftDrive ?? (onNew ? voices?.player : null), voices };
 }

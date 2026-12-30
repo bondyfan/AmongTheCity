@@ -848,11 +848,14 @@ const ENG_KINDS = {
   // Fallback graph runs a 720 degree oscillator. Two rotor events per
   // revolution give four impulses in this longer period.
   rx7: { cyl: 4, alpha: 42, beta: 17, rpmIdle: 990, rpmMax: 8800, vmax: 78,
-    exL: 2.45, combG: .47, knock: 0, turbo: .048, drive: 3.9, pops: .6,
+    exL: 2.45, combG: .47, knock: 0, turbo: .048, drive: 3.9, pops: 0,
     peak1: 164, peak2: 1180, cutLo: 660, cutHi: 6200, vol: .24, intake: .08 },
   silvia: { cyl: 4, alpha: 82, beta: 8, rpmIdle: 940, rpmMax: 8000, vmax: 76,
-    exL: 3.42, combG: .57, knock: .012, turbo: .055, drive: 3.75, pops: .85,
+    exL: 3.42, combG: .57, knock: .012, turbo: .055, drive: 3.75, pops: 0,
     peak1: 115, peak2: 530, cutLo: 450, cutHi: 4750, vol: .24, intake: .11 },
+  ranger: { cyl: 4, alpha: 125, beta: 9, rpmIdle: 800, rpmMax: 4500, vmax: 50,
+    exL: 4.2, combG: .58, knock: .068, turbo: .035, drive: 2.9, pops: 0,
+    peak1: 102, peak2: 465, cutLo: 380, cutHi: 2800, vol: .223, intake: .065 },
   picasso: { cyl: 4, alpha: 125, beta: 10, rpmIdle: 790, rpmMax: 4600, vmax: 50,
     exL: 3.85, combG: .56, knock: .06, turbo: .02, drive: 2.5, pops: 0,
     peak1: 118, peak2: 480, cutLo: 400, cutHi: 2700, vol: .219, intake: .05 },
@@ -865,7 +868,7 @@ const ENG_KINDS = {
     exL: 3.0, combG: 0.52, knock: 0.015, turbo: 0, drive: 2.7, pops: 0,
     peak1: 132, peak2: 600, cutLo: 440, cutHi: 4300, vol: 0.215, intake: 0.07 },
   // straight six, revs to 7000, short pulse (beta 6) = hard and bright.
-  // The only kind that pops on the overrun.
+  // The only kind with a random train of pops on the overrun.
   bmw: { cyl: 6, alpha: 65, beta: 6, rpmIdle: 700, rpmMax: 7000, vmax: 69,
     exL: 4.2, combG: 0.60, knock: 0.010, turbo: 0.02, drive: 3.6, pops: 1,
     peak1: 112, peak2: 640, cutLo: 420, cutHi: 5400, vol: 0.225, intake: 0.085 },
@@ -1120,6 +1123,14 @@ export function engineStart(kind = 'octavia') {
   const key = ENG_KINDS[kind] ? kind : (ENG_ALIAS[kind] ?? 'octavia');
   const P = ENG_KINDS[key];
   eng = P.ev ? buildEV(P) : buildPiston(P, key);
+  if ((key === 'rx7' || key === 'silvia') && typeof document !== 'undefined') {
+    // Load the same standalone module as the worklet. A failed module
+    // request still leaves the basic Web Audio graph operational.
+    const owner = eng, url = new URL('worklets/tailpipe.js', document.baseURI).href;
+    import(/* @vite-ignore */ url).then(({ Tailpipe }) => {
+      if (eng === owner) owner.tailpipe = new Tailpipe(ctx.sampleRate, key === 'rx7');
+    }).catch(() => {});
+  }
 }
 
 // Every node that must be stopped/disconnected lives in these two arrays, so
@@ -1332,14 +1343,32 @@ function engineStopGraph(e) {
   }, 350);
 }
 
-// Overrun backfire — bmw only. Off a big throttle at revs, unburnt mixture
-// lights in the pipe: a few short cracks at irregular spacing. Allocated on
-// the spot because it fires maybe once a minute, never per frame.
-function exhaustPop(t0, level, dest) {
+// In the fallback graph the very short burst can be rendered up front.
+// Each ignition gets its own pressure and reflections, just as in the worklet.
+function playDischarge(t, engine, drive) {
+  const a = drive.afterfire, pipe = engine.tailpipe;
+  if (!pipe) {
+    exhaustPop(t, a.pulse * (a.rotary ? .36 : .43), engine.dest, a.rotary ? 485 : 260);
+    return;
+  }
+  pipe.fire(a.pulse, a.cause, drive.rpm / drive.B.redline);
+  const src = ctx.createBufferSource();
+  src.buffer = ctx.createBuffer(1, pipe.left, ctx.sampleRate);
+  const samples = src.buffer.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) {
+    const x = pipe.sample();
+    samples[i] = .36 * x / (1 + .83 * Math.abs(x));
+  }
+  src.connect(engine.dest);
+  src.onended = () => src.disconnect();
+  src.start(t);
+}
+
+function exhaustPop(t0, level, dest, frequency = 200 + Math.random() * 120) {
   const src = ctx.createBufferSource();
   src.buffer = noiseBuffer(); src.loop = true;
   const bp = ctx.createBiquadFilter();
-  bp.type = 'bandpass'; bp.frequency.value = 200 + Math.random() * 120; bp.Q.value = 1.2;
+  bp.type = 'bandpass'; bp.frequency.value = frequency; bp.Q.value = 1.2;
   const g = ctx.createGain();
   g.gain.setValueAtTime(0.0001, t0);
   g.gain.linearRampToValueAtTime(level, t0 + 0.0015);   // a crack, not a swell
@@ -1484,8 +1513,9 @@ function engineStep(eng, speedMS, throttle01, drive, pitch = 1) {
   }
   eng.lastT = t;
 
-  // lift off a big throttle at revs and the pipe cracks — bmw only
-  if (P.pops && th < 0.1 && eng.thPrev > 0.5 && rpm01 > 0.55 && t - eng.popT > 0.5) {
+  if (drive?.afterfire) {
+    if (drive.afterfire.pulse > 0) playDischarge(t, eng, drive);
+  } else if (P.pops && th < 0.1 && eng.thPrev > 0.5 && rpm01 > 0.55 && t - eng.popT > 0.5) {
     eng.popT = t;
     const n = 2 + ((Math.random() * 4) | 0);
     let at = t + 0.03;

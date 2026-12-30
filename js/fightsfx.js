@@ -24,10 +24,16 @@ function at(actor, height) {
 export function fightSfx(audio, chatter, bank = fightBank(audio), random = Math.random) {
   let vocalUntil = 0, wordsAt = 0, lastSelf = null, lastWords = -Infinity;
   let lastSwing = -Infinity, breathAt = Infinity, streak = 0, lastMotion = -Infinity;
-  let bullet = 0;
+  let bullet = 0, contactRequested = false;
+
+  function prepareContact() {
+    if (contactRequested) return;
+    bank.warm('contact');
+    contactRequested = true;
+  }
 
   function prepare(actor, self = true) {
-    bank.warm('contact');
+    prepareContact();
     bank.warm('motion');
     if (chatter?.voiceOn !== false && chatter?.enabled !== false) bank.warm(fightVoice(actor, self));
   }
@@ -91,9 +97,9 @@ export function fightSfx(audio, chatter, bank = fightBank(audio), random = Math.
       const hard = key === 'hook' || key === 'kick';
       const pos = foot ?? at(actor, move.hit === 'hitHead' ? 1.51 : 1.2);
       const gain = move.key === 'pushKick' ? .68 : hard ? .94 : key === 'jab' ? .7 : .81;
+      // Each take already contains the skin snap, body impact and fabric.
+      // Keep them sample-aligned even when the spatial voice pool is busy.
       bank.play('contact', key, gain, pos, hard ? 44 : 33);
-      // A quiet skin transient at the same instant, never another body hit.
-      if (key !== 'kick' && (hard || random() < .55)) bank.play('contact', 'snap', hard ? .26 : .18, pos, 23);
       if (killed || actor?.breed?.key) return; // Dogs supply their own yelp.
       if (!hard && (self || random() < .67) && vocal(actor, self, 'reply', .53)) return;
       if (hard || random() < .72) vocal(actor, self, 'pain', hard ? .50 : .40);
@@ -109,6 +115,9 @@ export function fightSfx(audio, chatter, bank = fightBank(audio), random = Math.
     },
     recover(actor) { vocal(actor, false, 'breath', .3); },
     update(player) {
+      // The first jab lands only 140 ms after the press. Get the impacts
+      // on foot, after the opening, and leave voices and motion on demand.
+      if (player) prepareContact();
       if (breathAt === Infinity) return;
       const now = bank.clock();
       if (!player || now == null || now >= breathAt) {

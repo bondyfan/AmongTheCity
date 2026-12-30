@@ -1197,6 +1197,8 @@ export class BuildingModel {
   // and floor slabs, not just walls.
   occupied(x, y, z, pad = 0) {
     if (this.house?.occupied(x,y,z,pad)) return true;
+    if (this.homeDecor) for (const b of this.homeDecor.solids)
+      if (y >= b.bot-pad && y <= b.top+pad && BuildingModel._over(b,x,z,pad)) return true;
     if (this.entryLeaves) for (const leaf of this.entryLeaves)
       if (y >= leaf.bot-pad && y <= leaf.top+pad && BuildingModel._over(leaf,x,z,pad)) return true;
     let hit = false;
@@ -1243,6 +1245,7 @@ export class BuildingModel {
       if (this.arcade) push(this.arcade.solids, true);
       if (this.entryLeaves) push(this.entryLeaves, true);
       if (this.house) push(this.house.solids, true);
+      if (this.homeDecor) push(this.homeDecor.solids, true);
       if (this.epee) push(this.epee.solids, true);
       if (!hit) break;
     }

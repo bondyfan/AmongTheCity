@@ -10,9 +10,13 @@ import { buildStore, storeSolids } from './build.js';
 import { siteOf, around } from './site.js';
 import { driveOf } from './drive.js';
 import { pickShowFront } from './showlayout.js';
+import { fuelChains } from './fuel/brands.js';
+import { diyTrade } from './hobby/brands.js';
+
+export const storeCandidate = f => !!f.n || diyTrade(f.u);
 
 /** One landmark entry per chain: `id` is what a feature remembers (`_lm`). */
-export const STORE_LANDMARKS = CHAINS.map((chain) => ({
+export const STORE_LANDMARKS = [...CHAINS, ...fuelChains].map((chain) => ({
   id: 'store:' + chain.id, store: true, chain,
   top: Math.max(chain.arch.hF, chain.arch.hB ?? 0),
   build: buildStore,
@@ -35,10 +39,10 @@ export function storeLandmark(f) {
 export function pinStores(cell) {
   if (!cell?.buildings) return;
   for (const f of cell.buildings) {
-    if (!f.n || f._lm === '') continue;
+    if (!storeCandidate(f) || f._lm === '') continue;
     // switched off (a before-and-after measurement): say so in the memo the
     // worker reads, or its own copy of the switch would still build the store
-    if (!STORES.on) { if (f._lm === undefined && chainOfName(f.n)) f._lm = ''; continue; }
+    if (!STORES.on) { if (f._lm === undefined && (f._fuelShop || chainOfName(f.n) || diyTrade(f.u))) f._lm = ''; continue; }
     const c = storeChain(f);
     if (!c) continue;
     // a showroom's gate goes where a car can stand behind it (js/stores/showlayout.js)

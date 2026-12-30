@@ -39,7 +39,7 @@
 /** Seats a kind has, the driver's included. A seat is an index into
  *  vehicles.js seatAnchor(). Pairs run front to back. The Grand's seventh
  *  seat is in the middle of the second row. */
-const SEATS = { picasso: 7, roadster: 2, van: 2, truck: 2, semi: 2, bus: 8, trolleybus: 8, rx7: 2 };
+const SEATS = { ranger: 5, picasso: 7, roadster: 2, van: 2, truck: 2, semi: 2, bus: 8, trolleybus: 8, rx7: 2 };
 export const seatsOf = (kind) => SEATS[kind] ?? 4;
 
 const MAX_SEAT = 7;          // what the wire's `st` is clamped to (netvehicles readState)

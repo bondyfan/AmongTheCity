@@ -69,7 +69,7 @@ export function drawPolice(g, T, R, opts, dpr) {
   if (police?.officers?.out) for (const o of police.officers.out) {
     if (onFoot(o)) mark(g,T,R,o,'foot',alert,pursuing(o.unit) && o.state !== 'back',dpr);
   }
-  if (opts?.stars === 5 && police?.air?.units) for (const u of police.air.units) {
+  if (opts?.stars >= 5 && police?.air?.units) for (const u of police.air.units) {
     if (pursuing(u)) mark(g,T,R,u,'air',true,true,dpr);
   }
 }

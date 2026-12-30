@@ -52,8 +52,9 @@ globalThis.document = {
     return element;
   },
 };
-const layer = () => nodes.at(-2);
-const video = () => nodes.at(-1);
+const layer = () => nodes.findLast(n => n.className === 'wf-montage');
+const card = () => nodes.findLast(n => n.className === 'wf-montage-title');
+const video = () => nodes.findLast(n => n.tag === 'video');
 let film;
 beforeEach(t => {
   ctx.currentTime = 0;
@@ -109,7 +110,7 @@ test('only the first file loads at start, with no transfer on reduced motion, da
     film.dispose();
   }
   assert.equal(requests.length, 7);
-  assert.equal(nodes.length, 8);
+  assert.equal(nodes.filter(n => n.tag === 'video').length, 4);
 });
 
 test('one decoder switches QHD chapters between live shots and keeps effects on the original timeline', async () => {
@@ -132,7 +133,7 @@ test('one decoder switches QHD chapters between live shots and keeps effects on 
     assert.ok(sources.at(-1).stopped);
   }
   assert.equal(requests.length,1);
-  assert.equal(nodes.length,2);
+  assert.equal(nodes.filter(n => n.tag === 'video').length,1);
 });
 
 test('a QHD error before playback cues the same chapter in the compact reel once', async () => {
@@ -410,4 +411,55 @@ test('a moving decoder clock cannot start music or effects before a presented fr
   film.dispose();
   late(0,{mediaTime:.4});
   assert.equal(sources.length,1);
+});
+
+test('city names and logo follow the displayed picture on both chapter timelines', async () => {
+  for (const mobile of [false,true]) {
+    await prepare({mobile});
+    const v = video();
+    let show;
+    v.requestVideoFrameCallback = cb => { show = cb; return 1; };
+    for (const [i,start,end] of [[0,0,8.7],[1,8.7,15.3],[2,15.3,17.7]]) {
+      film.prepare(i);
+      assert.ok(film.play(i));
+      await Promise.resolve();
+      const present = t => show(0, { mediaTime:(mobile ? start : 0) + t });
+      assert.ok(card().hidden || card().style.opacity === 0);
+      // The decoder may be far ahead of the actual presented frame.
+      v.currentTime += 1.8;
+      if (i === 0) {
+        present(.4);
+        assert.equal(card().hidden,false);
+        assert.equal(card().style.opacity,1);
+        assert.match(card().innerHTML,/Praha.*Staré Město/);
+        present(2.4);
+        assert.equal(card().hidden,true);
+        present(5);
+        assert.match(card().innerHTML,/Pardubice.*Třída Míru/);
+        assert.equal(card().hidden,false);
+        present(7.2);
+        assert.equal(card().hidden,true);
+      } else if (i === 1) {
+        present(.25);
+        assert.ok(parseFloat(v.style.objectPosition) < 15);
+        present(1.7);
+        assert.equal(v.style.objectPosition,'50% 50%');
+        present(5);
+        assert.ok(v.style.objectPosition.endsWith('14%'));
+        assert.equal(card().hidden,true);
+      } else {
+        present(.5);
+        assert.equal(card().hidden,true);
+        present(1.1);
+        assert.equal(card().hidden,false);
+        assert.match(card().innerHTML,/Among.*The City/);
+        assert.equal(card().style.opacity,1);
+        present(2.3);
+        assert.ok(card().style.opacity < .5);
+      }
+      v.currentTime = mobile ? end : end - start;
+      assert.equal(film.update(.016),false);
+    }
+    film.dispose();
+  }
 });

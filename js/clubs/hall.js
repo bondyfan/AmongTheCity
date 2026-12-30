@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { indoorProfile } from '../indoor-light/profiles.js';
 import { DOG } from './plan.js';
 import { finish } from './hall-light.js';
 import { bills, type } from './hall-print.js';
@@ -151,6 +152,7 @@ export function castShadows(root,count) {
   const geo=new T.PlaneGeometry(1,1);
   geo.rotateX(-Math.PI/2);
   const material=new T.MeshBasicMaterial({color:0x100710,transparent:true,depthWrite:false});
+  indoorProfile(material,'club-shadow');
   material.defines={USE_UV:1};
   material.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`

@@ -123,3 +123,73 @@ test('a mobile label refresh preserves other slots and reuses a released slot', 
   assert.ok(releaseMark(second));
   assert.ok(releaseMark(third));
 });
+
+test('the mobile bus print releases its raster and reproduces all labels on a new device', async t=>{
+  const { Group }=await import('three');
+  const { printBus, sweepPrints }=await import('../js/transit/film.js');
+  const { WIDTH, HEIGHT }=await import('../js/ads/bus-print.js');
+  const previous=globalThis.document;
+  t.after(()=>{ sweepPrints(); globalThis.document=previous; });
+  mobileSheets(true);
+  const cv=canvas(), g=cv.getContext();
+  g.canvas=cv;
+  g.fillText=(...args)=>g.painted.push(args);
+  for (const fn of ['translate','beginPath','rect','clip','scale','lineTo','closePath','fill'])
+    g[fn]=()=>{};
+  globalThis.document={createElement:()=>cv};
+  const shape={halfAt:()=>1,warp(){},z1:5};
+  const {map}=printBus(new Group(),new Group(),shape,0).material;
+  assert.deepEqual([cv.width,cv.height],[WIDTH,HEIGHT]);
+  const a=uploads(), b=uploads();
+  a.write(map);
+  assert.equal(cv.width,0);
+  a.write(map);
+  assert.equal(a.copies.length,1);
+  assert.ok(a.copies[0].some(([text])=>text==='PARDUBICE'));
+  a.cache.dispose();
+  b.write(map);
+  assert.equal(cv.width,0);
+  assert.deepEqual(b.copies,a.copies);
+});
+
+test('mobile retains live instruments but restores static panels and signs on demand', async t=>{
+  const { Group }=await import('three');
+  const { decal }=await import('../js/airframes/parts.js');
+  const { sign }=await import('../js/clubs/materials.js');
+  const previous=globalThis.document;
+  t.after(()=>{ globalThis.document=previous; mobileSheets(false); });
+  globalThis.document={createElement(){
+    const cv=canvas(), g=cv.getContext();
+    g.canvas=cv;
+    g.strokeRect=()=>{};
+    g.fillText=(...args)=>g.painted.push(args);
+    return cv;
+  }};
+  function make() {
+    const root=new Group();
+    sign(root,'KLUB','VCHOD',0,0,0,4,1,'red');
+    const panel=decal(3,2,(g,w,h)=>g.fillText('ALT',w,h),true);
+    return [root.children[0].material.map,panel.material.map];
+  }
+  mobileSheets(false);
+  const ordinary=make(), expected=uploads();
+  for(const map of ordinary) expected.write(map);
+  mobileSheets(true);
+  const maps=make();
+  for(const device of [uploads(),uploads()]) {
+    for (const [i,map] of maps.entries()) {
+      const cv=sheetCanvas(map);
+      assert.equal(cv.width,0);
+      device.write(map);
+      const tex=device.cache.items.get(map).texture;
+      assert.deepEqual([tex.width,tex.height],[ordinary[i].image.width,ordinary[i].image.height]);
+      assert.equal(cv.width,0);
+    }
+    assert.deepEqual(device.copies,expected.copies);
+    device.cache.dispose();
+  }
+  const live=decal(.25,.189,null,true,320).material.map;
+  assert.equal(sheetCanvas(live),undefined);
+  uploads().write(live);
+  assert.equal(live.image.width,320);
+});

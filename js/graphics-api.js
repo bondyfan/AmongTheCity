@@ -1,6 +1,8 @@
 import { MOBILE } from './mobile.js';
 import { preparePalac } from './palac/prepare-upload.js';
+import { TurnGeometry } from './turn-geometry.js';
 import { mobileSheets } from './loading/mobile-sheet.js';
+import { drawWorld } from './premium/studio/frames.js';
 
 // The original canvas keeps pointer lock and input listeners. Only the active
 // world renderer presents a frame. Separate scenes own their WebGL cameras.
@@ -89,7 +91,10 @@ export class GraphicsApi {
     if (!this.backend || !this.inWorld) return false;
     try {
       const { canvas } = this.backend;
-      this.backend.render(frame);
+      drawWorld(this.backend, frame, this.active);
+      if (!MOBILE && frame.player?.inCar && !frame.opening)
+        (this.turnGeometry ??= new TurnGeometry()).advance(this.backend, frame);
+      else this.turnGeometry = null;
       if (!MOBILE && !frame.opening) preparePalac(this.backend, frame.world?.interiors?.palac?.approach);
       if (!canvas.isConnected) frame.renderer.domElement.after(canvas);
       this.present('webgpu');
@@ -101,6 +106,7 @@ export class GraphicsApi {
   }
 
   release(interrupted = false) {
+    this.turnGeometry = null;
     this.backend?.dispose();
     this.backend = null;
     this.present(interrupted ? null : 'webgl');

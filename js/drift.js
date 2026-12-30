@@ -1,5 +1,5 @@
-// Only the two drift builds have the extra steering lock and a powered slide.
-// Input requests a slip angle. The tyre forces still determine the path.
+// The lever always locks the rear axle in motion. Only a fresh combination
+// at rest engages the front brake hold on the two rear-drive drift builds.
 const DEG = Math.PI / 180;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const approach = (x, target, step) => x + clamp(target - x, -step, step);
@@ -9,79 +9,106 @@ export function resetDrift(car) {
   car.driftPower = 0;
 }
 
-// A lever pull first locks the rear normally. Once the tail has broken loose,
-// let the wheels spin under power even if the player keeps holding Space.
-export function driftStep(car, K, gas, steer, lever, dt, grip) {
+// Sample pedal edges once per input frame, never halfway through a stop.
+export function driftInput(car, lever, pedal, steer, dt, grip) {
+  const combo = lever && pedal >= .55;
+  const fresh = combo && !car._burnHeld;
+  car._burnHeld = combo;
+  car._pullTime = Math.max(0, (car._pullTime || 0) - dt);
+  if (lever) {
+    if (!car._drift && car.speed > 10 - 16 * (1 - grip) && Math.abs(steer) > .27) {
+      car._pullTime = .22;
+      car._pullSide = Math.sign(steer);
+    }
+    return combo && (fresh || car._drift?.burn) && Math.abs(car.yaw ?? 0) < .05
+      && Math.hypot(car.speed, car._lat ?? 0) < .035;
+  }
+  return false;
+}
+
+export function driftStep(car, K, gas, steer, lever, hold, dt, grip) {
   let d = car._drift;
   const speed = Math.hypot(car.speed, car._lat ?? 0);
-  if (car.air || car.flats?.count || car.impactV > 4 || car.speed <= 0 || speed < 6) {
+  if (car.air || car.sinking || car.flats?.count || car.impactV > 4 || car.speed < 0) {
+    car._pullTime = 0;
     resetDrift(car);
     return null;
   }
-  const rx = car.kind === 'rx7';
-  const wet = clamp((1 - grip) / .125, 0, 1);
-  if (!d) {
-    if (!lever || gas < .55 || Math.abs(steer) < .32 || car.speed < 10 - 2 * wet) return null;
-    d = car._drift = {
-      kick: rx ? .2 : .24, turn: 0,
-      entry: Math.min(speed + 2, 36), recovering: false, linkTime: 0,
-    };
+  if (hold && gas >= .55 && speed < .05) {
+    if (!d?.burn) d = car._drift = { burn: true, spin: 0 };
+    car.driftPower = approach(car.driftPower, gas, dt * 3);
+    d.spin = approach(d.spin, gas * 21 / grip, dt * 34);
+    return d;
   }
-  const request = gas > .25 && Math.abs(steer) > .14;
-  if (d.kick > 0) {
-    if (!request) {
-      resetDrift(car);
-      return null;
-    }
-    d.kick = Math.max(0, d.kick - dt);
-    if (lever) return null;
-    d.kick = 0;
+  if (d?.burn && !lever && gas > .25) {
+    d.burn = false;
+    d.launch = true;
+  }
+  if (d?.launch && !lever && gas > .25) {
+    d.spin = approach(d.spin, 0, dt * 27);
+    car.driftPower = Math.min(gas, d.spin / 18);
+    if (d.spin > 0) return null;
+  }
+  if ((lever && !d?.side) || d?.launch || speed < 6) {
+    resetDrift(car);
+    return null;
   }
 
-  // Allow the short neutral gap between A and D after a lever tap. Lifting
-  // the throttle cancels the link immediately. A straight lever pull brakes.
-  if (request && (!d.recovering || lever || d.linkTime > 0)) {
-    d.recovering = false;
-    d.linkTime = .16;
-  } else {
-    d.recovering = true;
-    d.linkTime = gas > .25 && !lever ? Math.max(0, d.linkTime - dt) : 0;
+  // Steering during the lock arms the slide. Torque only returns after
+  // release. Leave a small interval for the driver's foot to catch up.
+  if (!d) {
+    if (!(car._pullTime > 0) || gas < .45) return null;
+    d = car._drift = { side: car._pullSide, spin: 0, trim: 0, age: 0 };
+    car._pullTime = 0;
   }
   const beta = -Math.atan2(car._lat ?? 0, car.speed);
-  const slip = Math.abs(beta);
-  // With the rear still locked, a tiny residual yaw can start a second
-  // spin at speed. Finish the straight stop before handing steering back.
-  const stopping = lever && Math.abs(steer) <= .14;
-  if (d.recovering && !d.linkTime && !stopping && slip < 2 * DEG && Math.abs(car.yaw ?? 0) < .35) {
+  let slip = beta * d.side;
+  // A tap of opposite lock catches the tail. Only transfer to the other
+  // side if the actual velocity crosses the nose with that input still on.
+  d.age += dt;
+  if (slip > .25) d.out = true;
+  if (d.out && slip < 0 && steer * d.side < -.45 && gas > .4) {
+    d.side *= -1;
+    d.trim *= -1;
+    d.out = false;
+    d.age = 0;
+    slip = -slip;
+  }
+  d.lift = gas <= .22;
+  const settled = Math.abs(beta) < 4 * DEG && Math.abs(car.yaw) < .55;
+  if (slip < -9 * DEG || (!lever && settled && (gas < .65 || d.age > .6))) {
     resetDrift(car);
     return null;
   }
-  const turn = d.recovering ? 0 : steer * Math.sqrt(gas);
-  d.turn = approach(d.turn, turn, dt * (d.recovering ? 1.15 : rx ? 2.45 : 2.05));
-  const mix = clamp((slip / DEG - 7) / 42, 0, 1);
-  const lock = -beta + (.13 + .055 * mix) * d.turn;
-  car.steer = approach(car.steer, clamp(lock, -68 * DEG, 68 * DEG), dt * 4.4);
-  d.grip = Math.min(K.grip, 7.6 - 3.1 * mix);
+  const power = d.lift ? 0 : gas;
+  car.driftPower = power ? approach(car.driftPower, power, dt * 5) : 0;
+  d.spin = power ? approach(d.spin, power * (10 + .5 * speed) / grip, dt * 38) : 0;
   d.beta = beta;
   d.speed = speed;
-  const angle = (rx ? 69 : 64) + wet * 7 - clamp((speed - 30) * 1.4, 0, 35);
-  d.goal = d.turn * DEG * angle;
-  d.locked = lever && d.recovering;
-  // Meter the available torque to carry entry speed. The engine cannot
-  // supply more torque than the pedal, engine damage or gearing permits.
-  const demand = 5.1 * grip + 1.45 * (d.entry - speed);
-  const available = K.accel * Math.pow(Math.max(.1, 1 - car.speed / K.vmax), 1.3);
-  d.gas = d.locked ? 0 : Math.min(gas, clamp(demand / available, .06, 1));
-  car.driftPower = d.gas > 0 ? approach(car.driftPower, d.recovering ? 0 : gas, dt * 6) : 0;
+  d.trim = approach(d.trim, steer * d.side, dt * 7);
+  const wet = clamp((1 - grip) / .125, 0, 1);
+  // On lift the rear hooks up again. Help the nose recover while the
+  // front tyres are still at full countersteer in a deep slide.
+  d.limit = (d.lift ? 52 : (car.kind === 'rx7' ? 66 : 61) + 6 * wet) * DEG;
+  const mix = clamp(Math.abs(beta) / .8, 0, 1);
+  d.grip = Math.min(K.grip, 6.7 - 1.65 * mix);
+  // Follow the front contact's travel direction. The driver adjusts the
+  // front tyre slip with A/D, the pedal sets the rear axle's traction.
+  const front = Math.atan2((car._lat ?? 0) - car.len * .27 * car.yaw, car.speed);
+  const counter = Math.min(d.trim, 0);
+  const bite = .14 * power + .091 * d.trim + (d.out ? .137 : .026) * counter
+    - (.176 - .026 * wet) * slip;
+  const lock = front + d.side * clamp(bite, -.24, .24);
+  car.steer = approach(car.steer, clamp(lock, -70 * DEG, 70 * DEG), dt * 5.2);
   return d;
 }
 
-// Positive steering points right, positive yaw points left. Account for the
-// actual curvature of the path, then add a bounded yaw moment at the tyres.
+// Dampen rotation relative to the velocity vector. The actual tyre forces
+// still turn the car, with extra resistance near the limit of steering lock.
 export function driftYaw(d, yaw, yawAccel, longitudinal, lateral) {
   const normal = longitudinal * Math.sin(d.beta) + lateral * Math.cos(d.beta);
-  const curvature = clamp(normal / Math.max(9, d.speed), -1.2, 1.2);
-  const target = curvature + clamp(5 * (d.goal - d.beta), -2.7, 2.7);
-  const correction = clamp((target + yaw) * 12, -7.2, 7.2);
-  return yawAccel - clamp(correction + yawAccel, -6.8, 6.8);
+  const rate = yaw + normal / Math.max(8, d.speed);
+  const limit = Math.max(0, Math.abs(d.beta) - d.limit);
+  const damping = d.lift ? 4.7 : 1.7 + 1.6 * Math.abs(d.beta);
+  return yawAccel - clamp(damping * rate - Math.sign(d.beta) * limit * 12, -6, 6);
 }

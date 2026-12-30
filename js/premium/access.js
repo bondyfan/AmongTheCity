@@ -108,3 +108,32 @@ export function bindPremiumAccount(accountUid, enabled) {
   if (!next || next !== uid) reset(next, !next);
   return refreshPremium();
 }
+
+async function open(route, data, signal) {
+  if (!uid || action || signal?.aborted) return false;
+  const start = version;
+  action = route;
+  try {
+    const result = await post(route, data, signal);
+    if (start !== version || signal?.aborted) return false;
+    const url = new URL(result.url);
+    const host = route === 'checkout' ? 'checkout.stripe.com' : 'billing.stripe.com';
+    if (url.origin !== 'https://' + host || url.username || url.password) return false;
+    window.location.assign(url.href);
+    return true;
+  } catch {
+    if (start === version && !signal?.aborted) await refreshPremium();
+    return false;
+  } finally { if (start === version) action = null; }
+}
+
+export async function startCheckout(plan, signal) {
+  if (typeof plan !== 'string' || !Object.hasOwn(PRICES, plan) || !premiumStatus().checkoutAvailable) return false;
+  return open('checkout', { plan }, signal);
+}
+
+export async function openBillingPortal(signal) {
+  const current = premiumStatus();
+  if (!current.active && !current.portalAvailable) return false;
+  return open('portal', {}, signal);
+}

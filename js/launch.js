@@ -1,6 +1,7 @@
 // The menu can run without a world, a 3D renderer, or a character catalogue.
 import { initAudio, audioGraph, setVolume } from './audio.js';
 import { MOBILE } from './mobile.js';
+import { needsLandscape, waitForLandscape } from './mobile-screen.js';
 import { showMenu, welcomeChoice } from './menu.js';
 import { stopPreview } from './menu-film.js';
 import { initWebApp } from './webapp.js';
@@ -71,8 +72,10 @@ async function launch() {
     if (choice?.mode==='single') initAudio();
   }
   if (choice?.mode!=='single') document.documentElement.classList.remove('db-returning');
+  if (needsLandscape) await waitForLandscape();
   if (!choice) choice = await showMenu(playLoadingMusic);
 
+  if (needsLandscape) await waitForLandscape();
   loading.enter(choice);
   await paintBeforeWork();
   // Start fetching the selected renderer alongside the game. GraphicsApi

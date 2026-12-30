@@ -11,7 +11,9 @@ import { VEHICLE_RANGE } from './patrol-recognition.js';
 //
 // WHAT THEY DO, in order, and every step is something the player can see:
 //
-//   exit    0.6 s beside the door, turning towards you.
+//   exit    roadside crews step out from their own seat. Other units
+//           spend 0.6 s beside the door, turning towards you.
+//   enter   roadside crews cross the sill and pull the door shut.
 //   cover   round the car, crouch on the far side, peek over a low wing
 //           or step past a corner. Return after each burst and when hit.
 //   aim     the pistol comes up over 0.35 s (aimPose). Nothing is fired until
@@ -46,6 +48,7 @@ import { VEHICLE_RANGE } from './patrol-recognition.js';
 
 import * as THREE from 'three';
 import { makeCitizen } from './citizen.js';
+import { avatarForRole } from './characters/cast.js';
 import { clearWounds } from './characters/wounds.js';
 import { AIR_CREW, FIRE_R, MAX_OFFICERS, FOOT_CY, CAR_CY } from './policetune.js';
 import { fleeing, validTarget } from './police-orders.js';
@@ -55,6 +58,7 @@ import { sameLevel } from './levelsep.js';
 import { hullPushOut } from './carhull.js';
 import { ARRIVE_V } from './police-arrival.js';
 import { COP_HP, copFistStep, copFistClear } from './copfists.js';
+import { PatrolCrew } from './patrol-crew.js';
 
 const POOL_N = MAX_OFFICERS;
 const EXIT_T = 0.6;
@@ -110,8 +114,14 @@ function gunMesh() {
   return m;
 }
 
-function defaultBody() {
-  const c = makeCitizen({ archetype: Math.random() < 0.2 ? 'f30' : 'm30', role: 'police' });
+function defaultBody(avoid) {
+  const look = { archetype: Math.random() < 0.2 ? 'f30' : 'm30', role: 'police' };
+  if (avoid) {
+    look.seed = Math.floor(Math.random()*0x100000000);
+    if (avatarForRole('police',look.seed,look.archetype[0])===avoid.id)
+      look.archetype = avoid.sex==='f' ? 'm30' : 'f30';
+  }
+  const c = makeCitizen(look);
   if (c.parts?.handR) {
     c.servicePistol = gunMesh();
     c.servicePistol.visible = false;
@@ -190,6 +200,29 @@ export class Officers {
     return crew > 0 && this.dead(u) >= crew;
   }
 
+  staffPatrol(u) {
+    const car=u.car;
+    if (!this.scene || !car.mesh?.userData?.carState || car.patrolCrew) return;
+    const members=[];
+    for (let i=0; i<POOL_N-AIR_CREW && members.length<2; i++) {
+      const r=this._rec[i];
+      if (!r.free) continue;
+      const body=this._takeBody(members[0]?.body.avatar);
+      if (!body) break;
+      const slot=members.length;
+      Object.assign(r,this._blank(),{free:false,unit:u,slot,body,gen:r.gen+1,
+        hp:slot ? COP_HP : car.driver?.hp ?? COP_HP,
+        casualty:slot ? {} : car.driver?.casualty ?? car.driver ?? {}});
+      equipOfficer(body,'patrol');
+      if (this.makeBody===defaultBody && body.patrol===undefined) body.patrol=fitPatrol(body);
+      body.patrol?.assign(car);
+      members.push(r);
+    }
+    if (!members.length) return false;
+    this._crew.set(u,members.length);
+    return new PatrolCrew(car,members,this.scene);
+  }
+
   /**
    * Out of the car: `n` officers from unit `u` (whose `.car` is parked), or
    * as many of its crew as are still alive. Returns how many got out: 0 when
@@ -198,6 +231,11 @@ export class Officers {
   deploy(u, n, doors = null) {
     const car = u?.car;
     if (!car || this.count(u) > 0) return 0;
+    if (car.patrolCrew) {
+      const made=car.patrolCrew.deploy(n,doors);
+      this.stats.deployed+=made;
+      return made;
+    }
     // a car that has lost nobody carries as many as the stars ask for (the
     // partner rode along at one star too); once a man is down, the crew is
     // what it was and the dead stay where they fell
@@ -259,7 +297,8 @@ export class Officers {
   recall(u) {
     for (const r of this._rec) {
       if (r.free || r.unit !== u || r.state === 'down' || r.state === 'back') continue;
-      r.state = 'back';
+      if (u.car?.patrolCrew) u.car.patrolCrew.recall(r);
+      else r.state = 'back';
     }
   }
 
@@ -293,6 +332,7 @@ export class Officers {
 
   /** Gone this instant (the unit's car is being deleted). */
   dropUnit(u) {
+    u.car?.patrolCrew?.dispose();
     for (const r of this._rec) if (!r.free && r.unit === u) this._free(r);
     for (let i = this.out.length - 1; i >= 0; i--) {
       if (this.out[i].free) this.out.splice(i, 1);
@@ -301,6 +341,7 @@ export class Officers {
   }
 
   reset() {
+    for (const u of this._crew.keys()) u.car?.patrolCrew?.dispose();
     for (const r of this._rec) if (!r.free) this._free(r);
     this._crew.clear();
     this.out.length = 0;
@@ -322,15 +363,24 @@ export class Officers {
     r.landingY = null;
   }
 
-  _takeBody() {
-    if (this._bodies.length) {
-      const b = this._bodies.pop();
+  _takeBody(avoid) {
+    const pool=this._bodies;
+    let i=pool.length-1;
+    if (avoid && pool[i]?.avatar?.id===avoid.id) {
+      // Prefer different faces without exceeding the shared body pool.
+      const other=pool.findLastIndex(b=>b.avatar?.id!==avoid.id);
+      if (other>=0) i=other;
+      else if (pool.length<this._rec.filter(r=>r.free).length) i=-1;
+    }
+    if (i>=0) {
+      const b = i===pool.length-1 ? pool.pop() : pool.splice(i,1)[0];
       b.group.visible = true;
       return b;
     }
     if (!this.makeBody) return null;
     let b = null;
-    try { b = this.makeBody(); } catch (err) { console.warn('[policecops] body:', err); }
+    try { b = this.makeBody===defaultBody ? defaultBody(avoid) : this.makeBody(); }
+    catch (err) { console.warn('[policecops] body:', err); }
     if (b && this.scene && b.group && !b.group.parent) this.scene.add(b.group);
     return b;
   }
@@ -368,8 +418,13 @@ export class Officers {
           continue;
         }
       } else if (!car && (u?.kind !== 'transport' || tier?.stars !== 5 || ctx.down)) { this._free(r); continue; }
+      const patrol=car?.patrolCrew;
+      if (patrol && (r.state==='exit' || r.state==='enter')) {
+        patrol.advance(r,dt,this);
+        continue;
+      }
       if (r.state === 'aboard') {
-        if (u?.damage>=1) this._free(r);
+        if (!patrol && u?.damage>=1) this._free(r);
         continue;
       }
       // Creating three.js resources consumes random UUIDs. Wait until
@@ -410,6 +465,7 @@ export class Officers {
         }
       }
       this._step(r, dt, ctx, tier, car);
+      if (r.state==='enter') this.out.pop();
     }
   }
 
@@ -460,7 +516,15 @@ export class Officers {
       goX = car.x + rx*r.door.across + fx*r.door.along;
       goZ = car.z + rz*r.door.across + fz*r.door.along;
       v = RUN_V;
-      if (dist(goX - r.x, goZ - r.z) < 0.6) {
+      if (car.patrolCrew) {
+        if (dist(goX-r.x,goZ-r.z)<.10) {
+          v=0;
+          if (!car.patrolCrew.motion && Math.abs(car.speed)<.35) {
+            car.patrolCrew.begin(r,false);
+            return;
+          }
+        }
+      } else if (dist(goX - r.x, goZ - r.z) < 0.6) {
         // A surviving partner takes the driver's seat on the way back.
         if (this.dead(r.unit) && car.crewIds?.[1] === r.casualty) {
           car.crewIds.reverse();
@@ -553,7 +617,7 @@ export class Officers {
       // every body on the same spot in front of the driver.
       if (r.state === 'seize') {
         for (const o of this._rec) {
-          if (o.free || o === r || o.state === 'down' || !sameLevel(r.y, o.y)) continue;
+          if (o.free || o === r || o.state === 'down' || o.state==='aboard' || !sameLevel(r.y, o.y)) continue;
           const dx = nx - o.x, dz = nz - o.z;
           if (dx * dx + dz * dz >= 0.64) continue;
           const gap = dist(dx, dz) || 0.01;

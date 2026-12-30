@@ -8,6 +8,7 @@ import { tankPaint } from './tank-paint.js';
 import { roomFields, roomLight } from './room-light.js';
 import { venueShader, venueVertex } from './venue-shader.js';
 import { windowShader } from './window-pass.js';
+import { passageShader } from './passage.js';
 import { wetlandWGSL } from '../water/wetland-light.js';
 import { marshLight } from '../water/marsh-light.js';
 import { bankLight } from '../water/bank-light.js';
@@ -28,6 +29,7 @@ import { distantHouse } from './house-glass.js';
 import { streetlights } from './streetlights.js';
 import { cityFields, cityLight } from './city-light.js';
 import { lampGrid } from './lamp-grid.js';
+import { EXHAUST, exhaustShader } from './exhaust.js';
 import { signalShader, signalVertex, signalColour } from './signals.js';
 import { panoramaShader } from './panorama.js';
 import { distantLights } from './distant-lights.js';
@@ -45,7 +47,9 @@ import { inlandWake } from './inland-wake.js';
 import { inlandLight } from './inland-light.js';
 import { windscreen } from './windscreen.js';
 import { sprayShader } from './wheel-spray.js';
+import { tyreVolumeShader } from './tyre-volume.js';
 import { cabin } from './cabin.js';
+import { vehicleFinish } from '../premium/tuning/finish.js';
 import { driverWindows, paneFinish } from '../driver-pose/windows.js';
 import { facade } from './facade.js';
 import { pernerMaterials, pernerStreet } from './pardubice.js';
@@ -54,6 +58,7 @@ import { gradePaint } from './street-finish.js';
 import { birdShader } from './birds.js';
 import { dogShader } from './dog-coat.js';
 import { garmentShader, garmentVertexShader } from './garments.js';
+import { portraitLight } from './portrait.js';
 import { bedVertex, bedSurface } from './forest-bed.js';
 import { ultraTreeShader } from './tree-ultra.js';
 import { outdoorLight } from './outdoor-daylight.js';
@@ -165,6 +170,7 @@ ${cropShader}
 ${forestLight}
 ${reflections}
 ${cabin}
+${vehicleFinish}
 ${driverWindows}
 ${inlandWake}
 ${water}
@@ -172,6 +178,7 @@ ${wetRoad}
 ${inlandLight}
 ${windscreen}
 ${sprayShader}
+${tyreVolumeShader}
 
 struct Vertex {
   @location(0) position: vec4f,
@@ -205,9 +212,10 @@ ${garmentVertexShader}
 ${ultraTreeShader}
 ${contactShadows}
 ${frontShader}
+${passageShader}
 fn pose(v:Vertex) -> mat4x4f {
   let item = items[v.index];
-  if (item.flags.y < 0.) {
+  if (item.flags.y == -1.) {
     var model = item.model;
     model[3] -= vec4f(frame.shift.xyz,0.);
     return model;
@@ -370,6 +378,9 @@ fn branch(uv:vec2f) -> f32 {
   out.normal = normalize(m * (v.normal.xyz/max(squared,vec3f(1e-14))) + vec3f(0.,1e-10,0.));
   let col = mix(vec4f(1.),v.color,item.flags.x);
   out.tint = item.color * col;
+  if (item.surface.w==19. && item.more.z<0.) {
+    out.tint=vec4f(bucketLeather(col.rgb,item.color.rgb),1.);
+  }
   if (item.surface.w==4.) { out.tint=col; }
   if (item.surface.w == 10. && v.uv.x > .5) { out.tint = vec4f(.105,.066,.042,1.); }
   if ((item.surface.w == 12. || item.surface.w == 13.) && v.uv.y < .5) { out.tint = col; }
@@ -628,6 +639,7 @@ override blended:bool = false;`}
 ${roomLight}
 ${mudWGSL}
 ${venueShader}
+${exhaustShader}
 override surfaceKind:f32 = -1.;
 @fragment fn fragment(v:Varying, @builtin(front_facing) front:bool) -> @location(0) vec4f {
   let color=shade(v,front);
@@ -650,6 +662,8 @@ fn shade(v:Varying, front:bool) -> vec4f {
   let auxY = dpdy(v.params.yz);
   let dx = dpdx(v.position.xz);
   let dy = dpdy(v.position.xz);
+  if (kind==${EXHAUST}.) { return exhaustJet(item,v.position); }
+  if (item.flags.y< -1. && passageOpening(item.flags.y,v.position)) {discard;}
   let landmark=select(0.,item.more.z,kind==14. && frame.skyline.w>0.);
   let hill=kind==14. && item.more.z<= -3.;
   if (hill) {
@@ -996,6 +1010,11 @@ fn shade(v:Varying, front:bool) -> vec4f {
   }
   if (kind == 2.) {
     base = v.tint.rgb;
+    if (item.more.z>=4. && v.params.y>.5) {
+      let axes=mat3x3f(item.model[0].xyz,item.model[1].xyz,item.model[2].xyz);
+      let size=abs(dpx*axes)+abs(dpy*axes);
+      base=vinyl(base,(v.position-item.model[3].xyz)*axes,item.more.z,vec2f(size.x,max(size.y,size.z)));
+    }
     if (v.finish.y>.5 && item.more.z>=0.) { base=mix(item.color.rgb,tex.rgb,tex.a); }
     rough = mix(clamp(v.params.z,.045,.95),rough,v.params.y);
     metal = mix(v.finish.x,metal,v.params.y);
@@ -1117,6 +1136,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
     let gloss = (1.-rough)*(1.-rough);
     rgb = base * lit * (1.-.33*metal)
       + gloss * (env*(.1+fresnel*.87+metal*.23) + sun*spec*.55);
+    ${portraitLight}
     ${skyReflection}
     if (kind==83. || kind==84.) { rgb+=airframeGlint(eye,n,sun,rough,metal); }
     if (hallCoat>0.) {
@@ -1245,6 +1265,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
         let reflection=.034+.36*(1.-view)+.093*smoothstep(.22,.62,n.y);
         let pane=mix(city,vec3f(dot(city,vec3f(.28,.58,.14))),.34);
         rgb=mix(interior,pane,glass*reflection) + sun*spec*.57*glass;
+        rgb*=1.-glass*paneTint(item.more.z);
       }
       // The pane blends over the hood. A packed reflection direction in
       // destination alpha would become a different ray under every bead.

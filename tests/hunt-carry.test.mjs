@@ -168,7 +168,7 @@ test('sale reserves one identity against stale, reentrant, false and throwing ca
 });
 
 function atCounter(s) {
-  const {player,world,hunt,a}=s;
+  const {player,world,hunt}=s, a=hunt.held, before=wallet.money();
   const e={nx:0,nz:1,door:[0,-1]},unit={name:'Zkušební řeznictví',e};
   world.interiors={butchers:new Map([[unit,{group:{position:{y:0}}}]])};
   Object.assign(player.pos,{x:0,z:0});
@@ -182,7 +182,7 @@ function atCounter(s) {
   assert.ok(order.run());
   assert.equal(order.run(),false);
   assert.equal(hunt.held,null);
-  assert.equal(wallet.money(),wallet.START+PRICE.job.hunt[a.species]);
+  assert.equal(wallet.money(),before+Math.round(PRICE.job.hunt[a.species]*a.scale**3));
 }
 test('walk-in sale with no car',t=>{
   const s=setup(t,'hare');s.collect();atCounter(s);
@@ -193,7 +193,7 @@ test('a removed non-streaming car returns one recoverable catch, stale cargo can
   s.collect();
   const car={x:player.pos.x,y:0,z:player.pos.z-.7,heading:0};
   cars.push(car);
-  assert.ok(s.ctx.transfer(car,a,null));
+  assert.ok(s.ctx.transfer(car,a,null,{animal:a,x:0,z:0,yaw:0}));
   assert.equal(s.ctx.transfer(car,a,null),false);
   cars.length=0;step(30);
   assert.equal(hunt.cargo(car),null);
@@ -209,7 +209,7 @@ test('a removed non-streaming car returns one recoverable catch, stale cargo can
 });
 
 test('real trunk, alternate close, switch car, stream stall, unload and sell once',t=>{
-  const s=setup(t,'boar'),{hunt,a,player,game,cars,step}=s;
+  const s=setup(t,'roe'),{hunt,a,player,game,cars,step}=s;
   s.collect();
   const fleet=new Vehicles(s.scene);
   function parked() {
@@ -254,4 +254,433 @@ test('real trunk, alternate close, switch car, stream stall, unload and sell onc
   assert.equal(hunt.cargo(replacement),null);
   use(/Zavřít/,true);
   atCounter(s);
+});
+
+const { Bag }=await import('../js/stores/cart.js');
+const { withCargoKits, recoverKits }=await import('../js/hunting/cargo-kits.js');
+const { withTrunkFinds }=await import('../js/hunting/trunk-finds.js');
+const { kitInCar }=await import('../js/hunting/trunk-gear.js');
+const { buyStrap,strapCount,STRAP_ID }=await import('../js/stores/tie-downs.js');
+
+function roofSetup(t,found=false) {
+  const s=setup(t,'stag'),{hunt,player,cars,world,step,a}=s;
+  s.collect();
+  const values=new Map();
+  const store={getItem:k=>values.get(k),setItem(k,v) {
+    if(this.fail) throw Error('quota');
+    values.set(k,v);
+  }};
+  const bag=new Bag(withCargoKits(withTrunkFinds(store)));
+  world.stores={bag};
+  const fleet=new Vehicles(s.scene);
+  const car=fleet.add('octaviaCombi',0,0,0);
+  t.after(()=>{for(const c of fleet.cars) fleet.remove(c);});
+  car.unlocked=true;
+  for(let i=0;i<100;i++) {
+    car.cid='k:421,'+i;
+    if(!!kitInCar(car)===found)break;
+  }
+  cars.push(car);
+  function stand(x=-1.52,z=.69) {
+    Object.assign(player.pos,{x,z});
+    player.heading=-Math.PI*.5;
+    step();
+  }
+  const offer=()=>hunt.offer();
+  function use(rx,alt=false,n=66) {
+    const o=alt ? offer()?.alt : offer();
+    assert.match(o?.label??'',rx);
+    assert.ok(o.run());
+    step(n);
+    return o;
+  }
+  stand();
+  assert.match(offer().label,/Chybí/);
+  if(!found) {
+    assert.ok(buyStrap(bag,wallet));
+    const stale=offer();
+    stand(1.6,-.41);
+    assert.equal(stale.run(),false);
+    stand();
+    car.unlocked=false;
+    car._lockDraw=.99;
+    assert.equal(stale.run(),false);
+    car.unlocked=true;
+    use(/Položit/);
+    assert.equal(strapCount(bag),1);
+    assert.equal(hunt.cargo(car),a);
+    assert.match(offer().label,/nezajištěno/);
+  }
+  return {...s,store,bag,car,stand,offer,use,fleet};
+}
+
+test('one kit per rig, guarded saves, full bag, stream and disposal', t=>{
+  const {hunt,car,a,bag,world,step,offer,use,store,cars,fleet}=roofSetup(t);
+  const old=offer();
+  world.stores.bag=new Bag();
+  assert.equal(old.run(),false);
+  world.stores.bag=bag;
+  store.fail=true;
+  assert.ok(offer().run());
+  assert.equal(strapCount(bag),1);
+  assert.ok(!car.mesh.getObjectByName('cargo-tie-downs'));
+  store.fail=false;
+  use(/Upnout/);
+  assert.equal(old.run(),false);
+  assert.equal(strapCount(bag),0);
+  const belts=car.mesh.getObjectByName('cargo-tie-downs');
+  assert.ok(belts.geometry.attributes.position.count>200);
+  bag.items.set(STRAP_ID,99);
+  use(/Uvolnit/);
+  assert.match(offer().label,/Uvolnit/);
+  assert.equal(belts.parent,car.mesh.userData.body);
+  bag.items.delete(STRAP_ID);
+  cars.length=0;fleet.remove(car);step();
+  const restored=fleet.add('octaviaCombi',0,0,0);
+  restored.cid=car.cid;restored.unlocked=true;
+  cars.push(restored);step();
+  assert.equal(belts.parent,restored.mesh.userData.body);
+  assert.equal(a.root.parent,belts.parent);
+  assert.deepEqual(hunt.contents(restored),[a]);
+  const release=use(/Uvolnit/);
+  assert.equal(release.run(),false);
+  assert.equal(strapCount(bag),1);
+  assert.equal(belts.parent,null);
+  use(/Sundat/,true);
+  assert.equal(hunt.held,a);
+  use(/Položit/);use(/Upnout/);
+  hunt.dispose();hunt.dispose();
+  assert.equal(strapCount(bag),1);
+  assert.equal(a.root.parent,null);
+});
+
+test('a kit at the centre never blocks taking an animal at the edge, even with full inventory',t=>{
+  const {car,bag,hunt,stand,offer,use,a,herd,player,step}=roofSetup(t,true);
+  stand(0,3.35);
+  use(/Otevřít/);
+  assert.match(offer().label,/Nevejde/);
+  use(/Zavřít/,true);
+  stand(4,4);
+  use(/Odložit/,false,160);
+  const b=herd.add({id:'maly',species:'rabbit',x:7,y:0,z:0,scale:1,heading:0});
+  herd.down(b,{vx:0,vz:0,vy:0,spin:0});step(90);
+  stand(7,.71);
+  use(/Vzít/,false,220);
+  stand(0,3.35);use(/Otevřít/);use(/Naložit/);
+  bag.items.set(STRAP_ID,99);
+  use(/taška plná/);
+  assert.equal(strapCount(bag),99);
+  stand(-.59,3.35);
+  use(/Vyložit/);
+  assert.equal(hunt.held,b);
+  use(/Naložit/);
+  stand(0,3.35);
+  bag.items.clear();
+  const kit=use(/Vzít popruhy/);
+  assert.equal(kit.run(),false);
+  assert.equal(strapCount(bag),1);
+  assert.equal(car.mesh.getObjectByName('trunk-tie-down-kit'),undefined);
+  assert.equal(hunt.cargo(car),b);
+  assert.ok(player.grounded && a.root.visible);
+});
+
+for(const event of ['secured','turn','impact','brake','slope']) test('exposed cargo dynamics: '+event,t=>{
+  const s=roofSetup(t),{hunt,car,a,player,world,game,step,use,bag,scene,cars}=s;
+  const root=a.root;
+  if(event==='secured') use(/Upnout/);
+  const local=root.position.clone();
+  const dt=1/60;
+  game.car=car;
+  function drive() {
+    car.vGround=Math.abs(car.speed);
+    car.x-=Math.sin(car.heading)*car.speed*dt;
+    car.z-=Math.cos(car.heading)*car.speed*dt;
+    car.mesh.position.set(car.x,car.y,car.z);
+    car.mesh.rotation.set(0,car.heading,car._gr||0,'YXZ');
+    hunt.update(dt,cars,true);
+    assert.equal(root.scale.x,a.scale);
+  }
+  world.surfaceY=(x,z,near)=>({y:near>4?8:0});
+  car.y=8;
+  for(let i=0;i<240;i++) {
+    car.speed+=event==='slope'?0:3*dt;
+    drive();
+  }
+  assert.equal(hunt.cargo(car),a);
+  assert.ok(root.position.distanceTo(local)<1e-6);
+  let slid=false;
+  for(let i=0;i<170 && hunt.cargo(car);i++) {
+    if(event==='brake') car.speed=Math.max(0,car.speed-9*dt);
+    else if(event==='impact') car._lat=9;
+    else if(event==='slope') car._gr=.6;
+    else {car.yaw=.79; car.heading+=car.yaw*dt;}
+    drive();
+    if(hunt.cargo(car) && root.position.distanceTo(local)>.03) slid=true;
+  }
+  if(event==='secured') {
+    assert.equal(hunt.cargo(car),a);
+    assert.ok(root.position.distanceTo(local)<1e-6);
+    assert.ok(!slid);
+    assert.equal(strapCount(bag),0);
+    return;
+  }
+  assert.ok(slid);
+  assert.equal(hunt.cargo(car),null);
+  assert.equal(a.rest,false);
+  assert.equal(root.parent,scene);
+  const pt=root.children[0].getWorldPosition(new Vector3()), q=root.quaternion.clone();
+  for(let i=0;i<12;i++)drive();
+  if(event!=='slope')assert.ok(pt.distanceTo(root.children[0].getWorldPosition(new Vector3()))>1);
+  assert.ok(q.angleTo(root.quaternion)>.09);
+  assert.ok(root.children[0].getWorldPosition(new Vector3()).y<pt.y,"horizontal speed must not launch the load upward");
+  for(let i=0;i<185;i++)drive();
+  assert.ok(a.rest && a.root.visible);
+  assert.equal(a.y,8);
+  assert.equal(strapCount(bag),1);
+  game.car=null;
+  car.speed=0;
+  Object.assign(player.pos,{x:a.x,z:a.z+.7});
+  player.y=8;
+  world.supportY=()=>8;
+  step();
+  use(/Vzít na ramena/,false,220);
+  assert.equal(hunt.held,a);
+  assert.equal(hunt.held.root,root);
+});
+
+test('a failed last write returns a tied kit just once in the original save, not another mode',t=>{
+  const {store,hunt,bag,use}=roofSetup(t);
+  use(/Upnout/);
+  const load=key=>{
+    const b=new Bag(withCargoKits(withTrunkFinds(store)),key);
+    recoverKits(b);
+    return strapCount(b);
+  };
+  store.fail=true;
+  hunt.dispose();
+  assert.equal(load(bag.key),0);
+  store.fail=false;
+  assert.equal(load('other'),0);
+  assert.equal(load(bag.key),1);
+  assert.equal(load(bag.key),1);
+});
+
+test('a kit pending in a full save returns once when another kit is used',t=>{
+  const {store,hunt,bag,world,use}=roofSetup(t);
+  use(/Upnout/);
+  bag.items.set(STRAP_ID,99);
+  assert.ok(bag.save());
+  hunt.dispose();
+  const s=roofSetup(t);
+  const next=new Bag(withCargoKits(withTrunkFinds(store)),bag.key);
+  s.world.stores.bag=next;
+  recoverKits(next);
+  assert.equal(strapCount(next),99);
+  assert.equal(JSON.parse(store.getItem(bag.key)).tiedKits,1);
+  s.use(/Upnout/);
+  assert.equal(strapCount(next),99);
+  assert.equal(JSON.parse(store.getItem(bag.key)).tiedKits,1);
+  s.use(/Uvolnit/);
+  assert.match(s.offer().label,/Uvolnit/);
+  next.items.set(STRAP_ID,98);
+  s.use(/Uvolnit/);
+  assert.equal(strapCount(next),99);
+  assert.equal(JSON.parse(store.getItem(bag.key)).tiedKits,undefined);
+  assert.equal(world.stores.bag,bag);
+});
+
+test('two stags in one van survive streaming, sell in reverse order for their original individual prices',t=>{
+  const s=setup(t,'stag'),{hunt,herd,player,cars,step,a}=s;
+  s.collect();
+  const fleet=new Vehicles(s.scene);
+  t.after(()=>{for(const c of fleet.cars) fleet.remove(c);});
+  function park() {
+    const van=fleet.add('van',0,-3.3,0);
+    Object.assign(van,{cid:'l:310,-780',unlocked:true});
+    cars.push(van);
+    return van;
+  }
+  function use(rx) {
+    const o=hunt.offer();
+    assert.match(o.label,rx);
+    assert.ok(o.run());
+    step(75);
+  }
+  const car=park();
+  Object.assign(player.pos,{x:0,z:0});
+  step();
+  use(/Otevřít/);use(/Naložit/);
+  const b=herd.add({id:'c22',species:'stag',x:5,z:-.83,y:0,heading:Math.PI*.5,scale:.96});
+  herd.down(b,{vx:0,vz:0,vy:0,spin:0});
+  player.pos.x=5;step(100);
+  use(/Vzít/);step(140);
+  Object.assign(player.pos,{x:0,z:0});step();
+  use(/Naložit/);
+  assert.deepEqual(hunt.contents(car),[a,b]);
+  cars.pop();fleet.remove(car);step();
+  const van=park();step();
+  assert.deepEqual(hunt.contents(van),[a,b]);
+  player.pos.x=.5;
+  use(/Otevřít/);use(/2\. Jelen/);
+  assert.equal(hunt.held,b);
+  atCounter(s);
+  s.visit=null;step(30);
+  assert.deepEqual(hunt.contents(van),[a]);
+  use(/Vyložit/);
+  assert.equal(hunt.held,a);
+  atCounter(s);
+  assert.equal(wallet.money(),wallet.START+1600+Math.round(1600*.96**3));
+  assert.deepEqual(hunt.contents(van),[]);
+});
+
+test('an animal on the roof does not consume boot capacity or change which catch is unloaded',t=>{
+  const {hunt,car,a,stand,use,step,herd,bag}=roofSetup(t);
+  use(/Upnout/);
+  const b=herd.add({id:'c33',species:'hare',x:5,z:-.83,y:0,heading:Math.PI*.5,scale:.91});
+  herd.down(b,{vx:0,vz:0,vy:0,spin:0});
+  stand(5,0);step(100);
+  use(/Vzít do rukou/,false,190);
+  stand(.52,3.3);use(/Otevřít/);use(/Naložit.*0\/2/);
+  assert.deepEqual(hunt.contents(car),[a,b]);
+  use(/Zavřít/,true);
+  assert.ok(a.root.visible && !b.root.visible);
+  use(/Otevřít/);use(/Vyložit.*Zajíc/);
+  assert.equal(hunt.held,b);
+  assert.deepEqual(hunt.contents(car),[a]);
+  assert.equal(strapCount(bag),0);
+});
+
+test('the flank rests on the roof even when a lower antler overhangs the windscreen',async t=>{
+  const {car,a}=roofSetup(t);
+  const {S}=(await import('../js/vehicles.js')).carShape(car.kind);
+  const mesh=a.root.children.find(n=>n.isSkinnedMesh),v=new Vector3();
+  a.root.updateMatrixWorld(true);
+  let min=Infinity,flank=Infinity;
+  for(let i=0;i<mesh.geometry.attributes.position.count;i++) {
+    mesh.getVertexPosition(i,v).applyMatrix4(a.root.matrix);
+    const gap=v.y-S.topAt(v.z,v.x);
+    min=Math.min(min,gap);
+    if(v.z>S.green.hdrZ && v.z<S.green.cZ) flank=Math.min(flank,gap);
+  }
+  assert.ok(min>-.01 && flank<.02,JSON.stringify({min,flank}));
+});
+
+function rangerSetup(t) {
+  const s=setup(t,'stag');
+  const {hunt,player,world,step,cars,scene,collect}=s;
+  const data=new Map();
+  const store={getItem:k=>data.get(k),setItem(k,v){if(this.fail) throw Error('quota'); data.set(k,v);}};
+  const bag=new Bag(withCargoKits(withTrunkFinds(store)));
+  world.stores={bag};
+  const fleet=new Vehicles(scene);
+  t.after(()=>{for(const c of fleet.cars) fleet.remove(c);});
+  collect();
+  function spawn(){
+    const c=fleet.add('ranger',0,0,0);
+    c.unlocked=true;
+    c.cid='l:14010022,9707334';
+    cars.push(c);
+    return c;
+  }
+  const car=spawn();
+  const behind=()=>{Object.assign(player.pos,{x:0,z:3.72});step();};
+  const use=(rx,alt=false,n=66)=>{
+    const o=alt?hunt.offer()?.alt:hunt.offer();
+    assert.match(o?.label??'',rx);
+    assert.ok(o.run());
+    step(n);
+    return o;
+  };
+  behind();
+  use(/Otevřít čelo/);
+  use(/Chybí upínací/);
+  assert.equal(hunt.held,s.a);
+  assert.ok(buyStrap(bag,wallet));
+  return {...s,store,bag,car,behind,use,spawn,fleet};
+}
+
+test('Ranger carries a full-size stag across its open gate, keeps the kit through streaming and gives it back once', async t=>{
+  const {setCarLod}=await import('../js/vehicles.js');
+  const s=rangerSetup(t);
+  const {hunt,step,cars,game,a,store,bag,behind,use,spawn,fleet}=s;
+  let car=s.car;
+  const gate=()=>car.mesh.userData.rangerTailgate.rotation.x;
+  const close=hunt.offer().alt;
+  use(/Naložit/,false,1);
+  assert.equal(close.run(),false);
+  assert.equal(hunt.offer()?.alt,undefined);
+  step(65);
+  assert.equal(strapCount(bag),1);
+  assert.equal(gate(),Math.PI/2);
+  assert.ok(a.root.visible && a.root.parent===car.mesh.userData.body);
+  const old=hunt.offer();
+  store.fail=true;
+  use(/Upnout/);
+  assert.equal(strapCount(bag),1);
+  assert.ok(!car.mesh.getObjectByName('cargo-tie-downs'));
+  store.fail=false;
+  use(/Upnout/);
+  assert.equal(old.run(),false);
+  assert.equal(old.alt.run(),false);
+  assert.equal(strapCount(bag),0);
+  const belts=car.mesh.getObjectByName('cargo-tie-downs');
+  assert.ok(belts?.visible);
+  belts.geometry.computeBoundingBox();
+  assert.ok(belts.geometry.boundingBox.min.y>.8 && belts.geometry.boundingBox.max.y>1.3);
+  const home=a.root.position.clone();
+  game.car=car;
+  for(let i=0;i<120;i++){
+    car.speed=i<60?i*.21:0;
+    car._lat=i<60?5:-5;
+    car.heading+=.021;
+    step();
+    assert.equal(gate(),Math.PI/2);
+    assert.ok(a.root.position.distanceTo(home)<1e-6);
+  }
+  game.car=null;
+  setCarLod(car.mesh,true);
+  assert.equal(car.mesh.userData.lod.far_,false);
+  cars.length=0;fleet.remove(car);step();
+  car=spawn();
+  setCarLod(car.mesh,true);
+  behind();
+  assert.equal(gate(),Math.PI/2);
+  assert.equal(car.mesh.userData.lod.far_,false);
+  assert.equal(belts.parent,car.mesh.userData.body);
+  assert.deepEqual(hunt.contents(car),[a]);
+  bag.items.set(STRAP_ID,99);
+  use(/Uvolnit/);
+  assert.equal(belts.parent,car.mesh.userData.body);
+  bag.items.delete(STRAP_ID);
+  const released=use(/Uvolnit/);
+  assert.equal(released.run(),false);
+  assert.equal(strapCount(bag),1);
+  assert.equal(belts.parent,null);
+  use(/Vyložit/,true);
+  assert.equal(hunt.held,a);
+  assert.equal(a.root.scale.x,1);
+  use(/Zavřít čelo/,true);
+  assert.equal(gate(),0);
+  assert.equal(strapCount(bag),1);
+});
+
+test('Ranger loses a loose stag on hard acceleration even with straps in the bag',async t=>{
+  const {driveStep}=await import('../js/vehicles.js');
+  const {hunt,step,game,a,bag,car,scene,use}=rangerSetup(t);
+  const field={surfaceY:()=>({y:0,road:true}),heightAt:()=>0,supportY:()=>0,collide:()=>false};
+  use(/Naložit/);
+  const tail=car.mesh.userData.rangerTailgate;
+  step(40);
+  assert.equal(hunt.cargo(car),a);
+  game.car=car;
+  for(let i=0;i<240;i++) {
+    driveStep(car,{gas:1,steer:0},1/60,field);
+    step();
+    if(hunt.cargo(car)) assert.equal(tail.rotation.x,Math.PI/2);
+  }
+  assert.equal(hunt.cargo(car),null);
+  assert.ok(a.rest && a.root.parent===scene);
+  assert.equal(a.root.scale.x,1);
+  assert.equal(strapCount(bag),1);
+  assert.equal(tail.rotation.x,0);
 });

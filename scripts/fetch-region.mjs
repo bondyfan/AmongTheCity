@@ -43,6 +43,8 @@ const tileQuery = (bbox) => `[out:json][timeout:240][maxsize:536870912];(
   relation["natural"="water"](${bbox});
   way["waterway"~"^(river|stream|canal)$"](${bbox});
   relation["waterway"="riverbank"](${bbox});
+  way["amenity"="grave_yard"](${bbox});
+  relation["amenity"="grave_yard"](${bbox});
   way["landuse"~"^(grass|forest|meadow|recreation_ground|cemetery|allotments|village_green|orchard|farmland)$"](${bbox});
   relation["landuse"~"^(grass|forest|meadow|recreation_ground|cemetery|allotments|village_green)$"](${bbox});
   way["leisure"~"^(park|garden|pitch|playground|golf_course|stadium)$"](${bbox});

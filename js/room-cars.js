@@ -31,7 +31,7 @@ const kind=k=>typeof k==='string' && /^[a-zA-Z0-9_]{1,32}$/.test(k) && normalize
 const xyz=v=>Array.isArray(v) && v.length===3 && v.every(x=>scalar(x,25));
 
 export function carId(c) {
-  if (!c || c.owned || c.securityCopy || c.story || c.rescue) return;
+  if (!c || c.owned || c.testDrive || c.securityCopy || c.story || c.rescue) return;
   if (Number.isInteger(c.parkIdx)) return 'p:'+c.parkIdx;
   return c.cid || (c.ai?.trip ? 't:'+c.ai.trip : undefined);
 }

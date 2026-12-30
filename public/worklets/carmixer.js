@@ -94,6 +94,10 @@ export class CarMixer {
       // F_CUT is the fuel cut of a piston engine, and for a thruster voice
       // (eng.raw) how hard the thrusters blow, 0..1
       if (v.eng && !v.engineFade) v.eng.set(f[b + F_RPM], f[b + F_LOAD], v.eng.raw ? f[b + F_CUT] : f[b + F_CUT] > 0.5, v.slot ? 0 : this.cabin);
+      if (!v.slot && f[1] > 0 && !v.engineFade) {
+        const cause = f[b + F_VR]; // slot zero has no Doppler
+        v.eng?.afterfire?.(f[1], cause === 1 ? 'shift' : cause === 2 ? 'lift' : 'cut');
+      }
       v.road.set(v.speed, f[b + F_BRAKE], f[b + F_COBBLE]);
       v.distT = Math.max(1, f[b + F_DIST]); v.vr = f[b + F_VR]; v.pan = f[b + F_PAN];
       if (v.fresh) { v.fresh = 0; v.dist = v.distT; v.D = v.dist / C_AIR * this.sr; }

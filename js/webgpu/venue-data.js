@@ -12,7 +12,12 @@ const types=new Map([
   ['gallery-hall',10],['gallery-tile',11],['gallery-pane',12],
   ['shop-retail',13],['shop-fashionPrint',13],['shop-boutique',14],
   ['coco',15],['cocoGlass',16],['gallery-visitor',17],
+  ['parking-person',43],['store-person',44],['room-person',45],
+  ['club-person',46],['hall-person',47],
   ['club-guest',23],['dx-upper',35],
+  ['club-stage',36],['club-shadow',37],['dance-person',48],
+  ['parking-concrete',38],['parking-resin',39],['parking-lights',40],['parking-sign',41],
+  ['station-passage',42],
   ['dx-ribbons',24],['dx-wall',25],['halo',26],['shaft',27],['dx-fan',28],
   ['tenement-hall',34],['dx-ball',29],['dx-steel',30],['dx-stanchion',31],['dx-shelf',32],
 ]);
@@ -63,7 +68,9 @@ export class VenueData {
       const start=draws.boneCount;
       slot=start/16;
       this.slots.set(u,slot);
-      const size=u.dxSource ? 64 : u.dealerCars ? 48 : u.shopOrigin ? 32 : 16;
+      const dance=type===36 || type===48;
+      const contacts=u.dealerCars?.value;
+      const size=dance ? 96 : u.dxSource ? 64 : contacts ? 16*Math.ceil((7+contacts.length)/4) : u.shopOrigin ? 32 : 16;
       draws.boneCount+=size;
       const data=draws.bones=reserve(draws.bones,draws.boneCount);
       data.fill(0,start,start+size);
@@ -76,29 +83,38 @@ export class VenueData {
         data[start+15]=u.shopSlope.value;
         u.stoneTint.value.toArray(data,start+16);
         data[start+19]=u.restaurantGlassHeight ?? 0;
-        const mat=o.matrixWorld.elements, eye=draws.camera.position;
+        const mat=(info.root ?? o).matrixWorld.elements, eye=draws.camera.position;
         // The store root maps its gate-aligned XZ plane to the city.
-        data.set([mat[12]-eye.x,mat[13]-eye.y,mat[14]-eye.z,0,
+        data.set([mat[12]-eye.x,mat[13]-eye.y,mat[14]-eye.z,contacts?.length ?? 0,
           mat[0],mat[2],mat[8],mat[10]],start+20);
-        u.dealerCars?.value.forEach((v,i)=>v.toArray(data,start+28+4*i));
+        contacts?.forEach((v,i)=>v.toArray(data,start+28+4*i));
       } else if(u.dxOrigin) {
         const eye=draws.camera.position, pos=u.dxOrigin.value, i=Number(profile.at(-1));
         data.set([pos.x-eye.x,pos.y-eye.y,pos.z-eye.z,i],start);
         u.dxBasis.value.toArray(data,start+4);
         u.dxClock.value.toArray(data,start+6);
         u.indoorBounds.value.toArray(data,start+8);
-        if(u.dxSource) {
-          data.set(stage[i],start+12);
-          for(let j=0;j<6;j++){
-            u.dxSource.value[j].toArray(data,start+16+4*j);
-            u.dxHit.value[j].toArray(data,start+40+4*j);
-          }
-        }
+        if(u.dxSource) data.set(stage[i],start+12);
       } else if(u.clubTime) {
         u.clubTime.value.toArray(data,start);
         u.clubLeft.value.toArray(data,start+4);
         u.clubRight.value.toArray(data,start+8);
         u.indoorBounds.value.toArray(data,start+12);
+        if(dance) {
+          u.clubPlan.value.toArray(data,start+64);
+          u.lampTint.value.forEach((v,i)=>v.toArray(data,start+68+4*i));
+          u.dxZone.value.toArray(data,start+80);
+          const pos=u.hallOrigin.value, eye=draws.camera.position;
+          if(pos)data.set([pos.x-eye.x,pos.y-eye.y,pos.z-eye.z],start+84);
+          u.hallAxes.value.toArray(data,start+88);
+        }
+      } else if(u.passage) {
+        const mat=o.matrixWorld.elements, eye=draws.camera.position;
+        data.set([mat[12]-eye.x,mat[13]-eye.y,mat[14]-eye.z,0,
+          mat[0],mat[2],mat[8],mat[10]],start);
+        u.indoorBounds.value.toArray(data,start+8);
+      } else if(u.parkingBounds) {
+        data.set(u.parkingBounds,start);
       } else if(u.origin) {
         data.set(u.origin,start);
         data.set(u.basis,start+4);
@@ -111,9 +127,17 @@ export class VenueData {
           data.set(u.right,start+8);
         }
       } else if(u.time || u.clock) data[start]=(u.time ?? u.clock).value;
+      if(u.dxSource) {
+        for(let j=0;j<6;j++){
+          u.dxSource.value[j].toArray(data,start+16+4*j);
+          u.dxHit.value[j].toArray(data,start+40+4*j);
+        }
+      }
     }
     draw.kind=VENUE;
     if(type===34) draw.poster=o.material.uniforms.poster.value;
+    if(type===36) draw.poster=u.dxPeople.value;
+    if(type===39) draw.poster=u.parkingContact;
     draw.layer=(u?.indoorAtlas ?? u?.mallLights ?? u?.mallPower)?.value;
     const out=draws.instances, cells=o.geometry.attributes.aCell;
     for(let i=0,k=draw.first*stride;i<draw.count;i++,k+=stride) {
@@ -126,6 +150,12 @@ export class VenueData {
       if(type===34) {
         out[k+32]=1;
         out[k+38]=1;
+      }
+      if(type===42) {
+        const {passageTile,lit}=o.material.userData;
+        out[k+20]=passageTile?.[0] ?? 0;
+        out[k+21]=passageTile?.[1] ?? 0;
+        out[k+22]=1/(1-.75*lit);
       }
       if(cells) {
         out[k+20]=cells.getX(i);

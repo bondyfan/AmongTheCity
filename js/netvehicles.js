@@ -47,6 +47,7 @@
 // them.
 
 import { makeCarMesh, seatAnchor as carSeatAnchor, normalizeKind, kindOf } from './vehicles.js';
+import { moveRX7Lights } from './rx7.js';
 import { fleetIndex } from './transit/fleet.js';
 import { Helicopter, cabinPose } from './helicopter.js';
 import { readGrant, seatMatches } from './heli-crew.js';
@@ -576,6 +577,7 @@ export function makeGhostCars(vehicles) {
       m.rotation.y = r.rh;
 
       if (r.wheels) {
+        if (m.userData.carState?.rx7Lights) moveRX7Lights(m.userData.carState,dt);
         // steering angle recovered from the kinematic bicycle the local cars
         // use (dθ = −tan(steer)·v/(len·0.6)), so a ghost's wheels point where
         // its trajectory says they must

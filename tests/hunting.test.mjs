@@ -49,7 +49,7 @@ test('scoped shot respects cover, downs once, falls to rest and replicates witho
   const f=Object.assign(Object.create(FootCombat.prototype),{
     arms,world:w,cars:()=>[],stats:{shots:0,hunted:0},sounds:{fire(){}},hands:{},
     emit:ev=>sent.push(ev),combat:{now:10,targets:[{}]},
-    hud:{feedback:n=>feedback.push(n)},fx:{fire:()=>{}},report:()=>{},alertAt:0,
+    hud:{feedback:n=>feedback.push(n)},fx:{fire:()=>{}},report:kind=>assert.fail(kind),alertAt:0,
   });
   f.fire({pos:{x:0,z:0},y:0,heading:0},camera,0);
   assert.equal(a.dead,true);

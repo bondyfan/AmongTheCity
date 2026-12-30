@@ -179,7 +179,10 @@ export function atlasMark(brand, label) {
   // release. Adjacent labels still sample those pixels at coarse mips.
   if (page.labels) page.labels[slot] = { brand, label, sx, sy };
   if (!page.labels || page.cv.width) paintSlot(page, brand, label, sx, sy);
-  upload(page, sx, sy);
+  // Hypermarket panels and fuel signs can take a recycled slot on a page
+  // already visible in WebGPU. Refresh its version along with the new label.
+  if (label.startsWith('@albert/') || label.startsWith('@fuel-')) page.tex.needsUpdate = true;
+  else upload(page, sx, sy);
   const u0 = (sx + PAD) / PW, ru = (SW - 2 * PAD) / PW;
   const v0 = 1 - (sy + SH - PAD) / PH, rv = (SH - 2 * PAD) / PH;
   const map = page.tex.clone();         // same image, windowed: a fallback only

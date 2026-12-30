@@ -94,12 +94,15 @@ export class Fittings {
     const h={u,v,y:hit.y-BASE,r};
     if(remove)this.blasts.delete(id);
     else this.blasts.set(id,h);
+    let damaged=false;
     for(const p of this.k.solids.nearbyFixtures(u,v,r)) {
       if(!touches(p,h))continue;
+      if(!remove && !p.hidden)damaged=true;
       p.blasted=!remove||this.blasted(p);
       this.change(p,p.shot||p.blasted,true);
     }
     this.debris?.step(0);
+    return damaged;
   }
   create(id,kind,parent) {
     const category='palac-'+kind;

@@ -35,7 +35,7 @@ fn garmentPoint(v: Vertex, item: Item) -> vec3f {
   let p = v.position.xyz;
   let slot = u32(-item.glow.w);
   let data = bones[slot];
-  ${street ? 'if (data[1].x == -2.) { return streetPoint(v,data[0],data[2],data[3].w); }' : ''}
+  ${street ? 'if (data[1].x == -2.) { return streetPoint(v,data[0],data[2],data[3].w,data[1].z); }' : ''}
   if (v.position.w >= .5) {
     if (data[1].w>0.) { return facePoint(v,slot); }
     return p;
@@ -64,15 +64,36 @@ fn garmentPoint(v: Vertex, item: Item) -> vec3f {
 
 fn garmentColour(p: vec4f, item: Item, base: vec3f) -> vec3f {
   ${street ? rootColour : ''}
-  if (p.w >= .5) { return base; }
+  if (p.w > 1.) { return base; }
   let slot = u32(-item.glow.w);
   let data = bones[slot];
   let cut = data[0];
   let style = data[1];
+  if (p.w>=.5 && (style.x!= -2. || data[2].x<20.)) { return base; }
   if (all(style.xyz==vec3f(0.))) { return base; }
   let dyes = bones[slot+1u];
   ${street ? 'if (style.x == -3.) { return uniformDye(p.xyz,cut,style.y>0.,base,length(item.model[3].xyz)); }' : ''}
-  ${street ? 'if (style.x == -2.) { return streetSample(p,data[2],base,cut,dyes,style.y,data[3].rgb,length(item.model[3].xyz)); }' : ''}
+  ${street ? `if (style.x == -2.) {
+    var pigment=base;
+    // The fitted atlas omits areas covered by the original jersey and shorts.
+    // Extend the wearer's skin over both gaps, including the distant atlas.
+    let panel=p.w< -4.5 && p.w> -11.5;
+    let hem=data[2].w==32. && p.y>cut.x*.68 && p.y<cut.x*1.04;
+    let waist=style.z>=51. && abs(p.x)<.21 && p.y>cut.x && p.y<cut.x+.55*(cut.y-cut.x);
+    if (panel && (hem || waist)) {
+      let source=vec2f(522.,416.)/vec2f(2048.,1024.);
+      var uv=source*item.uv.xy+item.uv.zw+source.yx*item.more.xy;
+      if (item.more.z>0.) { uv.y=1.-uv.y; }
+      let swatch=textureSampleLevel(albedo,texSampler,uv,0.).rgb;
+      pigment=mix(base,swatch,smoothstep(.68,.785,p.y/cut.x));
+      if (waist) {
+        let navel=length(vec2f(p.x*1.6,p.y-cut.x-.323*(cut.y-cut.x)));
+        let front=1.-smoothstep(-.075,-.02,p.z);
+        pigment*=1.-.26*front*(1.-smoothstep(.002,.009,navel));
+      }
+    }
+    return streetSample(p,data[2],pigment,cut,dyes,style.y,data[3],length(item.model[3].xyz),style.z);
+  }` : ''}
   if (style.x < 0.) {
     if (p.w < -.5) { return base; }
     // HG's garment mask excludes skin and hair. Preserve the texture's
@@ -192,6 +213,25 @@ export const garmentVertexShader = /* wgsl */ `
   out.params = v.position;
   let wardrobe = bones[u32(-item.glow.w)];
   if (wardrobe[1].x == -2.) { out.params.w = streetPanel(v,wardrobe[2],wardrobe[3].w); }
+  if (v.position.w<= -11.5) {
+    out.uv=vec2f(.625,.50)*item.uv.xy+item.uv.zw;
+    out.tint=vec4f(1.);
+  }
+  if (item.surface.x<0. && v.position.w==1.) {
+    let height=v.position.y+item.surface.x;
+    let iris=v.uv.x>.375 && v.uv.x<.5 && v.uv.y<.25 && abs(height)<.05;
+    if (iris || (v.uv.x>.5 && abs(height)<.225)) {
+      out.finish=vec4f(v.uv,height,select(11.,12.,iris));
+    }
+  }
+  // Both neck sections need the same coordinate, independent of atlas UVs.
+  if (item.surface.x<0. && wardrobe[1].x== -2. && wardrobe[2].x>=13. && wardrobe[2].x<15. &&
+      (v.position.w==1. || v.position.w== -5. || v.position.w== -11.)) {
+    let collar=v.position.y-wardrobe[0].y;
+    if (abs(collar)<.103 && abs(v.position.x)<.15) {
+      out.finish=vec4f(-1.,collar,v.position.y+item.surface.x,11.);
+    }
+  }
   out.index = v.index;
   return out;
 }

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { deferSheet } from '../loading/mobile-sheet.js';
 import { clubMaterial } from './lighting.js';
 import { DUPLEX } from './plan.js';
 import { duplexMaterial } from './duplex/light.js';
@@ -43,10 +44,7 @@ export function studio(root,p,clock,plan) {
 
 // Printed signs, illuminated type and wayfinding. All type is drawn at
 // native canvas resolution, with a second smaller line where needed.
-export function sign(root,title,sub,x,y,z,w,h,ink,yaw=Math.PI,back='#140f1b') {
-  const canvas=document.createElement('canvas');
-  canvas.width=1024;canvas.height=Math.round(1024*h/w);
-  const g=canvas.getContext('2d'), H=canvas.height;
+function printSign(g,H,title,sub,ink,back) {
   g.fillStyle=back;g.fillRect(0,0,1024,H);
   g.lineWidth=5;g.strokeStyle=ink;
   g.strokeRect(10,10,1004,H-20);
@@ -60,7 +58,13 @@ export function sign(root,title,sub,x,y,z,w,h,ink,yaw=Math.PI,back='#140f1b') {
     g.fillStyle='#ffedde';
     g.fillText(sub,512,H*.807,935);
   }
+}
+export function sign(root,title,sub,x,y,z,w,h,ink,yaw=Math.PI,back='#140f1b') {
+  const canvas=document.createElement('canvas');
+  canvas.width=1024;canvas.height=Math.round(1024*h/w);
   const map=new T.CanvasTexture(canvas);
+  const paint=g=>printSign(g,canvas.height,title,sub,ink,back);
+  if (!deferSheet(map,paint)) paint(canvas.getContext('2d'));
   map.colorSpace=T.SRGBColorSpace;
   map.anisotropy=4;
   const mesh=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map}));

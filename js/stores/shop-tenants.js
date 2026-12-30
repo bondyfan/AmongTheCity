@@ -1,5 +1,7 @@
 import { inRing } from './site.js';
 import { isAlza } from './alza/branch.js';
+import { stampAlbert } from './albert/tenant.js';
+import { stampBilla } from './billa/tenant.js';
 
 // The importer keeps a house name even when it knows the tenant's trade.
 // Only resolve a matching venue inside the same outline. Multiple records
@@ -21,6 +23,8 @@ export function* stampShopTenants(buildings,venues) {
   }
   let count=0;
   for (const v of venues) {
+    if (v.t==='supermarket') yield* stampAlbert(buildings,v,inRing);
+    if (v.t==='supermarket') yield* stampBilla(buildings,v,inRing);
     // The trade on a mixed-use outline often describes a different tenant.
     // Keep that name intact. Only the matching point belongs to the branch.
     if (v.p && isAlza(v,v.t)) {

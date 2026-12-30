@@ -37,6 +37,14 @@ export function garageCut(){
     flights:[{span}],materials:new WeakMap(),ceiling:{value:BASE+2}};
 }
 
+// Grass grows on the uncut survey, including just behind the portal sign.
+// Cover the shoulders and one metre of overlap under the header.
+export function rampPaving() {
+  const entrance={...worldAt(130+(span.u0+span.u1)/2,threshold-1),nx:-S,nz:-C,w:span.u1-span.u0};
+  const end=mouth-threshold+1;
+  return {plan:{entrance,approach:[{start:end+.35,end}]}};
+}
+
 export function driveY(x,z,near,street) {
   if(x<775||x>968||z< -790||z> -478)return;
   const {u,v}=local(x,z);
@@ -56,9 +64,15 @@ export function approachContact(x,z) {
 
 // The northern mouth stays open to the sky. A ground-level query in the
 // footprint of the cinema must never acquire a basement camera or wheels.
-export function garageView(x,z,y) {
-  if(x<775||x>968||z< -765||z> -478)return false;
+export function garageCamera(x,z,y) {
+  if(x<775||x>968||z< -765||z> -478)return 0;
   const {u,v}=local(x,z);
-  return y<BASE-2&&(garage(u,v)||inRamp(u,v,1)) ||
-    v>threshold&&v<mouth+6&&Math.abs(u-axis(v))<halfWidth+.5&&y<BASE+.3;
+  if(y<BASE-2&&(garage(u,v)||inRamp(u,v,1)) ||
+     v>threshold&&v<mouth+6&&Math.abs(u-axis(v))<halfWidth+.5&&y<BASE+.3) {
+    // Ease in on the open section, with the full low boom well before
+    // either the car or its trailing camera reaches the roof.
+    return smooth((mouth+6-v)/24);
+  }
+  return 0;
 }
+export const garageView=(x,z,y)=>garageCamera(x,z,y)>0;

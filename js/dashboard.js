@@ -188,8 +188,8 @@ export function buildDashboard(s, type, wx) {
   const { put, block, build } = parts;
   const { kind, beltY:y, dashZ:z, cowlZ, iwF:w } = s;
   const electric = kind === 'tesla', sport = kind === 'bmw';
-  const luxury = kind === 'mercedes';
-  const accent=lit(luxury ? 0x90adff : sport ? 0xef5526 : electric ? 0xd7e9f4 : 0x63c7b5);
+  const luxury = kind === 'mercedes', pickup = kind === 'ranger';
+  const accent=lit(pickup ? 0xf59638 : luxury ? 0x90adff : sport ? 0xef5526 : electric ? 0xd7e9f4 : 0x63c7b5);
   const inlay=luxury||kind==='tesla' ? finish(luxury ? 0x745144 : 0xb58d66,.4,0,WOOD)
     : sport||electric ? finish(0x626e79,.34,.56) : satin;
   const depth = z-cowlZ;
@@ -199,7 +199,7 @@ export function buildDashboard(s, type, wx) {
   // French seam on the padded brow, set back from the ventilation slots.
   const seamZ=z-.010;
   block(rubber,w*2-.034,.002,.004,0,y-.002,seamZ);
-  const thread=finish(sport ? 0xb4573d : luxury ? 0xbfa990 : 0x858892,.78);
+  const thread=finish(pickup ? 0xf39744 : sport ? 0xb4573d : luxury ? 0xbfa990 : 0x858892,.78);
   const count=Math.floor((w-.03)/.011);
   const stitches=new THREE.PlaneGeometry(.006,.0016).rotateX(-Math.PI/2);
   for(let i=-count;i<=count;i++) put(stitches.clone(),thread,i*.011,y-.0002,seamZ+.004);
@@ -270,9 +270,19 @@ export function buildDashboard(s, type, wx) {
       block(rubber,.008,.075,.014,x,y-.002,z+.068,.004);
     }
   }
-  const screenW = electric ? .365 : sport ? .33 : .29;
-  const screenH = electric ? .222 : luxury ? .22 : .154;
-  const screenY = y - (electric ? .055 : sport ? .054 : .086);
+  if (pickup) {
+    // Tall SYNC stack with a vertical vent bank along each edge.
+    for(const sign of [-1,1]){
+      const x=sign*.142;
+      block(chrome,.066,.175,.038,x,y-.086,z+.059,.013);
+      block(rubber,.059,.168,.034,x,y-.086,z+.067,.011);
+      for(let i=0;i<8;i++)block(satin,.05,.004,.014,x,y-.152+i*.019,z+.081);
+      block(chrome,.035,.008,.01,x,y-.081,z+.094);
+    }
+  }
+  const screenW = pickup ? .184 : electric ? .365 : sport ? .33 : .29;
+  const screenH = pickup ? .261 : electric ? .222 : luxury ? .22 : .154;
+  const screenY = y - (pickup ? .122 : electric ? .055 : sport ? .054 : .086);
   panel(0, screenY,z+(electric ? .119 : .094),screenW,screenH,.215,true);
   if (!electric) {
     const by = screenY-screenH/2-.039;

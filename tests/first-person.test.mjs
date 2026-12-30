@@ -104,7 +104,7 @@ test('the striking hand peaks in the recorded hit window, retracts at cover and 
     const side = move.hand === 'L' ? -1 : 1;
     assert.equal(extension(combat, side), 0);
     combat.now += (move.open + 0.03) / move.speed;
-    assert.equal(extension(combat, side), ['kick','pushKick'].includes(move.key) ? 0 : 1);
+    assert.equal(extension(combat, side), ['kick','pushKick','carKick'].includes(move.key) ? 0 : 1);
     assert.equal(extension(combat, -side), 0);
     step();
     combat.now = 1 + move.end / move.speed;

@@ -3,6 +3,7 @@ import { signalVertexData } from './signals.js';
 import { packTile } from './tile-vertices.js';
 import { MOBILE } from '../mobile.js';
 import { writeMobileVertices } from './mobile-upload.js';
+import { writeMobileRuts } from './mobile-ruts.js';
 
 // Pack only when a source attribute changes. City chunks can have normalized
 // byte colours and normals, interleaved data, and quantized positions.
@@ -59,7 +60,7 @@ function packHG(a,floats,bytes,signed) {
   return true;
 }
 
-export function packVertices(a, target, first=0, end=a.position.count) {
+export function packVertices(a, target, first=0, end=a.position.count, destination=first) {
   const { position:p, normal:n, color:c=a.tint, uv, surf, skinIndex:j, skinWeight:w, cfx, cpbr, duv, up01 } = a;
   const finish = surf ?? a.aSurvey ?? a.surface ?? a.finish ?? a.tex;
   const floats = target?.floats ?? new Float32Array(p.count * 12);
@@ -69,7 +70,7 @@ export function packVertices(a, target, first=0, end=a.position.count) {
     const pack=a.hgRoot ? packHG : packTile;
     if (pack(a,floats,bytes,signed)) return floats;
   }
-  for (let i=first, k=first*12, b=first*48; i<end; i++, k+=12, b+=48) {
+  for (let i=first, k=destination*12, b=destination*48; i<end; i++, k+=12, b+=48) {
     floats[k] = p.getX(i);
     floats[k+1] = p.getY(i);
     floats[k+2] = p.getZ(i);
@@ -221,6 +222,8 @@ export function geometryBuffers(device, entry, geometry) {
   }
   if (changed && geometry.userData?.tyreRing) {
     tyreVertices(device,entry,a,geometry.userData.tyreRing);
+  } else if (changed && MOBILE && geometry.userData?.rutRing) {
+    writeMobileRuts(device,entry,a,geometry.userData.rutRing,vertexLayout.arrayStride,packVertices);
   } else if (changed) {
     entry.vertices = uploadVertices(device,entry.vertices,a);
   }

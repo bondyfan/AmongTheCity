@@ -47,13 +47,16 @@ export class InstanceWalls {
     if(b.solid)b.solid.broken=broken;
     b.mesh.setMatrixAt(b.index,broken?hidden:b.matrix);
     b.mesh.instanceMatrix.needsUpdate=true;
+    return broken;
   }
   shot(id) {
     const b=this.panes.get(id);
     if(b)this.refresh(b);
   }
   blast(h) {
-    for(const b of this.boxes)if(boxDistance(b,h)<=h.r)this.refresh(b);
+    let damaged=false;
+    for(const b of this.boxes)if(boxDistance(b,h)<=h.r && this.refresh(b))damaged=true;
+    return damaged;
   }
   trace(o,d,max) {
     let best;

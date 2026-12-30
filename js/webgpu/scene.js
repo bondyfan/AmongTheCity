@@ -1,7 +1,9 @@
 import { VenueData, venueOf } from './venue-data.js';
+import { IndoorPeople } from './indoor-people.js';
 import { WindowViews } from './window-views.js';
 import { beacon, carShade } from './city-light.js';
 import { signalInstance } from './signals.js';
+import { packExhaust } from './exhaust.js';
 import { VehicleLenses } from './vehicle-lights.js';
 import { VehicleShadow } from './vehicle-shadow.js';
 import { AirShadows } from './air-searchlight.js';
@@ -14,6 +16,7 @@ import { SeatImages } from './seats.js';
 import { packResponseCabin, RESPONSE_DETAIL_SQ } from './response-cabin.js';
 import { Woodland } from './woodland.js';
 import { PendingGround } from './pending-ground.js';
+import { packPassage } from './passage.js';
 import { Cemeteries } from '../cemetery/view.js';
 import { HillView } from '../kuneticka/horizon.js';
 import { hasMeadowBed } from '../meadow-bed.js';
@@ -80,6 +83,7 @@ function reserve(data, length) {
 export class SceneDraws {
   nearModels = new NearModels();
   venues = new VenueData();
+  indoorPeople = new IndoorPeople();
   seats = new SeatImages();
   tails = [];
   carShades = [];
@@ -87,6 +91,7 @@ export class SceneDraws {
   lenses = new VehicleLenses();
   woodland = new Woodland();
   pendingGround = new PendingGround();
+  passages = new Map();
   cemeteries = new Cemeteries();
   hill = new HillView();
   cloudBounds = new T.Sphere();
@@ -118,6 +123,7 @@ export class SceneDraws {
     this.ocean=0;
     this.airfield=null;
     this.count = this.boneCount = 0;
+    this.passages.clear();
     this.opaque.length = this.blended.length = this.casters.length = this.reflectors.length = 0;
     this.peopleCasters.length = 0;
     this.peopleCells.fill(0);
@@ -173,6 +179,7 @@ export class SceneDraws {
     this.seats.crew.prepare(scene,camera,this.cameraView,player,settings,renderer.info.render.frame);
     const actor=player?.mesh?.visible && player._cit?.parts?.cluster;
     this.venues.begin(actor,player,world?.clubs?.duplex);
+    this.indoorPeople.begin(world,player,scene);
     const posed=actor?.isSkinnedMesh && actor.visible && actor.layers.test(camera.layers);
     if (posed) {
       actor.onBeforeRender(renderer,scene,camera,actor.geometry,actor.material,null);
@@ -373,6 +380,7 @@ export class SceneDraws {
     const draw = { buffers, material:m, start, size:end-start, first, count, order:o.renderOrder, blocks:null, kind:-1,
       facade:undefined, retained:undefined, leaves:undefined, boughs:undefined, crown:undefined,
       distance:(pos[12]-eye.x)**2 + (pos[13]-eye.y)**2 + (pos[14]-eye.z)**2 };
+    if (o.carFinish?.decal) draw.poster = o.carFinish.decal;
     if (g.userData?.responseBaseCount && draw.distance>RESPONSE_DETAIL_SQ) draw.size=g.userData.responseBaseCount;
     if (o.userData.treePool) {
       const views=1+Number(shadow)+Number(indirect)+(mirror ? this.windows.active.length : 0);
@@ -382,10 +390,10 @@ export class SceneDraws {
     }
     // Match precipitation.js (40) and driver-rain.js (43). Preserve
     // material depth tests against solid hands, dashboard and mirrors.
-    if (visible) {
-      const queue = !m.transparent ? this.opaque : o.renderOrder > 40 ? this.afterRain : this.blended;
-      queue.push(draw);
-    }
+    const queue = !m.transparent ? this.opaque : o.renderOrder > 40 ? this.afterRain : this.blended;
+    const walkers=visible && this.indoorPeople.world && o.isInstancedMesh &&
+      m.uniforms?.uFarPose && !o.parent?.isCitizen;
+    if (visible && !walkers) queue.push(draw);
     // The local close-up is only useful in the main view. Reuse its
     // instance data but keep stock geometry in shadows and reflections.
     const aux = base !== g && (shadow || indirect || mirror)
@@ -416,7 +424,8 @@ export class SceneDraws {
       draw.boughs=!!o.geometry.userData?.spruce;
       draw.leaves=tree===13 || draw.boughs;
     }
-    const venue=o===this.venues.actor && this.venues.wash || venueOf(o,m);
+    const venue=o===this.venues.actor && this.venues.wash || venueOf(o,m) ||
+      this.indoorPeople.forMesh(o,m);
     if (!venue && count >= 24 && !group && !attr.skinIndex && !attr.iPaint && !attr.chassis && !attr.sigState &&
         (!tree || tree===10) && !m.uniforms?.contacts && this.retain(device,cache,o,g,m,draw,tree===10)) return;
     this.instances = reserve(this.instances, (first+count)*STRIDE);
@@ -432,8 +441,12 @@ export class SceneDraws {
     draw.facade=this.instances[first*STRIDE+27]===15;
     if(!tree && !venue) draw.kind=this.instances[first*STRIDE+27];
     if (aux !== draw) aux.kind = draw.kind;
-    if (o.hgWalkers && g===o.geometry && !group && start===0)
-      walkerLod(device,draw,o,camera,this.instances,STRIDE);
+    if (o.hgWalkers && (g===o.geometry || g.userData.crowdIndex) && !group && start===0)
+      walkerLod(device,draw,o,camera,this.instances,STRIDE,g.userData.crowdIndex);
+    if (walkers) {
+      if (venue) queue.push(draw);
+      else this.indoorPeople.walkers(this,queue,draw,o,STRIDE,reserve);
+    }
     if(!tree && !group && !m.isShaderMaterial && (visible || mirror || air))
       draw.blocks=meshBlocks(o,g,draw,this.instances[first*STRIDE+27]);
     if (tree) {
@@ -689,7 +702,7 @@ export class SceneDraws {
     out[k+28] = uv?.[0] ?? 1; out[k+29] = uv?.[4] ?? 1;
     out[k+30] = uv?.[6] ?? 0; out[k+31] = uv?.[7] ?? 0;
     out[k+32] = m.vertexColors && a.color ? 1 : 0;
-    out[k+33] = skin;
+    out[k+33] = o.passageCut && !skin ? packPassage(this,o.passageCut,eye,reserve) : skin;
     out[k+34] = m.polygonOffset ? m.polygonOffsetUnits * 0.00000006 : 0;
     out[k+35] = m.fog ? 1 : 0;
     out[k+36] = uv?.[3] ?? 0; out[k+37] = uv?.[1] ?? 0;
@@ -698,7 +711,9 @@ export class SceneDraws {
     const bed=out[k+27]===3 && !o.castShadow && a.surf && !a.uv;
     out[k+39] = o.receiveShadow ? (bed ? 2 : 1) : 0;
     let atlas=0;
-    if (m.userData.rainPool) {
+    if (o.userData.exhaustJet) {
+      packExhaust(out,k,o.userData.exhaustJet,this.tails);
+    } else if (m.userData.rainPool) {
       out[k+27]=RAIN_POOL;
       out[k+24]=-o.position.y;
     } else if (m.userData.roomFinish) {
@@ -712,6 +727,7 @@ export class SceneDraws {
       if (code===6) out[k+24]=.46;
     } else if (m.name==='Cabin glazing') {
       out[k+27]=29;
+      out[k+37]=((o.finishSource?.carFinish?.code ?? 0)%4)*.34;
     } else if (a.sigState) {
       signalInstance(out,k,a.sigState.getX(i),m.emissiveIntensity);
     } else if (m.userData.flightSurface==='ocean') {
@@ -731,11 +747,14 @@ export class SceneDraws {
     } else if (m.userData.heldWeapon) {
       out[k+27] = HELD_WEAPON;
     } else if (garment) {
+      // clothFinish supplies the actual roughness. The bind eye height is
+      // shared by all outfits, without enlarging the per-instance palette.
+      if (m.userData.portraitY) out[k+24]=-m.userData.portraitY;
       // Dressed bodies have no emission map. A negative slot points to
       // their cut and dye data immediately after the skeleton.
       out[k+27] = GARMENT;
       out[k+23] = -this.boneCount / 16;
-      const rows = g.userData.activewear ? garment.activewear.rows : garment;
+      const rows = g.userData.activewear ? garment.activewear.rows : this.bare && garment.winter ? garment.winter : garment;
       this.bones = reserve(this.bones, this.boneCount + rows.length);
       this.bones.set(rows, this.boneCount);
       this.boneCount += rows.length;
@@ -788,6 +807,12 @@ export class SceneDraws {
       const part = g.userData.tankPart;
       const donor = response || part==='hull';
       const state = donor ? o.parent?.parent?.userData.carState : carBodyData.get(m);
+      const finish = o.carFinish ?? o.finishSource?.carFinish;
+      if (finish?.paint) {
+        finish.paint.toArray(out,k+16);
+        out[k+24]=finish.surface.roughness;
+        out[k+25]=finish.surface.metalness;
+      }
       // 0 off, 1 automatic, 2 full lamps even in daylight. Keep the
       // occupancy and brake bits independent of the driver's switch.
       const manual = donor ? state?.body?.userData.headlights : o.userData.headlights;
@@ -820,6 +845,7 @@ export class SceneDraws {
           cab[key].value.toArray(this.bones,this.boneCount);
           this.boneCount+=4;
         }
+        finish?.seat?.toArray(this.bones,this.boneCount-20);
         this.seats.crew.pack(this,o,g,k,reserve);
         // Keep the packed UVs and pose identical for every pass. Only the
         // main cabin shader samples portraits, including the fallen driver
@@ -830,7 +856,7 @@ export class SceneDraws {
       }
       // Negative values leave the civilian decals off. The three rigid
       // tank assemblies use their own local coordinates for the finish.
-      out[k+38] = part ? (part==='hull' ? -2 : part==='turret' ? -3 : -4) : state?.decal ? 0 : -1;
+      out[k+38] = part ? (part==='hull' ? -2 : part==='turret' ? -3 : -4) : state?.decal ? finish?.code ?? 0 : -1;
     } else if (contacts) {
       packSoles(out,k,contacts,i,m.uniforms.strength.value);
     } else if (a.chassis) {
@@ -848,7 +874,14 @@ export class SceneDraws {
       out[k+23] = m.userData.meadow ?? 0;
       out.set(m.userData.grassFade ?? [16,29],k+24);
     } else if (cabinFinishes.has(m)) {
+      const trim = o.finishSource?.carFinish;
       const finish = cabinFinishes.get(m);
+      if (trim?.seat) {
+        trim.seat.toArray(out,k+16);
+        // The Roadster's white buckets share its coloured dashboard.
+        if (finish==='switches') out[k+38]=-1;
+        else trim.floor.toArray(out,k+20);
+      }
       out[k+27] = finish === 'switches' ? 19 : finish === 'paper' ? 20 : 18;
     } else if (a.uv1 && !a.surf && m.isMeshLambertMaterial && a.color) {
       const key=m.customProgramCacheKey?.();

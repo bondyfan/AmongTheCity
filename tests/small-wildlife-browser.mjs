@@ -9,8 +9,10 @@ const dir=process.argv[2];
 if(!dir || !process.env.ATC_HEAVY_SLOT) throw Error('Use atc-heavy with an output directory');
 const { chromium }=await import(process.env.PLAYWRIGHT_MODULE??'playwright-core');
 const pond=process.argv.includes('--pond');
-const town=process.argv.includes('--town');
-const start=pond?[-7969,-6136]:town?[2453,293]:[92805,62101];
+const walk=process.argv.includes('--walk');
+const town=walk || process.argv.includes('--town');
+const city=process.argv.includes('--city');
+const start=pond?[-7969,-6136]:city?[2453,293]:walk?[1107,3333]:town?[1129,3363]:[92805,62101];
 const errors=[],samples=[];
 let server,browser,page,api;
 mkdirSync(dir,{recursive:true});
@@ -85,8 +87,14 @@ try {
     const fauna=world.smallWildlife,step=fauna.update;
     fauna.update=function(...args) {
       if(probe.hold) args[0]=0;
+      if(probe.record) args[0]=probe.advance?1/25:0;
       step.apply(this,args);
       const a=probe.a;
+      if(probe.record) {
+        probe.advance=false;
+        const {x,y,z}=a,t=a.path.yaw-1.29;
+        probe.view=[x+.99*Math.cos(t),y+.28,z-.99*Math.sin(t),x,y+.17,z];
+      }
       if(probe.jump && a.at>=a.path.d-1.17) {
         probe.jump=false;
         probe.hold=true;
@@ -109,10 +117,25 @@ try {
   });
   console.log('API',api);
   await page.waitForFunction(()=>probe.frames>15 && probe.wet);
+  if(town || city) await page.waitForFunction(()=>__atc.world.smallWildlife.places()?.length>0);
   await page.addStyleTag({content:'body * {visibility:hidden!important} #atc-webgpu {visibility:visible!important}'});
-  {
+  if(city) {
+    await page.waitForFunction(()=>probe.frames>48 && !__atc.world.smallWildlife.job);
+    const check=await page.evaluate(async()=>{
+      const {world,player}=__atc;
+      const {candidates,territory}=await import('/js/wildlife/small/habitat.js');
+      const {chunkKey}=await import('/js/geo.js');
+      const fauna=world.smallWildlife,places=fauna.places();
+      const sites=candidates(player.pos,130).filter(a=>world.built.has(chunkKey(a.x,a.z)));
+      return {district:'Pardubice',examined:sites.length,
+        eligible:sites.filter(a=>territory(world,a.x,a.z,.01,places)==='cat').length,
+        live:probe.animals().filter(a=>a[0]==='cat').length};
+    });
+    console.log(check);samples.push(check);
+    assert.ok(check.examined>100 && !check.eligible && !check.live);
+  } else {
     const kind=pond?'frog':town?'cat':'squirrel';
-    const site=await page.evaluate(async kind=>{
+    const site=await page.evaluate(async ([kind,walk])=>{
       const {world,player,waterPlay}=__atc;
       if(kind==='frog') {
         const {pondSites}=await import('/js/water/pond-life.js');
@@ -141,81 +164,35 @@ try {
       const {refuge}=await import('/js/wildlife/small/refuges.js');
       const {clearGround}=await import('/js/wildlife/habitat.js');
       const live=world.smallWildlife.live;
-      const options=candidates(player.pos,135);
+      const options=candidates(player.pos,kind==='cat'?245:135);
       options.sort((a,b)=>Number(live.has(b.id))-Number(live.has(a.id)));
       for(const a of options) {
         const {x,z,choice,seed}=a;
-        if(!active(kind,seed,0,{rain:0}) || territory(world,x,z,choice)!==kind) continue;
+        if(!active(kind,seed,0,{rain:0}) || territory(world,x,z,choice,world.smallWildlife.places())!==kind) continue;
         a.y=world.surfaceY(x,z).y;
         a.kind=kind;
         let result;
         const gen=refuge(world,a,world.smallWildlife.grass,true);
         do result=gen.next(); while(!result.done);
         const path=live.get(a.id)?.path??result.value;
-        if(!['tree','fence','bench'].includes(path?.end.type)) continue;
+        if(walk ? !(path?.approach>3.7) : !['tree','fence','bench'].includes(path?.end.type)) continue;
         for(let i=0;i<8;i++) {
-          const u=x+6.6*Math.cos(.7854*i),v=z+6.6*Math.sin(.7854*i);
+          const angle=walk?Math.PI-path.yaw+.7854*i:.7854*i;
+          const u=x+6.6*Math.cos(angle),v=z+6.6*Math.sin(angle);
+          if(kind==='cat' && [...live.values()].some(p=>p.kind==='cat' && p.id!==a.id && Math.hypot(u-p.x,v-p.z)<30)) continue;
           if(!clearGround(world,u,v,world.walkY(u,v),.52)) continue;
           probe.place(u,v);
           probe.id=a.id;
           return [x,z,a.id,path.end.type];
         }
       }
-    },kind);
+    },[kind,walk]);
     console.log(kind,'site',site);
     assert.ok(site);
     await page.waitForFunction(kind=>kind==='frog'?probe.wet.actors.some(f=>f?.site?.pool && f.mesh.visible && f.step===0 && !f.air):
       __atc.world.smallWildlife.live.has(probe.id),kind);
-    const view=await page.evaluate(kind=>{
-      const a=kind==='frog'?probe.wet.actors.find(f=>f?.site?.pool && f.mesh.visible && f.step===0 && !f.air):
-        __atc.world.smallWildlife.live.get(probe.id);
-      probe.a=a;
-      const {x,y,z}=a.mesh?.position??a;
-      const r=kind==='cat'?1.5:kind==='frog'?.53:.91;
-      const t=kind==='frog'?a.yaw+1.05:a.path.yaw+1.12;
-      probe.view=[x+r*Math.cos(t),y+r*.44,z-r*Math.sin(t),x,y+r*.11,z];
-      return probe.frames;
-    },kind);
-    await page.waitForFunction(n=>probe.frames>n+3,view);
-    await page.screenshot({path:join(dir,kind+'.jpg'),quality:93});
-    const state=await page.evaluate(kind=>{
-      const a=probe.a,{x,y,z}=a.mesh?.position??a;
-      const before=probe.animals();
-      const prior=a.alarm??a.site.alertUntil??0;
-      probe.jump=a.path?.end.type==='fence' && a.at<a.path.d-1.17;
-      const start=[x-2*(a.path?.dx??1),y+1.4,z-2*(a.path?.dz??0)];
-      probe.streetShot({slot:2,start,end:[x,y+6,z]},__atc.footCombat);
-      return {kind,before,prior,alarm:a.alarm??a.site.alertUntil,frames:probe.frames,jump:probe.jump,
-        bank:kind==='frog'?[x,y,z,a.step,a.mesh.visible]:null,
-        level:kind==='cat'?probe.level(a):null};
-    },kind);
-    console.log(state);samples.push(state);
-    assert.ok(state.alarm>state.prior);
-    if(state.jump) {
-      await page.waitForFunction(()=>probe.hold);
-      await page.screenshot({path:join(dir,'vault.jpg'),quality:93});
-      assert.equal(await page.evaluate(()=>{probe.hold=false;return probe.a.y>probe.a.path.end.top;}),true);
-    }
-    await page.waitForFunction(kind=>kind==='frog'?probe.a.step===2 && !probe.a.mesh.visible:probe.a.state==='hide',kind);
-    const escaped=await page.evaluate(kind=>{
-      const a=probe.a;
-      if(kind==='frog') {
-        const {x,y,z}=a.mesh.position;
-        probe.view=[x+.64,y+.4,z,x,y,z];
-        return {submerged:!a.mesh.visible,frames:probe.frames,landing:[x,y,z],water:a.site.pool.at().water};
-      }
-      const {x,y,z,path}=a;
-      const r=kind==='cat'?1.6:.93,t=path.yaw+(kind==='cat'?1.23:2.33);
-      probe.view=[x+r*Math.cos(t),y+r*.29,z-r*Math.sin(t),x,y+r*.1,z];
-      return {height:a.height,at:a.at,d:path.d,end:path.end.type,frames:probe.frames};
-    },kind);
-    console.log('escape',escaped);samples.push(escaped);
-    if(kind==='squirrel') assert.ok(escaped.height>1);
-    if(kind==='cat') assert.ok(['bench','fence'].includes(escaped.end) && escaped.at===escaped.d);
-    if(kind==='frog') assert.ok(state.bank[4] && state.bank[1]>escaped.water && escaped.landing[1]<escaped.water);
-    if(state.level) assert.ok(Math.abs(state.level.floor-state.level.feet)<.065);
-    await page.waitForFunction(n=>probe.frames>n+2,escaped.frames);
-    await page.screenshot({path:join(dir,kind+'-safe.jpg'),quality:93});
+    if(walk) await checkWalk();
+    else await checkEscape(kind);
   }
   assert.deepEqual(errors,[]);
 } catch(e) {
@@ -227,4 +204,86 @@ try {
   await browser?.close().catch(()=>{});
   await server?.close();
   writeFileSync(join(dir,'report.json'),JSON.stringify({api,samples,errors},null,2));
+}
+
+async function checkWalk() {
+  // Sample the local animation in fixed steps, keeping the real rig,
+  // movement code, surface, spawning and active renderer.
+  await page.waitForFunction(()=>{
+    const a=__atc.world.smallWildlife.live.get(probe.id);
+    if(a?.state!=='forage'||a.target-a.at<2.1||a.turning) return false;
+    probe.a=a;
+    probe.record=true;
+    probe.first=probe.frames;
+    return true;
+  });
+  await page.waitForFunction(()=>probe.frames>probe.first+55);
+  for(let i=0;i<75;i++) {
+    await page.evaluate(()=>{probe.advance=true;});
+    await page.waitForFunction(()=>!probe.advance);
+    await page.screenshot({path:join(dir,'walk-'+String(i).padStart(3,'0')+'.jpg'),quality:96});
+    const sample=await page.evaluate(()=>{
+      const a=probe.a;
+      return {state:a.state,at:a.at,speed:a.pace,phase:a.phase,frame:probe.frames,
+        cats:probe.animals().filter(p=>p[0]==='cat').length};
+    });
+    samples.push(sample);
+    assert.ok(sample.cats===1 && sample.state==='forage');
+  }
+  const travelled=samples.at(-1).at-samples[0].at;
+  console.log('Walk',samples.length,'frames',travelled,'metres');
+  assert.ok(travelled>1.5);
+}
+
+async function checkEscape(kind) {
+  const view=await page.evaluate(kind=>{
+    const a=kind==='frog'?probe.wet.actors.find(f=>f?.site?.pool && f.mesh.visible && f.step===0 && !f.air):
+      __atc.world.smallWildlife.live.get(probe.id);
+    probe.a=a;
+    const {x,y,z}=a.mesh?.position??a;
+    const r=kind==='cat'?1.5:kind==='frog'?.53:.91;
+    const t=kind==='frog'?a.yaw+1.05:a.path.yaw+1.12;
+    probe.view=[x+r*Math.cos(t),y+r*.44,z-r*Math.sin(t),x,y+r*.11,z];
+    return probe.frames;
+  },kind);
+  await page.waitForFunction(n=>probe.frames>n+3,view);
+  await page.screenshot({path:join(dir,kind+'.jpg'),quality:93});
+  const state=await page.evaluate(kind=>{
+    const a=probe.a,{x,y,z}=a.mesh?.position??a;
+    const before=probe.animals();
+    const prior=a.alarm??a.site.alertUntil??0;
+    probe.jump=a.path?.end.type==='fence' && a.at<a.path.d-1.17;
+    const start=[x-2*(a.path?.dx??1),y+1.4,z-2*(a.path?.dz??0)];
+    probe.streetShot({slot:2,start,end:[x,y+6,z]},__atc.footCombat);
+    return {kind,before,prior,alarm:a.alarm??a.site.alertUntil,frames:probe.frames,jump:probe.jump,
+      bank:kind==='frog'?[x,y,z,a.step,a.mesh.visible]:null,
+      level:kind==='cat'?probe.level(a):null};
+  },kind);
+  console.log(state);samples.push(state);
+  assert.ok(state.alarm>state.prior);
+  if(state.jump) {
+    await page.waitForFunction(()=>probe.hold);
+    await page.screenshot({path:join(dir,'vault.jpg'),quality:93});
+    assert.equal(await page.evaluate(()=>{probe.hold=false;return probe.a.y>probe.a.path.end.top;}),true);
+  }
+  await page.waitForFunction(kind=>kind==='frog'?probe.a.step===2 && !probe.a.mesh.visible:probe.a.state==='hide',kind);
+  const escaped=await page.evaluate(kind=>{
+    const a=probe.a;
+    if(kind==='frog') {
+      const {x,y,z}=a.mesh.position;
+      probe.view=[x+.64,y+.4,z,x,y,z];
+      return {submerged:!a.mesh.visible,frames:probe.frames,landing:[x,y,z],water:a.site.pool.at().water};
+    }
+    const {x,y,z,path}=a;
+    const r=kind==='cat'?1.6:.93,t=path.yaw+(kind==='cat'?1.23:2.33);
+    probe.view=[x+r*Math.cos(t),y+r*.29,z-r*Math.sin(t),x,y+r*.1,z];
+    return {height:a.height,at:a.at,d:path.d,end:path.end.type,frames:probe.frames};
+  },kind);
+  console.log('escape',escaped);samples.push(escaped);
+  if(kind==='squirrel') assert.ok(escaped.height>1);
+  if(kind==='cat') assert.ok(['bench','fence'].includes(escaped.end) && escaped.at===escaped.d);
+  if(kind==='frog') assert.ok(state.bank[4] && state.bank[1]>escaped.water && escaped.landing[1]<escaped.water);
+  if(state.level) assert.ok(Math.abs(state.level.floor-state.level.feet)<.02);
+  await page.waitForFunction(n=>probe.frames>n+2,escaped.frames);
+  await page.screenshot({path:join(dir,kind+'-safe.jpg'),quality:93});
 }

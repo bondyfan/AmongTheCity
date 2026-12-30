@@ -1,4 +1,3 @@
-import { dubinaRoof } from './lidl/facade.js';
 // ---- stores/build.js: a chain store's shell, fitted to its real footprint ----
 // WORKER SAFE. Called by js/landmarks.js for every building js/stores/chains.js
 // recognises as a standalone store, on the main thread and in the mesh worker
@@ -16,6 +15,8 @@ import * as THREE from 'three';
 import { K } from '../landmarkskit.js';
 import { siteOf, shopRect, hashK } from './site.js';
 import { dressStore } from './dress.js';
+import { albertSolids } from './albert/format.js';
+import { dubinaRoof } from './lidl/facade.js';
 
 const INNER = 0xe9e9e4, FLOOR = 0xcfd0cd, CEIL = 0xf0f0ec;
 const T_WALL = 0.3;                    // wall thickness, outer face to inner face
@@ -158,7 +159,7 @@ function shell(kit, f, l, ctx) {
   else roofPlant(kit, site, deck);
   // ---- the room: ceiling and floor ----
   kit.set(CEIL, K.plaster); kit.gl = 0.75;
-  lid(kit, site, (x, z) => Math.min(site.topAt(x, z) - (flat ? 0.75 : 0.3), (A.ceil ?? Infinity) + 0.03), false);
+  lid(kit, site, (x, z) => Math.min(site.topAt(x, z) - (flat ? 0.75 : 0.3), (site.ceiling ?? A.ceil ?? Infinity) + 0.03), false);
   kit.set(FLOOR, K.paving); kit.gl = 0.2;
   lid(kit, site, () => site.floor, true);
   kit.gl = 0; kit.ao = true;
@@ -181,6 +182,7 @@ export function storeSolids(f, l, cell) {
     if (seg.kind === 'glass') out.at(-1).storeGlass = a + '/' + b;
   };
   for (const seg of site.segs) strip(seg, site.hF, seg.kind === 'door' ? site.floor + DOOR_H : 0);
+  if (site.chain.id === 'albert') albertSolids(out, site);
   out.push({ ring: f.o, holes: null, top: Math.max(site.hF, site.hB), bot: Math.min(site.hF, site.hB) - 0.8 });
   return out;
 }

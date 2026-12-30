@@ -7,6 +7,7 @@ export const silvia = {
   accel: 11.25, vmax: 76, grip: 8.65, mass: 1.26, cgH: .46, driveRear: 1,
   brand: 'nissan', badgeF: { size: .093, y: .57 }, badgeR: { size: .094, y: .771 },
   plateF: .435, plateR: .56,
+  exhaust: [-.538,.244,2.3135],
   hull: { sh: .87, bw: .94, yA: .31, yB: .79, sts: [
     [-2.195,.153,.603,.776], [-2.135,.121,.647,.882], [-1.94,.106,.689,.937],
     [-1.67,.106,.725,.977], [-1.28,.115,.761,.997], [-.91,.108,.781,.969],
@@ -107,8 +108,9 @@ function tail(c, { M, plinth, cylZ, box }) {
   plinth(c,true,c.K.plateR);
   c.d('rear',[[-.697,.195],[.697,.195],[.615,.339],[-.615,.339]],M.dark);
   // One large tip, a stainless rim and a black bore.
-  c.detail.add(cylZ(.078,.19,-.538,.244,2.214,16),M.satin);
-  c.detail.add(cylZ(.067,.009,-.538,.244,2.309,16),M.liner);
+  const [x,y,z]=c.K.exhaust;
+  c.detail.add(cylZ(.078,.19,x,y,z-.0995,16),M.satin);
+  c.detail.add(cylZ(.067,.009,x,y,z-.0045,16),M.liner);
   if (c.lod) return;
   c.d('rear',rect(.612,.412,.764,.438),M.ruby,pair);
   c.d('rear',rect(-.541,.664,.541,.67),M.dark,{hu:.119});

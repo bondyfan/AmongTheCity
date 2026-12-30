@@ -11,6 +11,7 @@ import { near } from './plot-site.js';
 import { neighbours, sharedBoundary } from './garden-shared.js';
 import { foldGate } from './garden-gates.js';
 import { updateGates } from './garden-access.js';
+import { VillageGardens } from './village-gardens/residents.js';
 
 // Independent of shell streaming: the economy preset has doors, but no
 // full models until a player approaches them. All tiers use the same plan.
@@ -186,6 +187,7 @@ export class GardenStream {
       for (const item of this.live.values()) this.range(item);
     }
     updateGates(this,dt);
+    this.village?.update(this,focus);
   }
 
   range(item) {
@@ -231,6 +233,7 @@ export class GardenStream {
 
   attach(item) {
     const {mesh,plan} = item;
+    if (plan.kitchen) (this.village??=new VillageGardens()).sites.add(plan.kitchen);
     const remove = item.remove = [];
     this.mountFence(item);
     if (plan.path.length) {
@@ -254,6 +257,7 @@ export class GardenStream {
 
   detach(item) {
     if (!item.remove) return;
+    if (item.plan.kitchen) this.village.drop(item.plan.kitchen);
     item.mesh.removeFromParent();
     this.unmountFence(item);
     for (const remove of item.remove) remove();

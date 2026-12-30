@@ -22,6 +22,8 @@ export function serviceBrake(car, pedal, hb, both = false) {
 // Keep ignition, tyre condition and the surface beneath the wheels.
 export function parkMotion(car) {
   if (car._drift) resetDrift(car);
+  car._pullTime = 0;
+  car._burnHeld = false;
   car.speed = car._lat = car.yaw = car.vGround = car._vy = 0;
   car.steer = car.driveLoad = car._serviceBrake = car._aLat = car._aLong = 0;
   car.slipF = car.slipR = car.slip01 = car._slipPrev = 0;

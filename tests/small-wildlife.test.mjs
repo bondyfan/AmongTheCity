@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { decodeMap } from '../js/mapcodec.js';
 register(new URL('./three-alias.mjs',import.meta.url));
 const T=await import('three');
 const {SmallWildlife}=await import('../js/wildlife/small/index.js');
@@ -12,6 +15,8 @@ const {packVertices}=await import('../js/webgpu/geometry.js');
 const {MarshAnimals}=await import('../js/water/marsh-animals/index.js');
 const {ANIMALS}=await import('../js/wildlife/species.js');
 const {Wildlife}=await import('../js/wildlife/herd.js');
+const {preparePlaces}=await import('../js/place.js');
+const {SUBURB,VILLAGE,CITY,OLD,ESTATE,WORKS}=await import('../js/czech-districts.js');
 
 const climate={snow:0,rain:0,autumn:0,flakes:0},pos={x:0,y:20,z:0};
 const grass={enabled:true,mask:{masks:{has:()=>true},heightAt:()=>23}};
@@ -53,7 +58,7 @@ test('territories follow woods, verges outside asphalt, villages, grass and dry 
   assert.deepEqual([.1,.48,.9].map(pick),['hedgehog','lizard',undefined]);
   assert.equal(territory(world,0,5,.05),undefined);
   cell.buildings.push({o:rect(8,0,2)});
-  assert.deepEqual([.4,.59,.65].map(pick),['cat','rat','mouse']);
+  assert.deepEqual([.4,.59,.65].map(pick),[undefined,'rat','mouse']);
   world.mappedWetlands={at:()=>({depth:0,mud:true})};
   assert.deepEqual([.4,.8].map(pick),['newt','snake']);
   world.mappedWetlands.at=()=>({depth:.03,mud:true});
@@ -61,6 +66,46 @@ test('territories follow woods, verges outside asphalt, villages, grass and dry 
   assert.deepEqual(candidates(pos,20),candidates(pos,20));
   assert.equal(Object.keys(traits).some(k=>k in ANIMALS),false);
   assert.ok(ANIMALS.rabbit && ANIMALS.hare);
+});
+
+test('cats require a village or the outer residential ring, never a central house or a lone farm',()=>{
+  const {world,cell}=land('park');
+  const file=new URL('../public/data/regions/cz/places.atc',import.meta.url);
+  const places=preparePlaces(decodeMap(gunzipSync(readFileSync(file))).places);
+  const site=(x,z,zone,choice=.04,where=places)=>{
+    cell.buildings=[{o:rect(x+7,z,3),_cz:zone}];
+    return territory(world,x,z,choice,where);
+  };
+  for(const zone of [VILLAGE,SUBURB]) {
+    assert.equal(site(1129,3363,zone),'cat'); // Dražkovice
+    assert.equal(site(1651+3020,-764,zone),'cat');
+    assert.notEqual(site(1651,-764,zone),'cat');
+    assert.notEqual(site(2470.66,310.86,zone),'cat'); // former fence in Pardubice
+    assert.notEqual(site(1129,3363,zone,.04,[]),'cat');
+    assert.notEqual(site(1129,3363,zone,.04,[{x:0,z:0,r:2,R:420}]),'cat');
+  }
+  for(const zone of [CITY,OLD,ESTATE,WORKS,0]) assert.notEqual(site(1129,3363,zone),'cat');
+  let count=0;
+  for(let i=0;i<100;i++) if(site(1129,3363,VILLAGE,(i+.5)/100)==='cat') count++;
+  assert.equal(count,9);
+});
+
+test('even on ultra two nearby eligible houses never produce two cats',()=>{
+  const {world,cell}=land('residential');
+  const places=[{...pos,r:2,R:420}];
+  const observer={...pos};
+  let sites=[];
+  for(let i=0;i<30 && sites.length<2;i++) {
+    observer.x=i*11;
+    sites=candidates(observer,24).filter(p=>p.choice<.09 && p.seed<.71);
+  }
+  assert.ok(sites.length>=2);
+  cell.buildings=sites.map(p=>({o:rect(p.x+6,p.z,2),_cz:VILLAGE}));
+  assert.ok(sites.every(p=>territory(world,p.x,p.z,p.choice,places)==='cat'));
+  const fauna=new SmallWildlife(new T.Scene(),world,grass,false,()=>places);
+  for(let i=0;i<150;i++) fauna.update(.04,observer,null,[],{preset:'ultra'},climate,0);
+  assert.equal([...fauna.live.values()].filter(a=>a.kind==='cat').length,1);
+  fauna.dispose();
 });
 
 test('same territory thins at night, in rain and in winter without changing species',()=>{
@@ -122,6 +167,46 @@ test('a walker between the animal and its refuge sends it the other way until th
   assert.equal(a.state,'forage');
 });
 
+test('four independent cat footfalls, level planted pads and no skating on a slope at 24 and 60 Hz',()=>{
+  for(const hz of [24,60]) {
+    const {world}=land('park');
+    world.surfaceY=x=>({y:20+.06*x,road:false});
+    world.walkY=x=>20+.06*x;
+    const a=animal(world,'cat'),mesh=a.rig.mesh;
+    a.target=3;
+    const plants=[],last=new Map();
+    for(let i=0;i<3*hz;i++) {
+      move(a,1/hz,i/hz);
+      if(i<hz*.6) continue;
+      mesh.updateMatrixWorld(true);
+      const paws=mesh.skeleton.bones.filter(b=>b.name);
+      assert.equal(paws.length,4);
+      let support=0;
+      for(const b of paws) {
+        const pad=b.localToWorld(new T.Vector3(0,-.013,0));
+        const lift=pad.y-world.walkY(pad.x);
+        assert.ok(lift>-.0002);
+        const prev=last.get(b.name);
+        if(lift<.00001) {
+          support++;
+          if(prev===null) plants.push(b.name);
+          if(prev) assert.ok(Math.abs(pad.x-prev.x)<.00025,'planted paw slid');
+          last.set(b.name,pad);
+        } else last.set(b.name,null);
+      }
+      assert.ok(support>=2 && support<=3);
+    }
+    assert.ok(plants.length>=12);
+    const order=['hindLeft','foreLeft','hindRight','foreRight'];
+    const start=order.indexOf(plants[0]);
+    plants.forEach((name,i)=>assert.equal(name,order[(start+i)%4]));
+    a.target=0;
+    const before=a.x;
+    move(a,1/hz,4);
+    assert.ok(a.turning && a.x===before);
+  }
+});
+
 test('a cat clears a mapped fence, crosses back, and refuses a wet landing, a wall and high panels',()=>{
   const {world,cell}=land('park');
   const f={k:'fence',h:1.75,p:[[3,-4],[3,4]]};
@@ -144,6 +229,10 @@ test('a cat clears a mapped fence, crosses back, and refuses a wet landing, a wa
 
 test('a raised pavement supports the entire cat, overhead decks reject the route',()=>{
   const {world}=land('park');
+  world.surfaceY=()=>({y:20.05,road:false});
+  const lawn=animal(world,'cat');
+  run(lawn,15);
+  assert.equal(lawn.floor,20);
   world.walkY=()=>20.26;
   const a=animal(world,'cat');
   run(a,30);

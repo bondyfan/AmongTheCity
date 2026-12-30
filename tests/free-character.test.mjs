@@ -5,13 +5,13 @@ import { accountSaves, useSaves, soloKey } from '../js/account-saves.js';
 import { _setRegionForTest } from '../js/regions.js';
 import { blank, browserStore, FREE_SAVE_KEY, SAVE_KEY, welcomeState } from '../js/savegame.js';
 import { welcomeKey, welcomeStore } from '../js/welcome/return.js';
-import { freeChoice, freeProfiles } from '../js/free-profiles.js';
+import { createFreeCharacter, freeChoice, freeProfiles, nameFreeProfile } from '../js/free-profiles.js';
 import { preparePardubice, fetchCityData } from '../js/free-preload.js';
 import { FREE_LOOK_KEY, LOOK_KEY, loadMyLook } from '../js/characters/appearance.js';
 import { setCatalog } from '../js/characters/cast.js';
 import { SPAWN } from '../js/config.js';
 
-const old = { v:3, pos:{x:-95668,z:-6192,h:1}, savedAt:5000, money:7843, look:'1-f01-f01' };
+const old = { v:3, freeCharacter:{name:"Eva Nová",realistic:true}, pos:{x:-95668,z:-6192,h:1}, savedAt:5000, money:7843, look:'1-f01-f01' };
 const edited = '2-m01-m01-wave';
 const hg = '1-hg_owen-hg_owen';
 let disk;
@@ -20,36 +20,40 @@ beforeEach(() => {
   _setRegionForTest('cz');
   disk = new Map();
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    get length(){return disk.size;}, key:i=>[...disk.keys()][i],
     getItem:k => disk.get(k) ?? null, setItem:(k,v) => disk.set(k,v), removeItem:k => disk.delete(k),
   }});
   setCatalog([{id:'m01',sex:'m',kind:'adult'},{id:'f01',sex:'f',kind:'adult'},
     {id:'hg_owen',sex:'m',kind:'adult',hg:true,creator:true}]);
 });
 
-test('first play keeps the local welcome path and ordinary play stays separate', () => {
-  const {profiles:[welcome,free]} = freeProfiles();
-  assert.ok(welcome.local && !welcome.existing && !welcome.resume);
-  for (const slot of [welcome,free]) {
-    assert.equal(freeChoice(slot,edited,'start'),null);
-    assert.equal(freeChoice(slot,old.look,'start'),null);
-    assert.equal(freeChoice(slot,'4-frank','start'),null);
+test('first play requires a custom name and a complete creator look before reserving a new ID', () => {
+  assert.deepEqual(freeProfiles(),{profiles:[],blocked:false});
+  for (const name of ['', '  ', '<b>X</b>', 'A\nB','A\u202eB','a'.repeat(33),null]) {
+    assert.equal(createFreeCharacter(name,hg,true,''),null);
   }
-  assert.deepEqual(freeChoice(welcome,hg,'start'), {mode:'single',campaign:false,freeroam:true,
-    start:null,realistic:true,welcome:true,welcomeOwner:welcomeKey(),freeLook:hg});
-  assert.equal(freeChoice(welcome,hg,'resume'),null);
-  const choice = freeChoice(free,hg,'start',false);
+  for (const code of [edited,old.look,'']) assert.equal(createFreeCharacter('Test',code,true,''),null);
+  assert.equal(disk.size,0);
+  const choice = createFreeCharacter('  Jiří   Vlk  ',hg,false,'');
   assert.equal(choice.realistic,false);
   assert.equal(choice.freeOpening,'start');
   assert.equal(choice.start,'pardubice');
-  assert.equal(disk.size,0);
+  assert.equal(choice.freeName,'Jiří Vlk');
+  assert.equal(choice.freeOwner,'atc-save-free-p-'+choice.freeId);
+  assert.equal(freeProfiles().profiles[0].name,choice.freeName);
+  assert.equal(createFreeCharacter('Jiří Vlk','4-frank',true,'').freeLook,'4-frank');
+  assert.equal(freeProfiles().profiles.length,2);
+  assert.ok(!disk.has(FREE_SAVE_KEY) && !disk.has(welcomeKey()));
 });
 
 test('old saves without a height, standalone looks and v1 migration stay selectable', () => {
   disk.set(LOOK_KEY,old.look);
-  assert.equal(freeProfiles().profiles[1].code,old.look);
+  assert.equal(freeProfiles().profiles.length,0);
   disk.set(FREE_LOOK_KEY,edited);
   const solo = freeProfiles().profiles[0];
-  assert.ok(solo.existing && !solo.resume && !solo.local);
+  assert.ok(!solo.saved && !solo.resume && !solo.local);
+  assert.equal(nameFreeProfile(solo,'Žofie').code,edited);
+  assert.equal(disk.get(LOOK_KEY),old.look);
   disk.set(FREE_SAVE_KEY,JSON.stringify(old));
   const before = [...disk];
   const saved = freeProfiles().profiles[0];
@@ -125,7 +129,7 @@ test('real career resumes old coordinates and restarts only the confirmed profil
   globalThis.document=globalThis.window=dom;
   const career = await import('../js/career.js?free-character');
   for (const key of [SAVE_KEY,FREE_SAVE_KEY]) disk.set(key,JSON.stringify(old));
-  welcomeStore().save({...blank(),look:old.look,pos:{x:37,z:-116,h:1},welcome:welcomeState({phase:'life'})});
+  welcomeStore().save({...blank(),freeCharacter:{name:'Marek'},look:old.look,pos:{x:37,z:-116,h:1},welcome:welcomeState({phase:'life'})});
   const saved = [SAVE_KEY,FREE_SAVE_KEY,welcomeKey()].map(key => disk.get(key));
   const [welcome,free] = freeProfiles().profiles;
   career.choose(freeChoice(free,old.look,'resume'));
@@ -136,7 +140,7 @@ test('real career resumes old coordinates and restarts only the confirmed profil
   assert.equal(player.heading,old.pos.h);
   career.choose(freeChoice(welcome,edited,'resume'));
   assert.equal(career.startPoint().x,37);
-  assert.equal(loadMyLook(),edited);
+  assert.equal(loadMyLook(),old.look);
   const restored = freeProfiles().profiles[0];
   career.choose(freeChoice(restored,edited,'restart'));
   assert.equal(career.startPoint().x,SPAWN.x);
@@ -147,7 +151,7 @@ test('real career resumes old coordinates and restarts only the confirmed profil
   career.choose(freeChoice(ordinary,edited,'restart'));
   assert.equal(career.startPoint().z,SPAWN.z);
   assert.equal(career.freeOpening(),'start');
-  assert.equal(loadMyLook(),edited);
+  assert.equal(loadMyLook(),old.look);
   assert.deepEqual([SAVE_KEY,FREE_SAVE_KEY,welcomeKey()].map(key=>disk.get(key)),saved);
   assert.equal(career.debug.state.pos,null);
   const host={game:{mode:'play'},input:{onKey(){}},parked:[],parkedFleet:[],world:{city:{pois:[],paved:[]}},
@@ -158,7 +162,7 @@ test('real career resumes old coordinates and restarts only the confirmed profil
   assert.equal(career.saveFreeOpening(),false);
   const restarted = browserStore(FREE_SAVE_KEY).peek().state;
   assert.equal(restarted.money,blank().money);
-  assert.equal(restarted.look,edited);
+  assert.equal(restarted.look,old.look);
   assert.equal(disk.get(SAVE_KEY),saved[0]);
   assert.equal(disk.get(welcomeKey()),saved[2]);
 });

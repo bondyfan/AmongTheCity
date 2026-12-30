@@ -143,6 +143,10 @@ export function regraph(pool, roads) {
 
 /** A body for schedule s: a citizen on its bicycle, where the plan has them now. */
 export function mountRider(sys, s, wt) {
+  planAt(s.plan, wt, s.hint, _N);
+  const p = planPose(s.plan, _N.arc, s.hint, _P);
+  const way = s.plan.legs[p.leg].w.r;
+  if (sys.ground?.fit?.(p, way) === false) return null;
   // makeCitizen draws its wardrobe from Math.random; lend it a seeded one for
   // the length of the call, as js/pedestrians.js does, so the same rider
   // wears the same jacket on every screen
@@ -158,10 +162,8 @@ export function mountRider(sys, s, wt) {
   // heading, then the slope, then the lean: the order a bicycle really has
   c.group.rotation.order = 'YXZ';
   sys.scene.add(c.group);
-  planAt(s.plan, wt, s.hint, _N);
-  const p = planPose(s.plan, _N.arc, s.hint, _P);
   const k = (0 - c.parts.kneeL.position.y) / 0.415;
-  const gy = sys.ground ? sys.ground.heightAt(p.x, p.z) : 0;
+  const gy = sys.ground ? sys.ground.heightAt(p.x, p.z, way) : 0;
   const r = {
     s, c, mesh: c.group, ride: makeCyclePose(c,BIKES[s.type]),
     type: s.type, fit: BIKES[s.type].fit, paint: s.paint, scale: g * k, gscale: g,

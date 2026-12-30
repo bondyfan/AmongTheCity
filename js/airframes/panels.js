@@ -121,7 +121,7 @@ let display,
   painted = 0;
 export function showFlightData(parent, jet) {
   if (typeof document === 'undefined') return;
-  display ??= decal(0.25, 0.189, () => {}, true, 320);
+  display ??= decal(0.25, 0.189, null, true, 320);
   if (!display.material) return;
   if (display.parent !== parent) {
     parent.add(display);

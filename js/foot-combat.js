@@ -202,6 +202,8 @@ export class FootCombat {
   }
 
   surface(hit, kind, damage) {
+    const car = hit.kind === 'car' ? hit.object : null;
+    const before = car?.damage ?? 0;
     const response = applySurface(this.world,hit,kind,damage);
     this.stats.last = {kind:hit.kind, part:hit.part, index:hit.index, material:hit.material,
       point:hit.point, distance:hit.distance, destroyed:!!response?.destroyed};
@@ -225,6 +227,17 @@ export class FootCombat {
     else if (hit.kind === 'door') this.feedback(response?.destroyed ? 'Dveře vyraženy' : 'Dveře');
     else if (hit.kind === 'light' && response?.destroyed) this.feedback('Světlo zhaslo');
     else if (kind === 'melee') this.feedback(protest || 'Náraz');
+    // Solid walls and window frames also return handled without taking damage.
+    return !!(response?.destroyed || response?.pane || (hit.kind === 'door' && response?.handled) ||
+      car?.damage > before);
+  }
+
+  reportShotDamage(origin, human = false) {
+    // An injury already has its own charge for this burst.
+    if (this.combat.now >= this.alertAt) {
+      if (!human) this.report('strelba',origin.x,origin.z);
+      this.alertAt = this.combat.now+2.8;
+    }
   }
 
   aimShot(player,camera,spread,driver) {
@@ -340,11 +353,15 @@ export class FootCombat {
       finally { this.resolvingShot=false; }
       this.hud.feedback(result==='down' ? 'Sražen' : p.hit.kind==='head' ? 'Zásah hlavy' : 'Zásah','#ff8268');
     }
-    for (const p of surfaces) this.surface(p.hit,'bullet',gun.damage);
+    let damaged = false;
+    for (const p of surfaces) {
+      if (this.surface(p.hit,'bullet',gun.damage)) damaged = true;
+    }
     for(const {hit:h,hits} of animals.values()) {
       const row=h.source.hit(h.object,h.direction,gun.damage*hits,h.part);
       if(!row) continue;
       if (h.kind==='dog') {
+        damaged = true;
         this.hud.feedback('Zásah','#ff8268');
         continue;
       }
@@ -362,10 +379,8 @@ export class FootCombat {
       if (peer) this.pvp.attach(ev,hit,o,primary.hits);
       this.emit(ev);
     }
-    if (combat.now >= this.alertAt) {
-      if (!human) this.report('strelba',o.x,o.z);
-      this.alertAt = combat.now+2.8;
-    }
+    // Noise and hunting alone never start a call or consume the cooldown.
+    if (human || damaged) this.reportShotDamage(o,human);
   }
 
   update(dt, player, camera, input, available, pressed, driving = false) {
@@ -407,6 +422,7 @@ export class FootCombat {
     }
     const cover = available && player.cover;
     if (cover) this.hands.coverPose(player,dt,this.armed);
+    else if (this.hands.cover?.exit) this.hands.cover.release(player,dt,input,pressed);
     if (this.armed) {
       player.aimLock = true;
       const spread = a.bloom + Math.min(.25,player.speed*.045);

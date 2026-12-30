@@ -39,8 +39,11 @@ function semiShare(speed, { road, len }) {
 // Timetabled buses, police and the island fleet use their own schedules.
 export function townKind(speed, rare, business, model, czech = true, edge = null) {
   if (rare < ROADSTER_SHARE) return 'roadster';
-  if (speed >= FAST_EDGE && business < COMMERCIAL_SHARE)
+  if (speed >= FAST_EDGE && business < COMMERCIAL_SHARE) {
+    // A small part of the existing van traffic. Same seeds and road schedules.
+    if (czech && model < (speed >= 70/3.6 ? .11 : .06)) return 'ranger';
     return commercial[Math.floor(model * commercial.length)];
+  }
   // Keep the existing vans, pickups and rigid trucks. Replace a slice
   // of the passenger draw without increasing the number of vehicles.
   if (speed >= FAST_EDGE && edge && business < COMMERCIAL_SHARE + semiShare(speed,edge)) return 'semi';

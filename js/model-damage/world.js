@@ -69,7 +69,9 @@ export class ModelDamage {
       hit.planes=breach(hit);
       this.blasts.set(id,hit);
     }
-    for(const s of this.surfaces)s.blast(hit,remove);
+    let damaged=false;
+    for(const s of this.surfaces)if(s.blast(hit,remove))damaged=true;
+    return damaged;
   }
   trace(o,d,max) {
     if(!(max>0))return;

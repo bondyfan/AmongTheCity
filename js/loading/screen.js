@@ -48,7 +48,8 @@ function begin(text) {
   animation = 0;
   paint(0);
   root.style.visibility = 'visible';
-  stopArt ??= startArtwork(root.querySelector('.loading-art'));
+  if (!document.documentElement.classList.contains('db-returning'))
+    stopArt ??= startArtwork(root.querySelector('.loading-art'));
 }
 
 function enter(choice) {
@@ -88,6 +89,7 @@ function complete(onPresented) {
     music.pause();
     stopArt?.();
     root.remove();
+    document.documentElement.classList.remove('db-returning');
     if (onPresented) onPresented(() => setLoadingAudio(false));
     else setLoadingAudio(false);
     root = chart = label = percent = placeName = work = stopArt = null;
@@ -119,6 +121,7 @@ function hide() {
 }
 
 function fail(error) {
+  document.documentElement.classList.remove('db-returning');
   cancelAnimationFrame(animation);
   if (!work) begin('Spouštím hru');
   stopArt?.();

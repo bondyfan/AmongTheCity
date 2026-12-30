@@ -15,7 +15,8 @@ mkdirSync(dir,{recursive:true});
 const run={log:[],errors:[]};
 const log=(event,data)=>{console.log(event,data);run.log.push({event,data});};
 const wait=(fn,arg,timeout=24000)=>page.waitForFunction(fn,arg,{timeout});
-const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:90,timeout:12000});
+const shot=(name,clean=false)=>page.screenshot({path:join(dir,name+'.jpg'),quality:93,timeout:12000,
+  style:clean?'#hud, #action-hint, #touch {visibility:hidden!important}':undefined});
 const press=(key='KeyE')=>{
   if(!touch || (key!=='KeyE' && key!=='KeyF'))return page.keyboard.press(key);
   return page.locator(key==='KeyE' ? '.touch-actions [data-control="KeyE"]' : '#action-hint button').tap({timeout:8000});
@@ -29,7 +30,7 @@ async function walk(target) {
   await wait(()=>probe.live() && !probe.moving);
   await wait(()=>__atc.player.speed<.05);
 }
-async function saveClip() {
+async function saveClip(name='carry') {
   const b64=await page.evaluate(async()=>{
     const r=probe.rec;
     if(!r || r.state==='inactive')return;
@@ -41,7 +42,7 @@ async function saveClip() {
       reader.readAsDataURL(new Blob(probe.parts,{type:r.mimeType}));
     });
   });
-  if(b64) writeFileSync(join(dir,'carry.webm'),Buffer.from(b64,'base64'));
+  if(b64) writeFileSync(join(dir,name+'.webm'),Buffer.from(b64,'base64'));
 }
 
 try {
@@ -66,7 +67,8 @@ try {
     localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',v:2,preset:'medium',
       season:'summer',weather:'clear',resScale:1,volume:0,mouseLook:false,chatter:false,chatVoice:false}));
     localStorage.setItem('atc-look-free','1-m06-m06');
-    localStorage.setItem('atc-save-free',JSON.stringify({v:3,money:2500,played:130,savedAt:10,pos:{x:92774,z:62109,h:-1.9}}));
+    localStorage.setItem('atc-save-free',JSON.stringify({v:3,money:2500,played:130,savedAt:10,
+      freeCharacter:{name:'Marek',realistic:false},look:'1-m06-m06',pos:{x:92774,z:62109,h:-1.9}}));
     const configure=GPUCanvasContext.prototype.configure;
     GPUCanvasContext.prototype.configure=function(opts) {
       configure.call(this,opts);
@@ -160,6 +162,30 @@ try {
     p.place(92793,62098);
   });
   await wait(()=>probe.live() && probe.frames>16 && __atc.world.ready(__atc.player.pos) && probe.shop(),null,95000);
+  if(process.argv.includes('--cargo')) {
+    const { cargoJourney }=await import('./hunt-cargo-browser.mjs');
+    await cargoJourney({page,wait,press,expect,log,shot,touch,saveClip});
+  } else await journey();
+  assert.deepEqual(run.errors,[]);
+  run.complete=true;
+} catch(error) {
+  run.failure=String(error);
+  if(page && !page.isClosed()) {
+    log('Last state',await page.evaluate(()=>window.probe?.state?.()??document.body.innerText.slice(0,140)).catch(()=>null));
+    if(await page.evaluate(()=>window.probe?.live?.()).catch(()=>false)) {
+      await shot('failed').catch(()=>{});
+      await saveClip().catch(()=>{});
+    }
+  }
+  throw error;
+} finally {
+  await page?.close().catch(()=>{});
+  await browser?.close().catch(()=>{});
+  await server?.close();
+  writeFileSync(join(dir,'journey.json'),JSON.stringify(run,null,2));
+}
+
+async function journey() {
   log('Shot',await page.evaluate(async touch=>{
     const {world,player,footCombat,input,vehicles,parked,fuel,camera}=__atc;
     const {forestAt,clearGround}=await import('/js/wildlife/habitat.js');
@@ -250,7 +276,7 @@ try {
     await walk(await page.evaluate(()=>probe.byCar(-1.65,-.4)));
     await expect('nastoupit');
     await press();await wait(()=>__atc.game.car===probe.car && !__atc.player.doorAnim);
-    if(await page.evaluate(()=>probe.car.ignition==='off'))await press('KeyF');
+    if(await page.evaluate(()=>probe.car.ignition==='off'))await page.keyboard.press('f',{delay:700});
     await wait(()=>probe.car.ignition==='running');
     await page.keyboard.down('KeyW');
     try {await wait(()=>probe.car.x<92757);} finally {await page.keyboard.up('KeyW');}
@@ -298,21 +324,4 @@ try {
     noWeapon:!__atc.footCombat.armed,noCarry:!__atc.player.huntLoad,active:probe.live()}));
   log('Done',end);
   assert.deepEqual(end,{balance:before+payout,removed:true,noWeapon:true,noCarry:true,active:true});
-  assert.deepEqual(run.errors,[]);
-  run.complete=true;
-} catch(error) {
-  run.failure=String(error);
-  if(page && !page.isClosed()) {
-    log('Last state',await page.evaluate(()=>window.probe?.state?.()??document.body.innerText.slice(0,140)).catch(()=>null));
-    if(await page.evaluate(()=>window.probe?.live?.()).catch(()=>false)) {
-      await shot('failed').catch(()=>{});
-      await saveClip().catch(()=>{});
-    }
-  }
-  throw error;
-} finally {
-  await page?.close().catch(()=>{});
-  await browser?.close().catch(()=>{});
-  await server?.close();
-  writeFileSync(join(dir,'journey.json'),JSON.stringify(run,null,2));
 }

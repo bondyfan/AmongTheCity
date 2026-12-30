@@ -7,7 +7,7 @@
 // dozen triangles however full it looks.
 
 import * as THREE from 'three';
-import { lounge, planter, stand } from './showfittings.js';
+import { lounge, loungeCompact, coffeeTable, planter, stand } from './showfittings.js';
 
 const _c = new THREE.Color();
 
@@ -154,6 +154,8 @@ export const FITTINGS = {
     .box(-.63,-.23,1.14,1.4,-.08,-.04,0x232b30),
   stand: () => stand(new Geo()),
   lounge: () => lounge(new Geo()),
+  loungeCompact: () => loungeCompact(new Geo()),
+  coffeeTable: () => coffeeTable(new Geo()),
   planter: () => planter(new Geo()),
   steel: () => new Geo().box(-0.65, 0.65, 0, 0.9, -0.38, 0.38, 0xffffff, { f: FULL, t: FULL }).box(-0.65, 0.65, 1.5, 1.95, -0.38, 0.1, 0xb4b9bd),
 };
@@ -164,5 +166,5 @@ export const FOOT = {
   produce: [0.6, 0.5], bins: [0.65, 0.55], till: null, self: [0.6, 0.26], gate: null, baskets: [0.24, 0.17],
   counter: [0.65, 0.42], kiosk: [0.34, 0.2], menu: null, table4: [0.6, 0.4], chair: null, bench: [0.65, 0.28], bin: [0.35, 0.3], steel: [0.65, 0.38], partition: [0.65, 0.1], tray: null,
   samples: [2.2,.36], desk: [0.65, 0.38], stand: [0.177, 0.14],
-  lounge: [3.3,1], planter: [.26,.26],
+  lounge: [3.3,1], loungeCompact: [1.55,.98], coffeeTable: [.83,.36], planter: [.26,.26],
 };

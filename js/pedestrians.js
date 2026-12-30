@@ -1032,6 +1032,8 @@ export class Pedestrians {
         if (e.r === st.r) continue;
         const [x, z] = e.r.p[e.node];
         if (dist(x - ex, z - ez) > JOIN_R) continue;
+        if (this.terrain?.clearWay?.(e.r) === false) continue;
+        if ((x !== ex || z !== ez) && this.terrain?.clearLink?.(ex, ez, x, z) === false) continue;
         opts.push(e);
       }
     }
@@ -1138,9 +1140,9 @@ export class Pedestrians {
     const i0 = (rnd01(hash32(rs, 1)) * arr.length) | 0;
     for (let n = 0; n < 4 && n < arr.length; n++) {
       const cand = arr[(i0 + n) % arr.length];
-      if (cand._plen >= MIN_PATH) { r = cand; break; }
+      if (cand._plen >= MIN_PATH && this.terrain?.clearWay?.(cand) !== false) { r = cand; break; }
     }
-    if (!r) return;
+    if (!r) { this._dud.set(sk, gen); return; }
 
     const total = r._plen;
     const dir = (hash32(rs, 3) & 1) ? 1 : -1;
@@ -1700,7 +1702,8 @@ export class Pedestrians {
     this.crossers.length = 0;
     this.batches.begin();
     let detailBudget = 4;
-    for (const p of this.peds) {
+    for (let i = 0; i < this.peds.length; i++) {
+      const p = this.peds[i];
       p.outdoorEdit?.restore();
       p.outside = null;
       p.conversing = false;
@@ -1732,8 +1735,9 @@ export class Pedestrians {
         detailBudget--;
       }
       if (!this.dodges?.stepWalker(p,dt,wt) && (!alarm || !stepFright(this,p,dt,wt))) {
-        if (p.free) this._freeStep(p, dt);
-        else this._schedStep(p, dt, wt, contact);
+        const supported = p.free ? this._freeStep(p, dt) : this._schedStep(p, dt, wt, contact);
+        // A newly streamed river can invalidate even the last standing point.
+        if (supported === false) { this._drop(i--); continue; }
       }
       if (p.sch?.flow) this.batches.draw(p,fx,fz,this.view);
     }
@@ -1773,7 +1777,7 @@ export class Pedestrians {
     // standing there is this client's to see: see _depart.
     if (kind === DW.GONE) { this._depart(p, s, ref); return; }
 
-    const prev = p.rush;
+    const prev = p.rush, prevArc = p.rArc;
     let holding = false;
     if (p.calm > 0) {
       // panicking: gain ground on the nominal, in whichever direction takes
@@ -1884,6 +1888,11 @@ export class Pedestrians {
     }
     if (sit || !contact || this.street || p.sidestep) p.passStep = null;
     else giveWay(p, contact, dx, dz, dt, moving);
+    if (this.terrain?.fit?.(p, this._way(p.steps, arc)) === false) {
+      if (!this._lastFooting(p, prevArc)) return false;
+      p.rArc = prevArc; p.rush = prevArc - nomArc;
+      moving = false; sit = 0;
+    }
     // Start the pivot on the last short step. The path, passing side and
     // crossing checks keep the direction of travel until the turn itself.
     const pivot = undisturbed && turnIn < .24 && turnIn >= 0 && !p.sidestep && !p.blend;
@@ -2232,14 +2241,16 @@ export class Pedestrians {
     // and one that pulls away without them (or is not reached in BOARD_WALK_MAX)
     // has been missed: they stop, and walk back to their beat like anybody
     // cut loose.
-    if (p.boardT > BOARD_WALK_MAX || (Math.abs(car.speed) > 1.5 && d > 1.2)) {
+    const v = d > BOARD_RUN_D ? BOARD_RUN : 1.7;
+    const step = Math.min(d, v * dt);
+    const next = {x:p.x + dx / d * step, z:p.z + dz / d * step};
+    if (p.boardT > BOARD_WALK_MAX || (Math.abs(car.speed) > 1.5 && d > 1.2) ||
+        this.terrain?.fit?.(next) === false) {
       p.state = 'walk'; p.boardCar = null;
       p.bx = p.x; p.bz = p.z; p.blend = 1; p.blendK = 0.35;
       return;
     }
-    const v = d > BOARD_RUN_D ? BOARD_RUN : 1.7;
-    const step = Math.min(d, v * dt);
-    p.x += (dx / d) * step; p.z += (dz / d) * step;
+    p.x = next.x; p.z = next.z;
     this._face(p, dx / d, dz / d, dt);
     p.walkT += step * 1.6;
     p.speed = v;
@@ -2249,7 +2260,19 @@ export class Pedestrians {
   }
 
   /** Ground under a pedestrian — 0 while the height map for that tile is absent. */
-  _gy(x, z) { return this.terrain ? this.terrain.heightAt(x, z) : 0; }
+  _gy(x, z, way) { return this.terrain ? this.terrain.heightAt(x, z, way) : 0; }
+
+  _way(steps, arc) {
+    if (!steps?.length) return;
+    let i = steps.length - 1;
+    while (i && arc < steps[i].base) i--;
+    return steps[i].r;
+  }
+
+  _lastFooting(p, arc) {
+    p.x = p.mesh.position.x; p.z = p.mesh.position.z;
+    return this.terrain.fit(p, this._way(p.steps, arc));
+  }
 
   // The same, for a body on its feet, asked only when it has MOVED. The walking
   // surface is the most expensive question in this file (world.footing looks
@@ -2259,10 +2282,12 @@ export class Pedestrians {
   // times a second about the same paving stone. Fifteen centimetres is under a
   // quarter of a stride and well inside the run of a dropped kerb.
   _feet(p) {
+    const way = this._way(p.steps, p.free ? p.fArc : p.rArc);
     const dx = p.x - p.gx, dz = p.z - p.gz;
-    if (dx * dx + dz * dz > (p.cit?.compact ? .64 : .0225) || p.gy === null) {
+    if (dx * dx + dz * dz > (p.cit?.compact ? .64 : .0225) || p.gy === null || p.groundWay !== way) {
       p.gx = p.x; p.gz = p.z;
-      p.gy = this._gy(p.x, p.z);
+      p.groundWay = way;
+      p.gy = this._gy(p.x, p.z, way);
     }
     return p.gy;
   }
@@ -2284,6 +2309,7 @@ export class Pedestrians {
   // this tab's business alone, so it integrates locally along the beat it was
   // walking and is dropped as soon as nobody can see it go.
   _freeStep(p, dt) {
+    const prevArc = p.fArc;
     if (p.calm > 0) p.calm -= dt;
     // SOMEBODY CUT LOOSE STILL LOOKS BEFORE STEPPING OUT. The timeline is what
     // stops a scheduled walker at the kerb, and a free one has none: they
@@ -2332,6 +2358,11 @@ export class Pedestrians {
     if (!hold && !p.blend) this._streetStride(p, p.mesh.position.x - (p.sidestep?.x || 0),
       p.mesh.position.z - (p.sidestep?.z || 0), dt, p.speed);
     if (p.sidestep) stepAside(p, dt, this);
+    if (this.terrain?.fit?.(p, this._way(p.steps, p.fArc)) === false) {
+      if (!this._lastFooting(p, prevArc)) return false;
+      p.fArc = prevArc; p.fDir *= -1;
+      p.pace = p.speed = 0; hold = true;
+    }
     const pivot = !hold && remaining > step && remaining < .13;
     this._face(p, dx, dz, dt, !hold, pivot);
     p.mesh.rotation.y = p.heading;
@@ -2570,6 +2601,7 @@ export class Pedestrians {
       if (this.street?.covers(1,s,_P)) continue;
       if (!this.street && !bus && !(arrival && (plaza ? inSquare(plaza,_P.x,_P.z,9) : onMiru(_P.x,_P.z))) && !this._hidden(_P.x,_P.z,fx,fz)) continue;
       const b = this._attach(s, wt);
+      if (!b) continue;
       if (bus) {
         const hx = -Math.sin(bus.heading), hz = -Math.cos(bus.heading);
         // on by the front door, off by the middle one, as on any town bus
@@ -2590,6 +2622,10 @@ export class Pedestrians {
   // Give a slot a body. Everything visible about the citizen is hashed, so the
   // same slot wears the same jacket on every screen.
   _attach(s, wt) {
+    const a = this._arcAt(s, wt);
+    if (s.flow) groupPose(s.flow, a.arc, a.sign, _P);
+    else this._walkPose(s.steps, a.arc, a.sign, s.lat * this._latK(s.tight, a.arc, a.sign), s.span, _P, s.bay);
+    if (this.terrain?.fit?.(_P, this._way(s.steps, a.arc)) === false) return null;
     // makeCitizen() picks jacket/trousers/skin/hair with Math.random and takes
     // no seed. Rather than fork its wardrobe into this file — two palettes for
     // one city is exactly the kind of drift that makes a co-op world look
@@ -2637,9 +2673,6 @@ export class Pedestrians {
     c.group.scale.setScalar(PLAYER_SCALE);
     if (!c.compact) this.scene.add(c.group);
 
-    const a = this._arcAt(s, wt);
-    if (s.flow) groupPose(s.flow, a.arc, a.sign, _P);
-    else this._walkPose(s.steps, a.arc, a.sign, s.lat * this._latK(s.tight, a.arc, a.sign), s.span, _P, s.bay);
     const p = this._walker(s, wt, c, arch, prop, a, _P);
     s.body = p;
     p.hp=this.sharedHealth?.(s)??p.hp;
@@ -2669,7 +2702,7 @@ export class Pedestrians {
       const dx = -Math.sin(p.heading+turn), dz = -Math.cos(p.heading+turn);
       for (let d=.5; d<=18; d+=.5) {
         const q = {x:p.x+d*dx, z:p.z+d*dz};
-        if (this.world?.collide?.(q,.32,band) || Math.abs(this._gy(q.x,q.z)-y)>.6) break;
+        if (this.terrain?.blocked?.(q.x,q.z) || this.world?.collide?.(q,.32,band) || Math.abs(this._gy(q.x,q.z)-y)>.6) break;
         if (d>len) { len=d; end=[q.x,q.z]; }
       }
       if (len>=12) break;
@@ -2723,7 +2756,7 @@ export class Pedestrians {
       pose: 0, rArc: a.arc, stepT: 0, sitDrop: Math.max(0, hipY - SEAT_Y - (c.human ? .145 : .1)),
       boardCar: null, boardT: 0, boardDone: false, checkT: 0, blendK: 0.8,
       lateS: null, lateT0: 0,           // the schedule whose bus is late, and since when (_depart)
-      gx: 1e9, gz: 1e9, gy: null,       // where the ground was last asked, and its answer (_feet)
+      gx: 1e9, gz: 1e9, gy: null, groundWay: null,
       // Face the right way and stand at the right point of the stride from the
       // first frame: _face() eases the turn, which would otherwise be a body
       // pirouetting into position the moment it arrives.
@@ -2748,7 +2781,8 @@ export class Pedestrians {
       // costs every body a hidden-class transition to save eight bytes.
       heldArc: 0, cause: null,
     };
-    c.group.position.set(p.x, this._feet(p), p.z);
+    const ground = this._feet(p);
+    c.group.position.set(p.x, ground, p.z);
     c.group.rotation.y = p.heading;
     this.peds.push(p);
     return p;

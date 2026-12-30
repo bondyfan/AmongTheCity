@@ -28,6 +28,7 @@ export const vehicleContacts=/* glsl */ `
 export function trackDisplays(rec,cars) {
   const contacts=rec.fx?.mats?.floorMat?.userData.contacts;
   if (!contacts) return;
+  while (contacts.length<cars.length) contacts.push(new THREE.Vector4());
   const {site}=rec;
   for (let i=0;i<contacts.length;i++) {
     const car=cars[i]?.car;

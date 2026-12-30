@@ -122,6 +122,8 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   mesh.bind(skeleton, new THREE.Matrix4());
   const collar = streetCollar(av, mesh.streetClothes, skeleton);
   if (collar) mesh.add(collar);
+  const coldOutfit=mesh.streetClothes?.winter;
+  let wrap=null;
   mesh.scale.setScalar(s);
   mesh.castShadow = true;
   mesh.renderOrder = 1;
@@ -137,7 +139,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const headS = socket();                        // what is worn on the head follows the drawn skull (js/heist-mask.js)
 
   const automatic = look.uid == null && !calm && !look.indoors && look.role !== 'police';
-  const winter = clothes.hat || automatic ? winterWear(H,seed,clothes.hat?.color) : null;
+  const winter = clothes.hat || (automatic && (!coldOutfit || coldOutfit.hat)) ? winterWear(H,seed,clothes.hat?.color) : null;
   const scarf = clothes.scarf && makeScarf(av,skeleton,clothes,s);
   if (scarf) group.add(scarf);
   if (winter) headS.add(winter);
@@ -200,6 +202,14 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const resolve = (frame, scene, camera, seated) => {
     if (st.frame === frame) return;
     st.frame = frame;
+    if (coldOutfit) {
+      if (climate.bare && !wrap && !st.far) {
+        wrap=streetCollar(av,coldOutfit,skeleton,true);
+        mesh.add(wrap);
+      }
+      if (wrap) wrap.visible=climate.bare;
+      if (collar) collar.visible=!climate.bare && !mesh.streetClothes.activewear;
+    }
     if (av.selectDetail && wantSharp && !st.far && camera) {
       const distance2 = dist2(mesh, camera);
       claim(near || distance2 < (sharp ? 20*20 : 16*16));
@@ -243,7 +253,10 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     }
     const resting = !self && st.kind==='sit' && st.bench && d2 < radius*radius;
     // An upper-body street gesture leaves the gait and its foot locks intact.
-    const canPlant = d2 < radius*radius && st.poseV < 3.9 &&
+    // The street probe sees the tarmac below a bus. During a crossing the
+    // step animation owns foot height, then the moving deck carries the feet.
+    const onDeck = self ? player.transitRide : group.userData.transitDeck;
+    const canPlant = !onDeck && d2 < radius*radius && st.poseV < 3.9 &&
       (R.canFar() || (!st.actOn && !st.airWeight && host.peds?.reactions?.upper.has(st))) &&
       (R.key === 'idle' || R.key === 'move' || R.key === 'talk') &&
       (!self || (player.grounded && !player.jumped && !(player.landT >= 0) && !player.bike &&
@@ -452,6 +465,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (tailored) tailored.dispose();
     if (scarf) scarf.geometry.dispose();
     if (collar) collar.geometry.dispose();
+    if (wrap) wrap.geometry.dispose();
     skeleton.dispose();
     farB?.dispose();
     body.clear(); group.clear();

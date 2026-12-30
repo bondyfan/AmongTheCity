@@ -187,6 +187,21 @@ export class MusicClubs {
     const manual=T.MathUtils.smoothstep(Math.abs(pitch-.26),.05,.48);
     return pitch+k*(facing*.54-.075)*(1-manual);
   }
+  // The street camera returns as soon as the feet cross the threshold.
+  // Its full boom would still be behind the sign and the upstairs facade.
+  clipEntrance(x,y,z,eye) {
+    if(this.near?.p!==BAR || Math.abs(y-this.near.base-BAR.drop-1.5)>1.8) return false;
+    const p=BAR.local(x,z);
+    if(p.v>0 || p.v< -10) return false;
+    const q=BAR.local(eye.x,eye.z);
+    if(q.v<=-1.45 || q.v<=p.v) return false;
+    const t=Math.max(.025,(-1.45-p.v)/(q.v-p.v));
+    if(Math.abs(p.u+(q.u-p.u)*t)>2.1) return false;
+    eye.x=x+(eye.x-x)*t;
+    eye.y=y+(eye.y-y)*t;
+    eye.z=z+(eye.z-z)*t;
+    return Math.hypot(eye.x-x,eye.z-z)<.88;
+  }
   // null means the ordinary street solver still owns this point. In the
   // cellar do not consult objects, props or neighbouring buildings above.
   collide(pos,r,opts) {

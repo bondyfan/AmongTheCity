@@ -10,8 +10,8 @@ const { chromium } = await import(PLAYWRIGHT_MODULE || 'playwright-core');
 const touch = scenario === 'mobile';
 const hg = ['hg','morph','frank'].includes(scenario);
 const newGuest = scenario === 'guest' || hg;
-const old = {v:3,money:77777,played:5200,savedAt:10,pos:{x:-95668,z:-6192,h:1},look:'1-f01-f01'};
-const welcome = {...old,money:5432,played:1871,pos:{x:50,z:-132,h:.6},look:'1-m01-m01',
+const old = {v:3,...(scenario!=='roster' && {freeCharacter:{name:'Jiří Vlk'}}),money:77777,played:5200,savedAt:10,pos:{x:-95668,z:-6192,h:1},look:'1-f01-f01'};
+const welcome = {...old,...(scenario!=='roster' && {freeCharacter:{name:'Eva Nová'}}),money:5432,played:1871,pos:{x:50,z:-132,h:.6},look:'1-m01-m01',
   welcome:{v:1,revision:'sample',phase:'life'}};
 const user = {uid:'synthetic-local',character:{name:'Test',look:'1-m01-m01',version:1},
   saves:{'atc-save-free':{revision:'old-save',state:old}}};
@@ -30,9 +30,8 @@ async function savedProfile(label, played, money) {
   assert.equal(await page.locator('.fp-fields, .fp-field, [data-field]').count(),0);
   assert.equal(await button('Použít vzhled z účtu').count(),0);
   assert.equal(await button('Použít původní vzhled').count(),0);
-  const stats = await page.locator('.fp-stats dd').allTextContents();
-  assert.equal(stats[0],played);
-  assert.equal(stats[1].replace(/\s/g,''),money+'Kč');
+  const stats = await button(label).locator('small').innerText();
+  assert.equal(stats.replace(/\s/g,''),(money+'Kč·'+played).replace(/\s/g,''));
   assert.equal(await button('Pokračovat, kde jsem skončil').count(),1);
 }
 async function active(selector) {
@@ -65,6 +64,106 @@ async function open() {
   assert.ok(await page.evaluate(()=>!window.__atc && !document.querySelector('#game canvas')));
   const box = await page.locator('.fp-go').boundingBox();
   assert.ok(box && box.y+box.height<=page.viewportSize().height);
+}
+async function enterName() {
+  const name=page.locator('.fp-name input');
+  await name.fill('Řehoř Čáp');
+  await click('Vybrat vzhled');
+  await page.locator('.fp-fields').waitFor();
+}
+async function roster() {
+  await open();
+  assert.equal(await page.locator('.fp h2').innerText(),'Moje postavy');
+  assert.equal(await page.locator('.fp-profile').count(),2);
+  assert.equal(await page.locator('.fp-fields').count(),0);
+  const name=page.locator('.fp-name input');
+  const before=await saves();
+  for (const bad of ['   ','<i>Adam</i>']) {
+    await name.fill(bad);
+    await click('Uložit jméno');
+    assert.equal(await name.getAttribute('aria-invalid'),'true');
+    assert.deepEqual(await saves(),before);
+  }
+  await name.fill('Eva Nová');
+  await click('Uložit jméno');
+  await savedProfile('Eva Nová','31 min',5432);
+  await click('Bez jména');
+  await name.fill('Jiří Vlk');
+  await click('Uložit jméno');
+  await savedProfile('Jiří Vlk','1 h 26 min',3001);
+  const named=await saves();
+  for(const key of ['atc-save-free','atc-save-free-welcome']) {
+    const a=JSON.parse(before[key]),b=JSON.parse(named[key]);
+    for (const field of ['money','pos','played','look']) assert.deepEqual(b[field],a[field]);
+  }
+  await click('Nová postava');
+  assert.equal(await name.inputValue(),'');
+  await click('Vybrat vzhled');
+  assert.equal(await name.getAttribute('aria-invalid'),'true');
+  await enterName();
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await saves(),named);
+  await open();
+  await click('Nová postava');
+  await enterName();
+  await click('Zpět');
+  await click('Zpět');
+  assert.deepEqual(await saves(),named);
+  await click('Nová postava');
+  await enterName();
+  await click('Žena');
+  await click('Gwen');
+  await click('Další');
+  await page.locator('[data-face="13"]').waitFor({timeout:60000});
+  await click('Další');
+  await page.locator('[data-body-field]').first().waitFor();
+  await active('.fp-stage canvas');
+  await click('Začít v Pardubicích');
+  await page.waitForFunction(()=>window.__atc?.graphicsApi==='webgpu' && __atc.game.mode==='play' &&
+    !document.getElementById('enter-overlay'),null,{timeout:180000});
+  await active('#atc-webgpu');
+  if (await page.locator('.welcome-film').count()) await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>__atc.career.debug.store.peek().state.pos,null,{timeout:60000});
+  const data=await page.evaluate(()=>({key:__atc.career.debug.store.key,save:__atc.career.debug.store.peek().state,
+    accountName:localStorage.getItem('atc-name')}));
+  assert.match(data.key,/^atc-save-free-p-[a-f0-9]{32}$/);
+  assert.equal(data.accountName,null);
+  assert.equal(data.save.freeCharacter.name,'Řehoř Čáp');
+  assert.equal(data.save.money,2500);
+  assert.equal(data.save.look,'1-hg_gwen-hg_gwen');
+  assert.equal(data.save.welcome.phase,'explore');
+  assert.ok(Math.hypot(data.save.pos.x-25,data.save.pos.z+122)<6);
+  log('named legacy characters, cancelled draft, third character and handover',data.save.freeCharacter);
+  const after=await saves();
+  for (const key of Object.keys(named)) assert.equal(after[key],named[key]);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator('.atc-welcome:enabled').waitFor({timeout:90000});
+  await open();
+  assert.equal(await page.locator('.fp-profile').count(),3);
+  for (const [label,body] of [['Jiří Vlk','f01'],['Eva Nová','m01'],['Řehoř Čáp','hg_gwen']]) {
+    await click(label);
+    await page.waitForFunction(id=>document.querySelector('.fp-stage canvas')?.dataset.body===id,body);
+    await active('.fp-stage canvas');
+    assert.equal(await button(label).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.fp-fields').count(),0);
+    assert.equal(await button('Pokračovat, kde jsem skončil').count(),1);
+  }
+  for(const [width,height] of [[1280,760],[390,844],[844,390]]) {
+    await page.setViewportSize({width,height});
+    await page.waitForTimeout(300);
+    await active('.fp-stage canvas');
+    assert.ok(await page.locator('.fp-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    for (const selector of ['.fp-go','.fp-new']) {
+      const box=await page.locator(selector).boundingBox();
+      assert.ok(box && box.y+box.height<=height && box.x+box.width<=width);
+    }
+    await shot('roster-'+width);
+  }
+  await page.setViewportSize({width:1280,height:760});
+  await page.mouse.click(4,4);
+  assert.equal(await page.locator('.fp').count(),0);
+  assert.deepEqual(await saves(),after);
+  log('all three portraits, reload, desktop and both mobile orientations');
 }
 try {
   await mkdir(dir,{recursive:true});
@@ -103,6 +202,7 @@ try {
   await page.addInitScript(({scenario,old,welcome})=>{
     for(const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,
       JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:0,v:2}));
+    if (localStorage.getItem('atc-save')) return;
     localStorage.setItem('atc-save',JSON.stringify(old));
     localStorage.setItem('atc-start','praha');
     if (!['guest','hg','morph','frank','failure'].includes(scenario)) {
@@ -133,7 +233,9 @@ try {
     assert.deepEqual(choice,{id:null,resume:true,realistic:true});
     log('server destination dialog only, no connection',choice);
   }
-  if (scenario==='failure') {
+  if (scenario==='roster') {
+    await roster();
+  } else if (scenario==='failure') {
     await click('Hrát zdarma');
     await button('Zkusit znovu').waitFor();
     failPeople=false;
@@ -150,6 +252,10 @@ try {
     log('account switch cancels draft');
   } else {
     await open();
+    if (newGuest) {
+      await click('Nová postava');
+      await enterName();
+    }
     if (hg) {
       const frank = scenario==='frank';
       await click(frank ? 'Muž' : 'Žena');
@@ -173,18 +279,19 @@ try {
       await shot('guest-editor');
     } else if (scenario==='selection') {
       assert.equal(await page.locator('.fp .atc-pn-sub').textContent(),'Přihlášený hráč');
-      await savedProfile('Moje postava','31 min',5432);
+      await savedProfile('Eva Nová','31 min',5432);
       await shot('saved-profile');
       await click('Nová postava');
       await button('Zkusit znovu').waitFor();
-      assert.equal(await page.locator('.fp-fields,.fp-stage canvas').count(),0);
+      assert.equal(await page.locator('.fp-fields').count(),0);
       assert.equal(await button('Začít v Pardubicích').count(),0);
-      await click('Moje postava');
-      await savedProfile('Moje postava','31 min',5432);
+      await click('Zpět');
+      await savedProfile('Eva Nová','31 min',5432);
       await click('Nová postava');
       assert.deepEqual(await saves(),before);
       failHG = false;
       await click('Zkusit znovu');
+      await enterName();
       await page.waitForFunction(()=>document.querySelector('.fp-stage canvas')?.dataset.body?.startsWith('hg_'),null,{timeout:65000});
       await active('.fp-stage canvas');
       for (const name of ['Hotové postavy','Původní modely','Účes dál','Použít vzhled z účtu','Použít původní vzhled']) {
@@ -201,26 +308,27 @@ try {
       await active('.fp-stage canvas');
       await shot('new-profile');
       await click('Zpět');
-      await click('Moje postava');
-      await savedProfile('Moje postava','31 min',5432);
-      await click('Nová postava');
+      await click('Zpět');
+      assert.equal(await page.locator('.fp-name input').inputValue(),'Řehoř Čáp');
+      await click('Vybrat vzhled');
       assert.equal(await button('Žena').getAttribute('aria-pressed'),'true');
       assert.equal(await button('Gwen').getAttribute('aria-pressed'),'true');
       await click('Další');
       assert.equal(await page.locator('[data-face="13"]').inputValue(),'3');
       await click('Zpět');
-      await click('Moje postava');
-      await savedProfile('Moje postava','31 min',5432);
+      await click('Zpět');
+      await click('Zpět');
+      await savedProfile('Eva Nová','31 min',5432);
       log('missing HG retry, HG-only draft, old profile read-only and draft restored');
     } else if (scenario==='restart') {
-      await click('Moje postava');
-      await savedProfile('Moje postava','31 min',5432);
+      await click('Eva Nová');
+      await savedProfile('Eva Nová','31 min',5432);
       await click('Začít znovu v Pardubicích');
       await active('.fp-stage canvas');
       await shot('restart-confirm');
     } else {
-      await click('Původní postava');
-      await savedProfile('Původní postava','1 h 26 min',scenario==='profile'?77777:3001);
+      await click('Jiří Vlk');
+      await savedProfile('Jiří Vlk','1 h 26 min',scenario==='profile'?77777:3001);
       await page.waitForTimeout(550);
       await active('.fp-stage canvas');
       await shot(scenario+'-resume');
@@ -258,7 +366,7 @@ try {
         assert.deepEqual(await saves(),before);
         log('inside drag, pointer cancellation, mismatched pointers, outside click, escape');
         await open();
-        await click('Původní postava');
+        await click('Jiří Vlk');
       }
     }
     if (newGuest) {
@@ -314,7 +422,8 @@ try {
     const after = await saves();
     assert.equal(after['atc-save'],before['atc-save']);
     if (newGuest) {
-      assert.ok(state.welcome);
+      assert.equal(state.opening,'start');
+      assert.ok(Object.keys(after).some(k=>/^atc-save-free-p-[a-f0-9]{32}$/.test(k)));
       if (hg) {
         if (scenario==='frank') {
           assert.equal(state.look,'4-frank');

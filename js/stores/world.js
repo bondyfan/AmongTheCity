@@ -1,4 +1,3 @@
-import { withTrunkFinds } from '../hunting/trunk-finds.js';
 // ---- stores/world.js: the chain stores round the player, alive ----
 // Main thread. The chunk mesh draws a store's shell at every distance
 // (js/stores/build.js). This is everything that only exists near the player:
@@ -23,22 +22,34 @@ import { groundFor } from '../terrain.js';
 import { siteOf, inRing, apronOf, apronY } from './site.js';
 import { buildShellFx, fxNight, ceilAt } from './shellfx.js';
 import { buildFixtures, pushOut } from './fixtures.js';
+import { storeCandidate } from './landmark.js';
+import { hobbyLayout } from './hobby/layout.js';
+import { hobbyFixtures } from './hobby/fixtures.js';
+import { HobbyShop } from './hobby/shop.js';
+import { fuelLayout } from './fuel/layout.js';
+import { fuelFixtures } from './fuel/fixtures.js';
+import { FuelShop } from './fuel/shop.js';
 import { marketLayout } from './layout.js';
 import { MarketShop, carrierMesh } from './shopping.js';
 import { positionCarrier, readStorePose } from './peers.js';
 import { Cart, Bag, Order } from './cart.js';
 import { StorePanel } from './panels.js';
+import { withTrunkFinds } from '../hunting/trunk-finds.js';
+import { withCargoKits, recoverKits } from '../hunting/cargo-kits.js';
 import { isOpen, hoursText } from './chains.js';
 import { embeddedRoom, embeddedSite } from './mcdonalds/embedded.js';
 import { tenantPanel } from './tenant.js';
 import { buildLotPaint } from './lotpaint.js';
 import { watchDisplay } from './showlayout.js';
 import { dealerFocus } from './showlight.js';
+import { terraceCollision } from './showterrace.js';
 
 const SEE = 380, NEAR = 130, SCAN_DT = 0.5;
 
 /** The kinds of interior, by chain kind: how it is laid out and who runs it for the player. */
 const INTERIORS = { market: { layout: marketLayout, Shop: MarketShop }, hyper: { layout: marketLayout, Shop: MarketShop } };
+INTERIORS.hobby = { layout: hobbyLayout, fixtures: hobbyFixtures, Shop: HobbyShop };
+INTERIORS.fuel = { layout: fuelLayout, fixtures: fuelFixtures, Shop: FuelShop };
 /** Register another kind (js/stores/eating.js does, for the restaurants). */
 export function registerInterior(kind, def) { INTERIORS[kind] = def; }
 const _crowds = [];
@@ -63,7 +74,9 @@ export class StoreWorld {
     this.list = [];                        // the same, as an array (hot paths)
     this.enabled = true;
     this.cart = new Cart();
-    this.bag = new Bag(withTrunkFinds(deps.storage), deps.bagKey);
+    this.bag = new Bag(withCargoKits(withTrunkFinds(deps.storage)), deps.bagKey);
+    this.bag.payEquipment = deps.payEquipment;
+    recoverKits(this.bag);
     this.order = new Order();
     this.panel = new StorePanel();
     this.carry = null;                     // the trolley or basket the player has, as a mesh
@@ -129,17 +142,32 @@ export class StoreWorld {
     const idx = this.world.city.chunkIndex, terrain = this.world.terrain;
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), cr = Math.ceil(SEE / CHUNK);
     const seen = new Set();
+    let built = false;
     if (this.enabled) for (let dx = -cr; dx <= cr; dx++) for (let dz = -cr; dz <= cr; dz++) {
       const key = (cx + dx) + ',' + (cz + dz), cell = idx.get(key);
       // only where the chunk's buildings stand (a far ring of bare ground has no shell to glaze)
       if (!cell?.buildings || !this.world.built.get(key) || this.world._detail?.get(key) === 'ground') continue;
       for (const f of cell.buildings) {
-        if (f._home !== key || !f.n || f._lm === '') continue;
+        if (f._home !== key || !storeCandidate(f) || f._lm === '') continue;
         const l = landmarkOf(f);
         if (!l?.store) continue;
         let rec = this.recs.get(f._id);
         // a store stood on ground that has since turned out to be elsewhere is stood again
-        if (rec && Math.abs(rec.base - groundFor(f, terrain)) > 0.05) { this._drop(rec); rec = null; }
+        if (rec && Math.abs(rec.base - groundFor(f, terrain)) > 0.05) {
+          if (!terrain.ready(...f.o[0])) continue;
+          // Streaming terrain can settle during a visit. Keep the sliding door
+          // and unpaid reservation at the same store, never across visits.
+          const visit = (rec.chain.kind === 'fuel' || rec.chain.kind === 'hobby') && rec.full && rec === this.here;
+          const order = visit && rec.full.shop.order, door = rec.doorK;
+          this._drop(rec);
+          rec = this._make(f, l.chain, cell);
+          if (visit) {
+            rec.fx.setDoor(rec.doorK = door);
+            this._furnish(rec);
+            rec.full.shop.order = order;
+            built = true;
+          }
+        }
         if (!rec) {
           if (!terrain.ready(f.o[0][0], f.o[0][1])) continue;
           rec = this._make(f, l.chain, cell);
@@ -152,7 +180,6 @@ export class StoreWorld {
       if (!rec.embedded && !seen.has(rec.f._id) && (rec.dist > SEE + 60 || !this.enabled)) this._drop(rec);
     }
     // the fittings of whatever is near, one store a scan (a build is a few milliseconds)
-    let built = false;
     for (const rec of this.list) {
       if (rec.full && rec.dist > NEAR + 40) this._strip(rec);
       else if (!rec.full && !built && rec.dist < NEAR) { this._furnish(rec); built = true; }
@@ -161,10 +188,12 @@ export class StoreWorld {
   }
   _make(f, chain, cell) {
     const site = siteOf(f, chain, cell), base = groundFor(f, this.world.terrain);
+    if (chain.id === 'albert') chain = site.chain;
     const fx = buildShellFx(site, base);
     this.scene.add(fx.group);
     // the bays of its car park, as the parked cars stand in them
-    const paint = chain.kind === 'showroom' ? null : buildLotPaint(f, (x, z) => this.world.heightAt(x, z));
+    const paint = chain.kind === 'showroom' || chain.kind === 'fuel' ? null : buildLotPaint(f,
+      chain.id === 'lidl' && site.spots.totem?.road ? (x,z) => this.world.surfaceY(x,z).y : (x,z) => this.world.heightAt(x,z));
     if (paint) this.scene.add(paint);
     const rec = { f, chain, site, base, key: site.key, bb: bbOf(f.o), fx, paint, full: null, doorK: 0, dist: 0,
       doorX: site.door.x, doorZ: site.door.z };
@@ -256,6 +285,9 @@ export class StoreWorld {
       if (dealer && rec.full && rec.dist < 40 && (!dealerNear || rec.dist < dealerNear.dist)) dealerNear = rec;
       const walkRange = dealer ? 14 : 4.2;
       let want = open && ((env.onFoot && dd < walkRange) || (dealer && env.car && dd < 14)) ? 1 : 0;
+      // Never lock a shopper in if closing time passes during the visit.
+      if (!open && (rec.chain.kind === 'hobby' || rec.chain.id === 'billa' || rec.chain.id === 'lidl') && env.onFoot && dd < walkRange &&
+          (inRing(rec.f.o, px, pz) || (rec.doorK > .5 && dd < 1))) want = 1;
       if (!want && open && this.peers?.size) for (const r of this.peers.values()) {
         if (Math.abs(r.y-rec.base)>5) continue;
         const range = r.state?.veh ? (dealer && r.state.veh.k==='car' ? 14 : 0) : walkRange;
@@ -372,6 +404,9 @@ export class StoreWorld {
   /** The fittings and a shut door, as things a walker cannot pass (city.collide). */
   collide(pos, radius, opts) {
     let pushed = false;
+    if (this.sales?.lots?.size) for (const {terrace} of this.sales.lots.values()) {
+      if (terrace && terraceCollision(terrace,pos,radius,opts?.aboveY ?? opts?.y)) pushed=true;
+    }
     for (const rec of this.list) {
       const b = rec.bb;
       if (pos.x < b.minX - 2 || pos.x > b.maxX + 2 || pos.z < b.minZ - 2 || pos.z > b.maxZ + 2) continue;

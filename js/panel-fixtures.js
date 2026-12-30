@@ -120,20 +120,24 @@ export function fixtures(house) {
       solid.push(bracket);
       continue;
     }
-    const lens = make(u, y - 0.126, v, w, 0.102, d, room ? 0xffe6bc : 0xfffbe9, 0, 'diffuser');
+    const decor = house.m?.homeDecor, flat = decor?.unit;
+    const off = room && flat && decor.fi === house.fi && !decor.brightness &&
+      u >= flat.u0 && u <= flat.u1 && v >= flat.v0 && v <= flat.v1;
+    const lens = make(u, y - 0.126, v, w, 0.102, d, off ? 0xaaa79f : room ? 0xffe6bc : 0xfffbe9,
+      0, off ? 'paint' : 'diffuser');
     if (house.detail) {
       for (const s of [-1, 1]) {
         make(u + s * (w / 2 + .009), y - .127, v, .031, .105, d + .012, 0xd8d4c7, 0, 'plastic');
         if (!room) make(u, y - .169, v + s * d / 2, w, .021, .016, steel, 0, 'brushed');
       }
       const hall = !room && Math.abs(v - p.block.middle) < .1;
-      if (hall || room) make(u, house.floor.y + .019, v, room ? 2.3 : 3.65, .002,
+      if (!off && (hall || room)) make(u, house.floor.y + .019, v, room ? 2.3 : 3.65, .002,
         room ? 2.25 : p.block.front - p.block.hall - .16, 0xffd49d, 0, 'bounce');
-      make(u, y - .009, v, w + .83, .003, d + .61, 0xffe5b3, 0, 'bounce');
+      if (!off) make(u, y - .009, v, w + .83, .003, d + .61, 0xffe5b3, 0, 'bounce');
     }
     lens.target = { kind: 'light', d: l };
     solid.push(lens);
-    lights.push(lens);
+    if (!off) lights.push(lens);
   }
   // Moving lift cars have real floors. The landing doors stay shut unless
   // a car is aligned with this exact opening.

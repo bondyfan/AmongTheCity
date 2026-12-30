@@ -1,5 +1,3 @@
-import { lidlRoom } from './lidl/room.js';
-import { lidlModule } from './lidl/stock.js';
 // ---- stores/fixtures.js: a store's fittings as a handful of draw calls ----
 // Main thread only. Takes the layout (js/stores/layout.js or eatlayout.js) and
 // stands it in the store's own group: one InstancedMesh per kind of fitting,
@@ -14,6 +12,12 @@ import { goodsTexture, cellOf, CELLS } from './goodstex.js';
 import { restaurant } from './mcdonalds/restaurant.js';
 import { litMaterial, ceilAt } from './shellfx.js';
 import { showBoards } from './showboards.js';
+import { albertRoom } from './albert/room.js';
+import { albertFixture } from './albert/shelves.js';
+import { lidlRoom } from './lidl/room.js';
+import { lidlModule } from './lidl/stock.js';
+import { billaRoom } from './billa/room.js';
+import { billaShelf } from './billa/stock.js';
 import { DEPT_NAME } from './catalog.js';
 
 let _mat = null;
@@ -77,6 +81,8 @@ export function buildFixtures(site, layout, group, lighting) {
   const { r } = layout.room, fl = site.floor + 0.03;
   const byType = new Map();
   const lidl = site.chain.id === 'lidl' && layout.kind === 'market' && !!lighting;
+  const albert = site.chain.id === 'albert' && layout.kind === 'market' && !!lighting;
+  const billa = site.chain.id === 'billa' && layout.kind === 'market' && !!lighting;
   const colliders = [], shotBoxes=[];
   const put = (t, u, v, yaw, look, scaleX = 1) => {
     let a = byType.get(t);
@@ -84,7 +90,7 @@ export function buildFixtures(site, layout, group, lighting) {
     a.push({ u, v, yaw, look, scaleX });
   };
   for (const f of layout.fixtures) {
-
+    if (billa && f.t === 'gate') continue;
     if (lidl && f.t === 'gate') continue;
     const geoT = f.t === 'bakery' ? 'wallshelf' : f.t;
     if (!FITTINGS[geoT]) continue;
@@ -95,8 +101,7 @@ export function buildFixtures(site, layout, group, lighting) {
     if (f.along === 'a') yaw = f.face !== undefined ? (f.face > 0 ? Math.PI / 2 : -Math.PI / 2) : (f.b > W / 2 ? -Math.PI / 2 : Math.PI / 2);
     else yaw = f.face !== undefined ? (f.face > 0 ? Math.PI : 0) : (f.a > D / 2 ? 0 : Math.PI);
     if (f.t === 'gondola' || f.t === 'rack' || f.t === 'freezer' || f.t === 'bins' || f.t === 'till') yaw = f.along === 'a' ? Math.PI / 2 : 0;
-
-    if (f.t === 'produce') yaw = (f.b > layout.lane.c ? 1 : -1) * (lidl ? -1 : 1) * Math.PI / 2;
+    if (f.t === 'produce') yaw = (f.b > layout.lane.c ? 1 : -1) * (billa || lidl || albert ? -1 : 1) * Math.PI / 2;
     if (f.t === 'self') yaw = f.face > 0 ? Math.PI / 2 : -Math.PI / 2;
     if (f.yaw !== undefined) yaw = f.yaw;
     const single = f.t === 'till' || f.t === 'self' || f.t === 'baskets' || f.single;
@@ -128,7 +133,7 @@ export function buildFixtures(site, layout, group, lighting) {
   const mat = lighting ? lighting.fixture(fixtureMaterial()) : fixtureMaterial(), made = [];
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
   for (const [t, list] of byType) {
-    const geo = (lidl ? lidlModule(t) : null) ?? geoOf(t).clone();
+    const geo = (albert ? albertFixture(t) : lidl ? lidlModule(t) : billa && t === 'gondola' ? billaShelf() : null) ?? geoOf(t).clone();
     const mesh = new THREE.InstancedMesh(geo, mat, list.length);
     const cells = new Float32Array(list.length * 2);
     list.forEach((it, i) => {
@@ -158,10 +163,12 @@ export function buildFixtures(site, layout, group, lighting) {
 
   // The recessed strip pattern is part of the shared ceiling material.
   const boards = lidl ? lidlRoom(site,layout,group,lighting,colliders,ceilAt(site,0)-site.floor-.04)
+    : albert ? albertRoom(site,layout,group,lighting,ceilAt(site,0)-site.floor-.04)
+    : billa ? billaRoom(site, layout, group, lighting, colliders, ceilAt(site,0) - site.floor - .04)
     : layout.kind === 'market' ? deptBoards(site, layout, group)
     : layout.kind === 'showroom' ? showBoards(site,layout,group) : null;
   return {
-    colliders, shotBoxes,
+    colliders, shotBoxes, updateCard: boards?.updateCard,
     dispose() {
       for (const m of made) { m.removeFromParent(); m.geometry.dispose(); m.dispose(); }
       if (lighting) mat.dispose();

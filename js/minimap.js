@@ -38,6 +38,7 @@ import { sliceAhead, blendStart, visibleCount } from './routeahead.js';
 import { strokeRoute, drawTurnArrow } from './maproute.js';
 import { drawRadar } from './race/radar.js';
 import { drawPolice } from './minimap-police.js';
+import { drawCircuit } from './test-drive/map.js';
 import {
   drawCars, drawMarks, drawPeers, drawWaypoint, drawPlayerArrow, drawRim, toDisc, WP_COLOR,
 } from './minimapchrome.js';
@@ -206,6 +207,8 @@ export class Minimap {
     g.clip();
     // ---- street names, traffic; then marks, friends, the flag, you ----
     this.labels.scan(px, pz, viewR);
+    this.trial = opts?.playerCar?.testDrive==='loan';
+    drawCircuit(g,T,this.trial);
     this.labels.draw(g, T, R, this._sfont, this._sfs, this._arrow * 1.3, true);
     drawCars(g, T, R, cars, px, pz, Math.max(3, 2.3 * dpr), opts?.patrols);
     drawPolice(g, T, R, opts, dpr);
@@ -274,6 +277,7 @@ export class Minimap {
     g.fillStyle = '#171d25';
     g.fillRect(0, 0, w, h);
     this.win.drawInto(g, T.ox, T.oz, rot, T.k, T.cx, T.cy);
+    drawCircuit(g,T,this.trial);
     if (this.waypoint) {
       this._drawRoute(g, T, Math.hypot(T.cx, T.cy) / T.k);
       const pin = toDisc(T, this.waypoint.x - T.ox, this.waypoint.z - T.oz, this._pin);

@@ -4,7 +4,7 @@
 //   Cart   the goods picked off the shelves and not yet paid for. How many fit
 //          depends on what they are carried in: three in the hands, a basket's
 //          worth, a trolley's worth. Paying empties it into the bag.
-//   Bag    what has been bought and not yet eaten. It is the player's own and
+//   Bag    food, drink and equipment. It is the player's own and
 //          is kept in the browser beside the save; eating from it heals and
 //          fills through js/vitals.js, exactly as a meal at a counter does.
 //
@@ -42,28 +42,52 @@ export class Cart {
 }
 
 const KEY = 'atc-bag';
+const MAX_STACK = 99;
 export class Bag {
   /** `store` is a Storage (localStorage) or anything with getItem/setItem; null keeps it in memory. */
   constructor(store = null, key = KEY) {
     this.key = key;
     this.store = store; this.items = new Map();
+    // Keep pantry counts separate from usable goods. Both sides of a
+    // transfer go through the same save, including character checkpoints.
+    this.pantry = new Map();
     try {
       const raw = JSON.parse(store?.getItem(this.key) ?? '{}');
-      for (const [id, n] of Object.entries(raw)) if (goodById(id) && n > 0) this.items.set(id, Math.min(99, n | 0));
+      for (const [id, n] of Object.entries(raw)) {
+        if (!Number.isInteger(n) || n <= 0) continue;
+        if (goodById(id)) this.items.set(id, Math.min(MAX_STACK, n));
+        else if (/^pantry_[a-zA-Z0-9_-]{1,57}$/.test(id)) this.pantry.set(id, n);
+      }
     } catch { /* an unreadable bag is an empty bag */ }
   }
-  full(id) { return (this.items.get(id) ?? 0) >= 99; }
   save() {
-    try { this.store?.setItem(this.key, JSON.stringify(Object.fromEntries(this.items))); return true; }
+    try { this.store?.setItem(this.key, JSON.stringify(Object.fromEntries([...this.items, ...this.pantry]))); return true; }
     catch { return false; }
+  }
+  full(id) { return (this.items.get(id) ?? 0) >= MAX_STACK; }
+  // Persist before charging so a full or unavailable Storage cannot cost money.
+  // Wallet listeners run synchronously. Guard against re-entry during payment.
+  changeEquipment(id, delta, pay) {
+    const before = this.items.get(id) ?? 0, after = before + delta;
+    if (this.changing || !goodById(id)?.equipment || (delta !== 1 && delta !== -1) || after < 0 || after > MAX_STACK) return false;
+    const set = n => n ? this.items.set(id, n) : this.items.delete(id);
+    this.changing = true;
+    try {
+      set(after);
+      if (!this.save()) { set(before); return false; }
+      try { if (!pay || pay() === true) return true; } catch { /* rejected */ }
+      set(before);
+      this.save();
+      return false;
+    } finally { this.changing = false; }
   }
   /** Everything a paid cart held that is worth keeping (food and drink). */
   takeAll(lines) {
     let kept = 0;
     for (const l of lines) {
       const g = goodById(l.id);
-      if (!g || g.keep === false) continue;
-      this.items.set(l.id, Math.min(99, (this.items.get(l.id) ?? 0) + l.n));
+      if (!g || g.keep === false || g.equipment) continue;
+      this.items.set(l.id, Math.min(MAX_STACK, (this.items.get(l.id) ?? 0) + l.n));
       kept += l.n;
     }
     this.save();
@@ -74,7 +98,7 @@ export class Bag {
   /** Take one out to eat: the good, or null when there is none. */
   eat(id) {
     const n = this.items.get(id) ?? 0;
-    if (n <= 0) return null;
+    if (n <= 0 || goodById(id)?.equipment) return null;
     if (n === 1) this.items.delete(id); else this.items.set(id, n - 1);
     this.save();
     return goodById(id);

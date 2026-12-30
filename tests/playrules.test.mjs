@@ -112,7 +112,7 @@ test('free groceries cannot change the campaign bag', () => {
   assert.equal(new Bag(storage, FREE_BAG_KEY).count(), 4);
 });
 
-test('both rule sets provide one unlocked, fuelled Octavia after streaming and each respawn, protecting owned cars', () => {
+test('both rule sets provide one unlocked, fuelled Golf IV after streaming and each respawn, protecting owned cars', () => {
   const tile = { tx: 0, tz: 0, state: 1 };
   const world = { city: { manifestTiles: [tile], tile: 4800, chunkIndex: new Map() } };
   const vehicles = { cars: new Set(), add(kind, x, z, heading, color) {
@@ -130,7 +130,9 @@ test('both rule sets provide one unlocked, fuelled Octavia after streaming and e
     for (let i=0; i<3; i++) {
       loans.request(at, 0);
       const car = loans.update(1);
-      assert.equal(car.kind, 'octavia');
+      assert.equal(car.kind, 'golf4');
+      assert.equal(car.color, 0x2061aa);
+      assert.equal(car.parkOrigin, 'loan');
       assert.equal(isLocked(car), false);
       assert.equal(frac(car), 1);
       assert.ok(Math.hypot(car.x-at.x, car.z-at.z) < 3.4);

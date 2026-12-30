@@ -26,8 +26,8 @@ const _s = {};
 class Crowd {
   constructor(rec, layout, d) {
     this.rec = rec; this.layout = layout; this.d = d;
-    this.fast = layout.kind === 'fast';
-    this.slots = new Array(slotCount(layout)).fill(null);    // { c, walkT, plan, cycle, carry }
+    this.fast = layout.kind === 'fast' || layout.kind === 'fuel';
+    this.slots = new Array(layout.kind === 'fuel' ? 0 : slotCount(layout)).fill(null);    // { c, walkT, plan, cycle, carry }
     this.staff = [];                                         // { c, st }
     this.doorT = 0;
     this._plans = new Map();
@@ -48,7 +48,9 @@ class Crowd {
     const crew = mc && slot.startsWith('s') ? {
       indoors:true, avatar:['m07','f13','m11','f15','m12'][Number(slot.slice(1))%5],
       jacket:0x303636, pants:0x1b2020, style:{top:'tee',hat:'cap'},
-    } : mc ? {indoors:true} : null;
+    } : mc ? {indoors:true} : this.layout.kind === 'fuel' || (this.rec.chain?.id === 'billa' && slot.startsWith('s')) ? {
+      indoors:true, jacket:this.rec.chain.sign.bg, pants:0x20232b, style:{top:'tee'},
+    } : null;
     const c = this.d.makeCitizen({ ...crew, archetype: archetypeAt(hashK(seed, 11)).key, seed: seed >>> 0, prop });
     if (crew?.avatar && c.parts?.headS) c.cap = crewCap(c);
     c.group.scale.setScalar(PLAYER_SCALE);
@@ -139,7 +141,7 @@ class Crowd {
         const seed = (this.rec.key ^ (i * 104729 + v.cycle * 31)) >>> 0;
         b = this.slots[i] = { c: this._body(seed, this.fast ? null : plan.trolley ? 'pram' : 'bag', 'v'+i+':'+v.cycle), walkT: 0, cycle: v.cycle, carry: null, h: 0 };
         if (!this.fast) {
-          b.carry = carrierMesh(plan.trolley ? 'trolley' : 'basket', this.rec.chain.trolley ?? this.rec.chain.sign.bg);
+          b.carry = carrierMesh(plan.trolley ? 'trolley' : 'basket', this.rec.chain.trolley ?? this.rec.chain.sign.bg, this.rec.chain.id);
           this.d.scene.add(b.carry);
         }
       }
@@ -208,4 +210,4 @@ class Crowd {
 }
 
 // (a showroom has its own adviser and no shoppers' plans: js/stores/showroom.js)
-registerCrowd((rec, layout, d) => (d.makeCitizen && layout.kind !== 'showroom' ? new Crowd(rec, layout, d) : null));
+registerCrowd((rec, layout, d) => (d.makeCitizen && ['market', 'fast', 'fuel'].includes(layout.kind) ? new Crowd(rec, layout, d) : null));

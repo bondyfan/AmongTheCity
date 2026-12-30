@@ -44,7 +44,7 @@ function fixture({shelter=true,trolley=false,flags=[0,CALL_ENTRY_ONLY,0]}={}) {
     const car={mesh,kind:trolley?'trolleybus':'bus',len:trolley?12.2:11,wid:2.5,
       x:2,y:0,z:trolley?6.8:6.2,speed:0,heading:0,seats:['driver','player']};
     const calls=tag.stops.slice(1).map((s,i)=>({...s,arc:i*40+10}));
-    car.ai={car,atStop:0,stand:0,standT:.5,sR:10,stops:calls,
+    car.ai={car,atStop:0,stand:0,standT:.7,sR:10,stops:calls,
       fixed:{key:k,tag,seed:123,startCall:1,stops:calls}};
     traffic.cars.add(car);
     return car;
@@ -88,6 +88,7 @@ test('one citizen waits on the actual slats, puts away phone/watch, takes the co
   assert.equal(p.state,'ride');
   assert.ok(distance(last,door(car,'front'))<.41);
   assert.equal(mesh.parent,car.mesh.userData.body);
+  assert.equal(mesh.userData.transitDeck,true);
   assert.ok(!chatter._live.some(u=>u.ped===p));
   tick(6);
   assert.equal(p.sit,1);
@@ -107,12 +108,13 @@ test('one citizen waits on the actual slats, puts away phone/watch, takes the co
   car.ai.atStop=2;car.ai.sR=90;car.speed=0;car.z-=5;
   car.ai.standT=.1;tick();
   assert.equal(p.state,'ride','wait for the panels to open');
-  car.ai.standT=.5;tick();
+  car.ai.standT=.7;tick();
   assert.equal(p.state,'exit');
   assert.equal(mesh.parent,scene);
   assert.ok(distance(p,door(car,'mid'))<.5);
   tick(3);
   assert.equal(p.state,'leave');
+  assert.equal(mesh.userData.transitDeck,false);
   assert.equal(p.mesh,mesh);
   assert.equal(p.line,line);
   assert.ok(!peds.drive.on(p.x,p.z));

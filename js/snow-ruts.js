@@ -98,6 +98,9 @@ export class SnowRuts {
   clear() {
     this.serial += CAP;
     this.count = this.head = this.clock.value = this.last = 0;
+    // A renderer may miss a clear followed by another lap of the ring.
+    // A fresh object separates that lap from the previous tracks.
+    this.mesh.geometry.userData.rutRing = { written: 0 };
     this.mesh.geometry.setDrawRange(0, 0);
     this.mesh.visible = false;
   }
@@ -170,6 +173,7 @@ export class SnowRuts {
     else if (ranges.length < 2) this.data.addUpdateRange(offset, 2 * ROW);
     else { this.data.clearUpdateRanges(); this.data.addUpdateRange(0, data.length); }
     this.data.needsUpdate = true;
+    this.mesh.geometry.userData.rutRing.written += 2 * N;
     this.head = (this.head + 1) % CAP;
     this.count = Math.min(CAP, this.count + 1);
     this.last = this.clock.value;

@@ -10,6 +10,8 @@ import { nightKOf } from './sky.js';
 import { DestSigns } from './destsign.js';
 import { TrolleyPoles } from './trolleypoles.js';
 import { TRANSIT_BODY } from './transitbody.js';
+import { doorPose, doorSounds } from './transit/doors.js';
+import { warmSounds } from './audio.js';
 
 export class TransitDress {
   constructor({ traffic, vehicles, world, deadAt = null }) {
@@ -21,11 +23,15 @@ export class TransitDress {
     this._poled = [];             // { car, rig }: every trolleybus that has a mesh
   }
 
-  update(dt, t01) {
+  update(dt, t01, listener) {
     this.signs.update(nightKOf(t01 ?? 0.5));
     for (const car of this.traffic.cars) {
       const line = car.ai?.fixed?.tag;
       if (!line || !TRANSIT_BODY[car.kind]) continue;
+      if (!this.warmed) { warmSounds(doorSounds,true); this.warmed=true; }
+      const ai=car.ai;
+      const at=ai.atStop>=0 && this.traffic.standingAt(ai,this.traffic.now());
+      doorPose(car,at && at.stop===ai.stops[ai.atStop] ? at.left : 0,listener);
       const ud = car.mesh.userData;
       let d = ud.transit;
       if (!d) {

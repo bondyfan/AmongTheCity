@@ -68,7 +68,7 @@ async function playing(city,realistic) {
     const {career,player,parked,graphicsApi,wallet,fps} = __atc;
     return {api:graphicsApi,opening:career.freeOpening(),story:career.activeStory(),welcome:career.welcome(),meet:career.freeMeet(),
       realistic:career.live().choice.realistic,money:wallet.money(),pos:player.pos,fps,
-      car:parked.some(c=>c.kind==='octavia' && c.color===0x2061aa && Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<48),
+      car:parked.some(c=>c.kind==='golf4' && c.color===0x2061aa && Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<48),
       film:!!document.querySelector('.welcome-film'),hud:getComputedStyle(document.getElementById('hud')).visibility};
   });
   log(result);
@@ -110,6 +110,7 @@ async function visitOrganizer() {
   await button('Oslovit').waitFor();
   await snap('organizer');
   await hit('Oslovit');
+  await hit('Časovka, žebříček a přátelé');
   await page.locator('.db-input').fill('TestStart');
   await page.getByText('Autorádio',{exact:true}).click();
   await snap('race');

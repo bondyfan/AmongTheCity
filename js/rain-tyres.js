@@ -7,6 +7,7 @@ import { RainSpray } from './rain-spray.js';
 import { splashAudio } from './rain-audio.js';
 import { looseSoil } from './tyre-imprint.js';
 import { offroadWheels } from './offroad-contact.js';
+import { driftScrub, rubberContact } from './tyre-smoke.js';
 
 function track() {
   return {
@@ -44,7 +45,8 @@ export class RainTyres {
   visit(dt, world, car, climate, own) {
     if (!car || car.air > 0 || !Number.isFinite(car.y) || !Number.isFinite(car.heading)) return;
     const speed = Math.hypot(car.speed, car._lat || 0);
-    if (!(speed > .48)) return;
+    const spin = own ? car._drift?.spin ?? 0 : 0;
+    if (!(speed > .48 || spin > .48)) return;
     const {wet,snow}=climate, loss=drawdown(climate);
     let state = this.tracks.get(car);
     if (!state) this.tracks.set(car, state = track());
@@ -60,6 +62,7 @@ export class RainTyres {
     // Shared tyres already displace solids through SkidMarks. Keep the
     // original fallback for a passenger in a car without wheel telemetry.
     const contacts = offroadWheels(car);
+    const film = own ? driftScrub(car)*Math.max(0,wet-.43*snow-.32) : 0;
     const churn = own && !contacts.length && (loose > .1 || car._ride?.active);
     let impact = 0, hx, hy, hz;
     let prepared = false;
@@ -80,16 +83,30 @@ export class RainTyres {
       w.lifted = tyre && (!tyre.grounded || tyre.onWater);
       if (reset || lifted || w.lifted) {
         w.wet = false;
-        w.drops = w.clods = 0;
+        w.drops = w.clods = w.film = 0;
         continue;
       }
       const travel = Math.hypot(dx, dz);
-      if (!(travel > .001)) continue;
+      if (!(travel > .001) && !(spin && i>=2)) continue;
       // Sweep each patch, so a short pool between frames still splashes
       // at the correct point, even when reversing or sliding sideways.
       const steps = Math.ceil(travel / (own ? .15 : .24));
       const side = i & 1 ? 1 : -1;
       const scrub = Math.min(1, ((i < 2 ? car.slipF : car.slipR) ?? 0)/4);
+      // The sliding rear tread atomises the thin film between puddles.
+      // Use the existing droplet budget, without triggering a pool impact.
+      if (film && i>=2 && rubberContact(tyre) && snowCover(snow,x,z,tyre)<.065) {
+        const spinning = spin > speed || travel <= .001;
+        w.film += Math.min(Math.max(travel,spin*dt),23*dt)*(this.low ? 5 : 10)*film;
+        const count = Math.floor(w.film);
+        if (count) {
+          this.spray ??= new RainSpray(this.scene);
+          this.spray.atomise(tyre,side*rx,side*rz,spinning ? -rz : dx/travel,
+            spinning ? rx : dz/travel,Math.max(speed,spin),.46*film,count);
+          w.film -= count;
+        }
+      } else w.film=0;
+      if (!(travel > .001)) continue;
       for (let j = 1; j <= steps; j++) {
         const px = x - dx * (1 - j/steps), pz = z - dz * (1 - j/steps);
         const level = basin(px, pz, wet);

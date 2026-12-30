@@ -67,7 +67,7 @@ export function brnoStation(s,scene,world) {
   const below=new THREE.Group();
   below.position.y=s.bottom-base;
   group.add(below);
-  const subway=stationKit(below);
+  const subway=stationKit(below,s.rooms);
   passages(s,subway);
   subway.finish();
   hallInterior(k);

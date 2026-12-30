@@ -37,6 +37,7 @@ export class PendingGround {
       const plan=ortho.plan(i,j);
       if (!plan) continue;
       const quad=orthoQuad(i,j,plan,terrain,plan.mat,6);
+      quad.passageCut=world.stationPassages?.cutAt(i,j,CHUNK);
       quad.userData.loads=terrain._loads;
       quad.updateMatrixWorld();
       if (mesh) this.drop(key);

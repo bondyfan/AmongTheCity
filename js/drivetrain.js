@@ -13,6 +13,8 @@
 // ratios (km/h per 1000 rpm, per gear) and decides the way a driver does: by
 // revs and by how hard the pedal is down.
 
+import { makeAfterfire, stepAfterfire } from './afterfire.js';
+
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
 /** Gearbox manners every kind shares unless it says otherwise. */
@@ -33,6 +35,7 @@ export function makeDrivetrain(box = {}, kind) {
     B, ratio: B.kph.map((k) => 3600 / k),      // rpm per m/s, per gear
     drift: kind === 'rx7' || kind === 'silvia'
       ? { rotary: kind === 'rx7', cutLeft: 0, cycle: 0, release: 0, exitGear: 0 } : null,
+    afterfire: kind === 'rx7' || kind === 'silvia' ? makeAfterfire(kind === 'rx7') : null,
     rpm: B.idle, load: B.idleLoad, cut: 0, gear: 0,
     shiftT: 0, shiftDir: 0, sinceShift: 9, limT: 0, th: 0, fresh: 1, vPrev: 0, dec: 0, lift: 9,
   };
@@ -97,7 +100,10 @@ function wantGear(d, vw, th, g, braking = false) {
  */
 export function drivetrainStep(d, v, throttle, dt, slip = 0, driftPower = 0) {
   const B = d.B, R = d.ratio;
-  if (!(dt > 0)) return d;
+  if (!(dt > 0)) {
+    if (d.afterfire) d.afterfire.pulse = 0;
+    return d;
+  }
   if (dt > 0.1) dt = 0.1;
   // driveLoad is traction-limited while the wheels spin. The pedal cue
   // still carries the driver's demand. Zero drive always wins on lift.
@@ -129,7 +135,9 @@ export function drivetrainStep(d, v, throttle, dt, slip = 0, driftPower = 0) {
 
   const s = d.drift;
   if (s && power > .01 && th > .05) {
-    return driftRevs(d, power, spin, th, dt);
+    driftRevs(d, power, spin, th, dt);
+    stepAfterfire(d,dt,th);
+    return d;
   }
   const recovering = s && s.release > 0;
   if (s && s.exitGear > 0) s.exitGear -= dt;
@@ -199,6 +207,7 @@ export function drivetrainStep(d, v, throttle, dt, slip = 0, driftPower = 0) {
   }
   d.load = clamp(load, 0, 1);
   d.cut = cut;
+  if (s) stepAfterfire(d,dt,th);
   return d;
 }
 

@@ -57,13 +57,13 @@ function transient(ctx, air, hard) {
 
 export function fightBank(audio, random = Math.random) {
   const pick = takePicker(random);
-  const loaded = new Set();
+  const requested = new Set();
   const fallback = new Map();
   const clock = () => audioGraph()?.ctx.currentTime;
   const warm = key => {
-    if (loaded.has(key) || !audioGraph()) return;
-    warmSounds(['fists/' + key]);
-    loaded.add(key);
+    if (requested.has(key)) return;
+    warmSounds(['fists/' + key], true);
+    requested.add(key);
   };
 
   function play(bank, key, gain, point, range) {
@@ -82,7 +82,7 @@ export function fightBank(audio, random = Math.random) {
       clip = excerpt(ctx, source, marks, pick(marks));
     } else {
       warm(bank);
-      if (!air && (bank !== 'contact' || key === 'snap')) return 0;
+      if (!air && bank !== 'contact') return 0;
       const hard = key === 'hook' || key === 'kick';
       const id = air ? 'air' : hard ? 'hard' : 'light';
       if (!fallback.has(id)) fallback.set(id, transient(ctx, air, hard));

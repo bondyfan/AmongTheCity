@@ -42,7 +42,7 @@ function palm(rig, side) {
 // Two bone IK in chest space. The elbow pole points down and out, mirrored
 // across the body. The invisible driver wrist is distinct from the drawn
 // avatar's socket. The same chain also drives the original lofted citizen.
-function reach(arm, joint, sign, grip, rotation) {
+function reach(arm, joint, sign, grip, rotation, tuck=0) {
   const wrist = joint.children[0];
   const u = -joint.position.y, f = -wrist.position.y;
   shoulder.set(arm.parent.position.x,0,0);
@@ -50,7 +50,7 @@ function reach(arm, joint, sign, grip, rotation) {
   const d = THREE.MathUtils.clamp(to.length(),Math.abs(f-u)+.001,u+f-.001);
   to.normalize();
   const along = (u*u+d*d-f*f)/(2*d);
-  elbow.set(.59*sign,-1,.16);
+  elbow.set((.59+.42*tuck)*sign,-1,.16-1.08*tuck);
   elbow.addScaledVector(to,-elbow.dot(to)).normalize().multiplyScalar(Math.sqrt(Math.max(0,u*u-along*along)));
   elbow.addScaledVector(to,along);
   fore.copy(to).multiplyScalar(d).sub(elbow).normalize();
@@ -77,6 +77,7 @@ export class Hands {
     this.posed = false;
   }
   hide() {
+    if (this.cover) this.cover.exit = null;
     if (this.current) this.current.root.scale.z=1;
     this.current?.root.removeFromParent();
     this.current = null;
@@ -142,9 +143,16 @@ export class Hands {
     if (body.human) body.state.kind = 'proc';
     body.fist?.(.78);
     const angle = pitch - .12*(1-weapon.zoom) - draw*.88 - dip*.43 + recoil*.08;
-    const cover = player.cover, tuck = tuckGun(cover);
-    j.head.rotation.set(THREE.MathUtils.lerp(pitch*.56,.31,tuck),-.055-.32*tuck,-.055*weapon.zoom);
-    if (!cover) j.chest.rotation.y *= .15;
+    const cover = player.cover, stance = cover ?? this.cover?.exit;
+    const tuck = tuckGun(stance);
+    const car = !!player._coverFace?.car || (!cover && !!stance);
+    if (car) {
+      j.head.rotateX(pitch*.56*(1-tuck));
+      j.head.rotateZ(-.055*weapon.zoom);
+    } else {
+      j.head.rotation.set(THREE.MathUtils.lerp(pitch*.56,.31,tuck),-.055-.32*tuck,-.055*weapon.zoom);
+    }
+    if (!stance) j.chest.rotation.y *= .15;
     gripQ.setFromEuler(tilt.set(angle,0,dip*.52,'YXZ'));
     const scale = (body.headTop ?? 1.77)/1.77;
     // Bring a telescopic sight up to the face with both wrists. Keep
@@ -157,22 +165,37 @@ export class Hands {
     const spacing = long ? Math.min(.205,model.grip-.07) : .034;
     grip.set(x,.04+raise,-depth).applyEuler(tilt);
     support.set(x-.058-dip*.05,(long ? .026+raise : .013)-dip*.23,-depth-spacing).applyEuler(tilt);
-    if (cover) {
+    if (stance) {
       // Stow across the chest. As the torso rolls out, compensate in both
       // wrists so the sights stay level and clear the same edge as the ray.
-      const up = cover.blend-tuck;
-      braced.multiplyQuaternions(j.body.quaternion,j.torso.quaternion).multiply(j.chest.quaternion).invert()
-        .multiply(handQ.setFromEuler(tilt.set(pitch-draw*.88-dip*.43+recoil*.08,0,dip*.52)));
-      j.chest.worldToLocal(sight.copy(coverOrigin(player)));
-      sight.y -= j.armR.parent.position.y;
-      target.set(.018,-model.y,-depth+.04).applyQuaternion(braced).add(sight);
-      grip.lerp(target,up).lerp(target.set(.13,-.086-.07*dip,-.21),tuck);
-      gripQ.slerp(braced,up).slerp(handQ.setFromEuler(tilt.set(-.32-dip*.25,1.14,-.16)),tuck);
+      const up = cover ? cover.blend-tuck : 0;
+      if (up > 0) {
+        // Pivot the stock down to the shoulder around the muzzle.
+        const seat = car && long ? .085 : 0;
+        braced.multiplyQuaternions(j.body.quaternion,j.torso.quaternion).multiply(j.chest.quaternion).invert()
+          .multiply(handQ.setFromEuler(tilt.set(pitch+seat-draw*.88-dip*.43+recoil*.08,0,dip*.52)));
+        j.chest.worldToLocal(sight.copy(coverOrigin(player)));
+        sight.y -= j.armR.parent.position.y;
+        const drop = seat ? (.045+depth-model.muzzle)*Math.sin(seat) : 0;
+        target.set(car && long ? .122 : .018,-model.y-drop,-depth+.04).applyQuaternion(braced).add(sight);
+        grip.lerp(target,up);
+        gripQ.slerp(braced,up);
+      }
+      if (car) {
+        // Keep both forearms in front of the ribs. Raise the muzzle
+        // close to the shoulder until it can pass above the door.
+        grip.lerp(target.set(long ? .09 : .055,-.12-.07*dip,-.3),tuck);
+        tilt.set((long ? .56 : .77)-dip*.25,long ? 1.24 : 1.06,-.16,'YXZ');
+      } else {
+        grip.lerp(target.set(.13,-.086-.07*dip,-.21),tuck);
+        tilt.set(-.32-dip*.25,1.14,-.16,'YXZ');
+      }
+      gripQ.slerp(handQ.setFromEuler(tilt),tuck);
       target.set(-.058-dip*.05,-.023-dip*.23,-spacing).applyQuaternion(gripQ).add(grip);
-      support.lerp(target,cover.blend);
+      support.lerp(target,stance.blend);
     }
-    reach(j.armR,j.elbowR,1,grip,handQ.multiplyQuaternions(gripQ,this.right));
-    reach(j.armL,j.elbowL,-1,support,handQ.multiplyQuaternions(gripQ,this.left));
+    reach(j.armR,j.elbowR,1,grip,handQ.multiplyQuaternions(gripQ,this.right),car && !long ? tuck : 0);
+    reach(j.armL,j.elbowL,-1,support,handQ.multiplyQuaternions(gripQ,this.left),car ? tuck : 0);
     if (this.current !== model) { this.hide(); this.current = model; }
     const {root} = model;
     if (root.parent !== hand) {

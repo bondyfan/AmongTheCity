@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { register } from 'node:module';
+import { MPEGDecoder } from 'mpg123-decoder';
 import { Combat, MOVES } from '../js/combat.js';
 import { CUTS } from '../js/fight-cuts.js';
 import { fightSfx, fightVoice, FIGHT_SOUNDS } from '../js/fightsfx.js';
@@ -77,12 +78,44 @@ test('every take in every MP3 is reachable once per shuffle, without immediate r
       assert.notEqual(draw[n-1], draw[n]);
     }
   }
-  assert.equal(count, 207);
+  assert.equal(count, 209);
+});
+
+test('decoded impacts start within 10 ms and leave a quiet gap before the next cut', async () => {
+  const decoder = new MPEGDecoder();
+  await decoder.ready;
+  try {
+    const file = new URL('../public/assets/sounds/fists/contact.mp3', import.meta.url);
+    const { channelData, sampleRate, errors } = decoder.decode(readFileSync(file));
+    assert.deepEqual(errors, []);
+    const samples = ms => Math.round(ms * sampleRate / 1000);
+    const data = channelData[0];
+    for (const [key, marks] of Object.entries(CUTS.contact)) {
+      for (let i = 1; i < marks.length; i++) {
+        const clip = data.subarray(samples(marks[i-1]), samples(marks[i]));
+        const label = key + '/' + i;
+        const peak = clip.reduce((p, x) => Math.max(p, Math.abs(x)), 0);
+        assert.ok(peak > .3 && peak < 1, label + ' peak');
+        assert.ok(clip.subarray(0, samples(10)).some(x => Math.abs(x) > peak * .2), label + ' attack');
+        assert.ok(clip.subarray(-samples(5)).every(x => Math.abs(x) < .02), label + ' tail');
+      }
+    }
+  } finally {
+    decoder.free();
+  }
+});
+
+test('only the contact bank is requested ahead of the first swing, once hands are free', () => {
+  const { sound, warmed } = record();
+  sound.update(null);
+  assert.deepEqual(warmed, []);
+  sound.update({});
+  sound.update({});
+  assert.deepEqual(warmed, ['contact']);
 });
 
 test('one swish before contact, one hit even if the whole hook window passes between frames', () => {
-  const { c, add, calls, hits, step, swings, warmed } = arena();
-  assert.deepEqual(warmed, []);
+  const { c, add, calls, hits, step, swings } = arena();
   const p = add();
   c.strike('heavy');
   step(.12);
@@ -93,7 +126,7 @@ test('one swish before contact, one hit even if the whole hook window passes bet
   assert.equal(hits.length, 1);
   assert.equal(p.hp, 68);
   assert.deepEqual(swings, ['hook']);
-  assert.equal(calls.filter(v => v.group === 'hook').length, 1);
+  assert.deepEqual(calls.filter(v => v.key === 'contact').map(v => v.group), ['hook']);
   step(.21);
   step(.22);
   step(.21);
@@ -122,7 +155,7 @@ test('missing once stays a miss, an interrupted wind-up emits no late contact or
 });
 
 test('one rapid tap per link survives a frame crossing the chain deadline', () => {
-  const { c, add, hits, step, swings } = arena();
+  const { c, add, hits, step, swings, calls } = arena();
   add();
   c.strike();
   step(.09); c.strike(); step(.21);
@@ -130,6 +163,16 @@ test('one rapid tap per link survives a frame crossing the chain deadline', () =
   step(.23);
   assert.deepEqual(swings, ['jab','cross','hook']);
   assert.deepEqual(hits.map(b => b.dmg), [12,16,32]);
+  assert.deepEqual(calls.filter(v => v.key === 'contact').map(v => v.group), swings);
+});
+
+test('incoming blows play a single matching impact at the player even with voices off', () => {
+  const { c, calls, chatter, player } = arena();
+  chatter.voiceOn = false;
+  for (const move of [MOVES.jab, MOVES.cross, MOVES.hook]) c.takeHit(8, 0, -1, false, move);
+  assert.deepEqual(calls.map(v => v.group), ['jab', 'cross', 'hook']);
+  assert.ok(calls.every(v => v.point.x === player.pos.x && v.point.z === player.pos.z));
+  assert.ok(calls[0].gain < calls[1].gain && calls[1].gain < calls[2].gain);
 });
 
 test('guard visibly yields, blocks the voice of pain and enables one counter', () => {

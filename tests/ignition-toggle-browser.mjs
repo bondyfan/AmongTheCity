@@ -66,7 +66,8 @@ try {
     localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',preset:'medium',v:2,
       season:'summer',weather:'clear',resScale:1,volume:.35,mouseLook:false,chatter:false,chatVoice:false}));
     localStorage.setItem('atc-look-free','1-m06-m06');
-    localStorage.setItem('atc-save-free',JSON.stringify({v:3,money:2500,played:130,savedAt:10,pos:{x:92774,z:62109,h:1.67}}));
+    localStorage.setItem('atc-save-free',JSON.stringify({v:3,money:2500,played:130,savedAt:10,
+      freeCharacter:{name:'Řidič',realistic:true},pos:{x:92774,z:62109,h:1.67}}));
   });
   await page.goto(url,{waitUntil:'domcontentloaded'});
   await page.locator('.atc-welcome:enabled').click({timeout:135000});
@@ -98,7 +99,8 @@ try {
       check();
       return {ignition:c.ignition,speed:c.speed,lat:c._lat,yaw:c.yaw,ground:c.vGround,lights:c.headlights,
         fuel:c._fuel,paid:p.paid,damage:c.damage,seat:player.seat,driver:c.seats[0]===player,
-        rpm:carAudioState().drivetrain?.rpm??0,hint:p.hint(),frame:p.last};
+        rpm:carAudioState().drivetrain?.rpm??0,radio:document.getElementById('radio').dataset.state,
+        hint:p.hint(),frame:p.last};
     };
     const local=(x,y,z)=>c.mesh.localToWorld(camera.position.clone().set(x,y,z));
     const draw=WorldRenderer.prototype.render;
@@ -151,6 +153,17 @@ try {
   await key('m');await wait(()=>!__atc.worldMap.open);
   await page.keyboard.up('f');
   assert.equal((await state('map during hold')).ignition,'running');
+  // Instant seating skips the usual auto-tune. External streams stay blocked.
+  await key('r');
+  await wait(()=>document.querySelector('#radio [data-radio="power"]').getAttribute('aria-pressed')==='true');
+  await photos('before-shutdown',true);
+  await hold();
+  await wait(()=>probe.car.ignition==='off' && document.getElementById('radio').dataset.state==='off');
+  await photos('after-shutdown',false);
+  assert.equal((await state('engine, lights and radio off')).lights,false);
+  await hold();await wait(()=>probe.car.ignition==='running');
+  assert.equal((await state('restart while seated')).radio,'off');
+  await tap();await photos('manual-lights',true);
   await page.evaluate(async()=>{
     const {indexPumps,pumpAt}=await import('/js/pumps.js');
     const {x,z}=probe.car;
@@ -199,7 +212,7 @@ try {
   await state('brake only');
   await page.keyboard.up('s');
   assert.deepEqual(errors,[]);
-  console.log('PASS',touch?'touch':'keyboard','WebGPU, tap, hold, day/night, map, pump, exit, motion, brake');
+  console.log('PASS',touch?'touch':'keyboard','WebGPU, tap, hold, day/night, radio, map, pump, exit, motion, brake');
 } catch(error) {
   console.error(errors.slice(0,5),await page?.evaluate(()=>window.probe?.state?.() ?? document.body.innerText.slice(-350)).catch(()=>null));
   throw error;

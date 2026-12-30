@@ -1,4 +1,5 @@
 import { MOBILE, markStart } from '../mobile.js';
+import { needsLandscape } from '../mobile-screen.js';
 
 // Only report memory pressure when the runtime explicitly says so. A lost
 // device or a page that reappears in the menu does not tell us why it stopped.
@@ -65,6 +66,7 @@ export class MobileStart extends FirstFrame {
     this.stop();
     this.percent = 0;
     this.host.document.addEventListener('visibilitychange', this.visibility);
+    this.host.document.addEventListener('atc:orientation', this.visibility);
     this.phase(label);
   }
 
@@ -125,7 +127,7 @@ export class MobileStart extends FirstFrame {
     if (this.problem || this.interrupted) return;
     this.dismiss?.();
     this.dismiss = null;
-    if (!this.label || this.host.document.hidden) return;
+    if (!this.label || this.host.document.hidden || needsLandscape) return;
     this.timer = this.host.setTimeout(() => {
       if (!this.host.document.hidden && !this.host.document.getElementById?.('atc-creator'))
         this.dismiss = this.offer(this.host, this.label + '… Můžeš ještě počkat nebo obnovit stránku.');
@@ -142,6 +144,7 @@ export class MobileStart extends FirstFrame {
 
   stop() {
     this.host.document.removeEventListener('visibilitychange', this.visibility);
+    this.host.document.removeEventListener('atc:orientation', this.visibility);
     this.host.clearTimeout(this.timer);
     this.dismiss?.();
     this.clear?.();

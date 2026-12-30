@@ -1,20 +1,53 @@
 import { PlaneGeometry, Sphere, Vector3 } from 'three';
 import { geometryBuffers } from './geometry.js';
 
-// The attribute streams of rain-spray and snow-spray are per instance.
+// Rain, snow and tyre smoke supply a separate attribute stream per instance.
 // Keep one static quad, skip the unused capacity and explicitly project
 // velocity into the image plane of the current view.
 const quad = new PlaneGeometry();
 const bounds = new Sphere(), point = bounds.center, velocity = new Vector3();
 const SPRAY = 47;
 
+// Pool slots swap as particles die. Keep overlapping steam and rubber in
+// view-depth order even when their storage order changes.
+function smokeOrder(g, centre, basis) {
+  const slots = g.userData.smokeOrder ??= Array.from({length:centre.count},()=>({}));
+  const visible = g.userData.smokeList ??= [];
+  visible.length=g.instanceCount;
+  for (let i=0;i<g.instanceCount;i++) {
+    const s=visible[i]=slots[i];
+    s.index=i;
+    s.z=centre.getX(i)*basis[8]+centre.getY(i)*basis[9]+centre.getZ(i)*basis[10];
+  }
+  return visible.sort((a,b)=>a.z-b.z);
+}
+
 export function collectWheelSpray(draws, o, device, cache, stride) {
   const {geometry:g, material:m} = o;
-  const {centre, motion, spread, ground, color, ripple} = g.attributes;
+  const {centre, motion, spread, ground, color, ripple, swirl} = g.attributes;
   const camera = draws.camera, eye = camera.position, basis = camera.matrixWorld.elements;
   const first = draws.count, out = draws.instances;
-  for (let i=0; i<g.instanceCount; i++) {
+  const {pose, halfSize, air} = o.userData.wheelSpray;
+  const dx=swirl ? pose.x-eye.x : 0, dz=swirl ? pose.y-eye.z : 0;
+  const distance=swirl && halfSize.x>0 ? Math.hypot(dx,dz) : 0;
+  const order=swirl && smokeOrder(g,centre,basis);
+  for (let slot=0; slot<g.instanceCount; slot++) {
+    const i=order ? order[slot].index : slot;
     point.fromBufferAttribute(centre,i);
+    let opacity=color.getW(i);
+    if (swirl) {
+      // Looking through a long wake, thin only the foreground whorls on
+      // the line to the car. Leave the sides of the trail at full density.
+      if (distance>1) {
+        const x=point.x-eye.x, z=point.z-eye.z;
+        const front=distance-(dx*x+dz*z)/distance;
+        const side=Math.abs(dx*z-dz*x)/distance;
+        // The rear wheel can be the nearest corner in a powerslide.
+        // Preserve the first roll of smoke over its sidewall.
+        opacity*=1-.84*Math.min(1,Math.max(0,front-1.65))*Math.min(1,Math.max(0,2.1-side));
+      }
+      if (opacity<.004) continue;
+    }
     // Include stretched drops and the outer edge of a puff at the frame edge.
     bounds.radius = motion ? 1.68*Math.abs(motion.getW(i)) : .71*Math.max(spread.getX(i),spread.getY(i));
     if (!draws.cameraView.intersectsSphere(bounds)) continue;
@@ -46,14 +79,23 @@ export function collectWheelSpray(draws, o, device, cache, stride) {
     } else {
       width=spread.getX(i);
       height=spread.getY(i);
+      if (swirl) {
+        out[k+32]=swirl.getX(i);
+        out[k+33]=swirl.getY(i);
+        out[k+38]=swirl.getZ(i);
+        out[k+23]=swirl.getW(i);
+      }
       // Ground clearance and tangent, followed by the car footprint.
       out[k+20]=ground.getX(i);
       out[k+21]=ground.getY(i);
       out[k+22]=ground.getZ(i);
-      const {pose, halfSize} = o.userData.wheelSpray;
-      out[k+28]=pose.x-eye.x; out[k+29]=pose.y-eye.z;
-      out[k+30]=pose.z; out[k+31]=pose.w;
-      out[k+36]=halfSize.x; out[k+37]=halfSize.y;
+      if (swirl) {
+        out[k+28]=air.x-eye.x; out[k+29]=air.y-eye.y; out[k+30]=air.z-eye.z;
+      } else {
+        out[k+28]=pose.x-eye.x; out[k+29]=pose.y-eye.z;
+        out[k+30]=pose.z; out[k+31]=pose.w;
+        out[k+36]=halfSize.x; out[k+37]=halfSize.y;
+      }
     }
     if (!ring) for (let j=0; j<3; j++) {
       out[k+j]=width*(sy*basis[j]-sx*basis[4+j]);
@@ -67,13 +109,15 @@ export function collectWheelSpray(draws, o, device, cache, stride) {
     out[k+16]=color.getX(i)*m.color.r;
     out[k+17]=color.getY(i)*m.color.g;
     out[k+18]=color.getZ(i)*m.color.b;
-    out[k+19]=color.getW(i);
-    out[k+24]=.92;
-    out[k+26]=ring ? 3 : motion ? 1+mist : 0;
+    out[k+19]=opacity;
+    out[k+24]=swirl ? .46*width : .92;
+    out[k+26]=swirl ? 4 : ring ? 3 : motion ? 1+mist : 0;
     out[k+27]=SPRAY;
     out[k+35]=1;
   }
-  if (draws.count>first) draws.blended.push({
+  if (swirl && draws.count>first) {
+    draws.blended.push({tyreSmoke:true,first,count:draws.count-first,order:o.renderOrder,distance:0});
+  } else if (draws.count>first) draws.blended.push({
     buffers:geometryBuffers(device,cache.get(quad),quad),material:m,start:0,size:6,
     first,count:draws.count-first,kind:SPRAY,order:o.renderOrder,distance:0,
   });

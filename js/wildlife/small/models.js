@@ -1,6 +1,7 @@
 import { Skin, surfaceMap } from '../../water/marsh-animals/skin.js';
 import { noise } from '../habitat.js';
 import { snake, insect } from './field.js';
+import { catPose, catSpine } from './cat.js';
 
 // One lit skin per animal. Millimetres, facing +X. Fur changes across the
 // breast and belly, with a separate mask for the eyes, ears and muzzle.
@@ -20,6 +21,7 @@ function mammal(s,kind,coat) {
   const [main,dark,light]=coat;
   s.map=(x,y,z)=>[(x+.31*y)/84,(y-.75*Math.abs(z))/72];
   const body=(i,c,u,j)=>c<-.56?light:cat && i%3===0 && c>.1?dark:[main,.87+.13*c+.06*(j%2)];
+  const spine=cat?catSpine(s):null;
   if(cat) {
     s.hull([[-208,170,0,0],[-192,170,50,42],[-163,175,69,60],[-137,180,73,63],
       [-104,179,68,60],[-61,178,61,55],[-23,175,65,56],[14,173,68,60],[56,174,70,62],
@@ -38,7 +40,7 @@ function mammal(s,kind,coat) {
     }
   }
   const x=cat?182:90,y=cat?250:red?99:70,z=cat?46:30;
-  const head=s.pivot([x-29,y-19,0]);
+  const head=s.pivot([x-29,y-19,0],spine?.chest);
   s.joint=head;
   s.oval(x,y,0,cat?60:43,cat?58:36,z+11,(i,c)=>c<-.51?light:c>.8?dark:main,14);
   const nose=cat?246:red?136:151;
@@ -58,22 +60,19 @@ function mammal(s,kind,coat) {
       s.oval(x-19,y+26,ear*1.17,r,r,8,dark,8);
       s.oval(x-17,y+27,ear*1.17+sign*4,r*.75,r*.8,5,pink,8);
     }
-    const ex=x+(cat?46:30),ey=y+6,ez=sign*(z-1);
-    s.oval(ex,ey,ez,cat?10:7,cat?11:7,cat?9:7,cat?0xd0c55e:ink,9);
-    if(cat) s.oval(ex+6,ey,ez+sign*5,4,10,4,ink,8);
-    s.oval(ex+(cat?9:5),ey+3,ez+sign*(cat?6:4),1.9,1.9,1.9,cream,6);
+    const ex=x+(cat?47:30),ey=y+6,ez=sign*(z-(cat?10:1));
+    s.oval(ex,ey,ez,cat?9:7,cat?10:7,cat?9:7,cat?0xb5ab56:ink,9);
+    if(cat) s.oval(ex+5,ey,ez+sign*5,5,9,5,ink,8);
+    s.oval(ex+(cat?8:5),ey+3,ez+sign*(cat?7:4),1.9,1.9,1.9,cream,6);
     if(cat) {
       s.oval(228,230,sign*15,20,16,19,light);
       for(let j=0;j<3;j++) s.limb([237,226+j*4,sign*23],[251,215+j*10,sign*83],.94,cream,4);
     }
   }
-  const tail=s.pivot([cat?-171:-95,cat?190:83,0]);
+  if(cat) return catPose(s,spine,head,coat,cream);
+  const tail=s.pivot([-95,83,0]);
   s.joint=tail;
-  if(cat) s.hull([[-485,286,0,0],[-478,277,16,17],[-465,248,20,20],
-    [-449,227,22,22],[-427,210,22,22],[-396,198,23,23],[-360,185,23,23],
-    [-322,172,23,23],[-286,170,24,24],[-244,179,25,25],[-182,198,20,20],[-153,187,0,0]],
-    i=>i<2?cream:i%2?dark:main);
-  else if(red) {
+  if(red) {
     // Narrow root, broad plume, tip curved back over the shoulders.
     s.hull([[71,81,0,0],[83,98,19,21],[114,144,31,34],[152,168,44,44],
       [195,171,45,45],[230,158,43,41],[254,132,34,32],[268,102,22,22],[269,71,0,0]],
@@ -84,18 +83,18 @@ function mammal(s,kind,coat) {
     [-194,27,8,8,3],[-137,51,10,10],[-87,80,0,0]],pink,7);
   const legs=[];
   for(const side of [-1,1]) for(const dir of [-1,1]) {
-    const u=dir*(cat?123:72),v=cat?163:58,w=side*(cat?40:26);
+    const u=dir*72,v=58,w=side*26;
     const joint=s.pivot([u,v,w]);
     s.joint=joint;
-    const knee=[u-dir*(cat?23:10),v*.57,w],heel=[u-dir*5,cat?24:11,w];
-    s.limb([u,v+26,w],knee,cat?32:19,main);
-    s.limb(knee,heel,cat?18:9,cat && dir>0?light:main);
-    s.oval(u+7,cat?14:7,w,cat?27:16,cat?14:7,cat?18:9,light,8);
+    const knee=[u-dir*10,v*.57,w],heel=[u-dir*5,11,w];
+    s.limb([u,v+26,w],knee,19,main);
+    s.limb(knee,heel,9,main);
+    s.oval(u+7,7,w,16,7,9,light,8);
     legs.push({joint,dir,phase:side*dir});
   }
   return (bones,t,stride,energy,alert,jump=0)=>{
     bones[head].rotation.set(0,.27*Math.sin(2*t)*(1-energy),.09*alert-.17*(1+Math.sin(3*t))*(1-energy));
-    bones[tail].rotation.set(0,.16*Math.sin(3*t),red?.13*Math.sin(stride)*energy:cat?-.14+.08*Math.sin(2*t):0);
+    bones[tail].rotation.set(0,.16*Math.sin(3*t),red?.13*Math.sin(stride)*energy:0);
     for(const {joint,dir,phase} of legs)
       bones[joint].rotation.z=phase*Math.sin(stride)*.58*energy*(1-jump)+dir*jump*1.03;
   };

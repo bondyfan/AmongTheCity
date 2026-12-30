@@ -1,6 +1,7 @@
 // Optional WebGPU detail. Game sockets, the seat solver, hit tests and the
 // shared avatar keep the original 53 bones. Only this draw has extra joints.
 import { BufferGeometry, BufferAttribute } from 'three';
+import { matchesHGSource } from './hg-figure.js';
 
 const templates = new WeakMap();
 const HEAD = 5, HAIR = 53, FACE = HAIR + 24, HEM = FACE + 120;
@@ -17,10 +18,7 @@ export function motionTemplate(base, data) {
   const start = 48 + 120*6*3*2;
   if (view.getUint32(0) !== 0x48474d31 || count !== p.count || data.byteLength !== start+8*count ||
       !(flex >= 0 && flex <= 1)) throw Error('Incompatible HG motion');
-  let at = 12;
-  for (const i of [0, count >> 1, count-1]) for (let j=0; j<3; j++, at+=4) {
-    if (p.getComponent(i,j) !== view.getFloat32(at,true)) throw Error('Changed HG vertex order');
-  }
+  if (!matchesHGSource(p,(v,i)=>v===view.getFloat32(12+i*4,true))) throw Error('Changed HG vertex order');
   const n = dress ? HEM+18 : HEM;
   const indices = new Uint8Array(data,start,count*4);
   const weights = new Uint8Array(data,start+4*count,count*4);

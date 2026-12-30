@@ -102,7 +102,7 @@ export class StorePanel {
       const pocket = v.traders?.pocket;
       const count = v.bag.count() + (pocket?.count ?? 0);
       this.panel.sub.textContent = count + ' ks';
-      if (!count && !pocket?.active) body.appendChild(el('p', 'atc-pn-note', 'Taška je prázdná. Co koupíš v obchodě, najdeš tady a můžeš to sníst kdykoli.'));
+      if (!count && !pocket?.active) body.appendChild(el('p', 'atc-pn-note', 'Taška je prázdná. Najdeš tu koupené jídlo, pití a výbavu.'));
       if (pocket?.active) {
         body.appendChild(row('✧', 'LSD · '+LEVELS[pocket.level-1], '9 změnit intenzitu · 0 ukončit', null, [
           [fx.soft ? 'Zesílit' : 'Ztlumit', true, () => fx.toggle()],
@@ -118,10 +118,13 @@ export class StorePanel {
         body.appendChild(item);
         if (!pocket.active) body.appendChild(levelPicker(n => { level = n; }));
       }
-      for (const { good, n } of list)
+      for (const { good, n } of list.filter(item => item.good.equipment))
+        body.appendChild(row(good.icon, good.name + ' ' + n + '×', good.description, 'Výbava'));
+      const food = list.filter(item => !item.good.equipment);
+      for (const { good, n } of food)
         body.appendChild(row(good.icon, good.name + (n > 1 ? ' ' + n + '×' : ''), '+' + good.hp + ' zdraví · +' + good.kcal + ' sytost', null,
           [[/drinks|beer/.test(good.dept) || good.id === 'mleko' ? 'Vypít' : 'Sníst', true, () => { v.onEat(good.id); this._draw(); }]]));
-      if (list.length) body.appendChild(el('p', 'atc-pn-note', 'Jídlo z tašky léčí a sytí stejně jako u pultu.'));
+      if (food.length) body.appendChild(el('p', 'atc-pn-note', 'Jídlo z tašky léčí a sytí stejně jako u pultu.'));
     }, () => { if (fx) fx.onChange = null; });
   }
 

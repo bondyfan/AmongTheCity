@@ -2,6 +2,8 @@ import * as T from 'three';
 import { Soup } from '../carbody.js';
 import { carShape } from '../vehicles.js';
 import { cutBody } from './trunk-cut.js';
+import { vanDoors } from './van-doors.js';
+import { RANGER_BED, setRangerTailgate } from '../ranger-bed.js';
 
 function dimensions(kind) {
   const { S, K } = carShape(kind);
@@ -12,7 +14,7 @@ function dimensions(kind) {
   // The number plate either stays on the bumper or moves whole with the lid.
   const belt = S.yShoulder(tail);
   const sill = K.plateR < .53 ? K.plateR + .095 : Math.min(K.plateR - .094, belt * .57);
-  const width = S.half * .665;
+  const width = S.half * (kind==='octaviaCombi'||kind==='octavia' ? .705 : .665);
   const topWidth = hatch ? Math.min(width, S.edgeAt(hingeZ,9)[0] - .015) : width;
   const floor = Math.max(.375, sill - .105);
   const front = Math.min(hingeZ,tail - Math.min(1.13, K.len * .231));
@@ -134,6 +136,11 @@ function strut(parent, sign, s) {
 }
 
 export function openTrunkView(car) {
+  if (car.kind==='van') return vanDoors(car);
+  if (car.kind==='ranger') return {
+    spec:{...RANGER_BED,tail:RANGER_BED.back,width:RANGER_BED.halfWidth},
+    move:k=>setRangerTailgate(car,k), dispose:()=>setRangerTailgate(car,0),
+  };
   const spec = dimensions(car.kind);
   const source = car.mesh.userData.carState.body;
   const cut = cutBody(source.geometry,spec);

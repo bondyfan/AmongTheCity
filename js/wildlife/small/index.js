@@ -45,8 +45,8 @@ export class SmallWildlife {
   next=0;
   traffic=0;
 
-  constructor(scene,world,grass,mobile=false) {
-    Object.assign(this,{scene,world,grass,mobile});
+  constructor(scene,world,grass,mobile=false,places) {
+    Object.assign(this,{scene,world,grass,mobile,places});
   }
 
   scare(x,z,radius) {
@@ -67,12 +67,12 @@ export class SmallWildlife {
       if(this.live.has(a.id)) continue;
       yield;
       const {x,z,choice,seed}=a;
-      const kind=territory(world,x,z,choice);
+      const kind=territory(world,x,z,choice,this.places?.());
       if(!kind || tiny.has(kind) && a.d>12 || !active(kind,seed,this.night,this.climate)) continue;
       // Avoid filling a whole clearing with copies of one animal.
       let same=0;
       for(const other of this.live.values()) if(other.kind===kind) same++;
-      if(same>=(kind==='butterfly'?3:2)) continue;
+      if(same>=(kind==='cat'?1:kind==='butterfly'?3:2)) continue;
       const y=world.surfaceY(x,z).y;
       if(!Number.isFinite(y) || Math.abs(y-origin.y)>6) continue;
       Object.assign(a,{kind,y,homeX:x,homeZ:z});

@@ -1,0 +1,45 @@
+.atc-realty {
+  font: 14px/1.45 system-ui, sans-serif;
+  color: var(--ph-muted);
+  overflow-wrap: anywhere;
+}
+.atc-realty p { margin: 10px 0; }
+.atc-realty .realty-view {
+  padding: 18px 16px;
+  border-radius: 20px;
+  border: 1px solid #ffffff26;
+  background: linear-gradient(110deg, #081421f7, #081421a8), var(--ph-wall) center 48% / cover;
+  color: #eff5ff;
+}
+.atc-realty .realty-view p { margin: 6px 0 0; }
+.atc-realty .realty-view small, .atc-realty h4 {
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--ph-mint);
+}
+.atc-realty h3 { margin: 6px 0 0; font: 780 24px/1.1 system-ui; letter-spacing: -.025em; }
+.atc-realty h4 { margin: 18px 4px 8px; }
+.atc-realty .realty-status:empty { margin: 0; }
+.atc-realty .realty-status { color: white; font-weight: 600; }
+.atc-realty .realty-list { border-radius: 16px; background: var(--ph-pane); }
+.atc-realty .realty-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  width: 100%;
+  min-height: 54px;
+  padding: 12px;
+  text-align: left;
+  border: 0;
+  color: white;
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.atc-realty .realty-row + .realty-row { border-top: 1px solid #ffffff20; }
+.atc-realty .realty-row:hover { background: #ffffff10; border-radius: 12px; }
+.atc-realty .realty-row span { flex-basis: 100%; color: var(--ph-muted); font-size: 13px; }
+.atc-realty .realty-row small { margin-left: auto; font-size: 12px; color: var(--ph-mint); }

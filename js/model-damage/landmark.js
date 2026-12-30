@@ -6,6 +6,18 @@ const a=new Vector3(),b=new Vector3(),c=new Vector3(),point=new Vector3(),ray=ne
 const triangle=new Triangle(a,b,c);
 const blockSize=192;
 
+// A blast inside an existing opening may intersect the original triangles
+// without removing anything. In barycentric coordinates each intact face
+// has twice-area 1, independent of its orientation or size.
+function removedFraction(vertices) {
+  let removed=1;
+  for(let i=0;i<vertices.length;i+=3) {
+    const p=vertices[i],q=vertices[i+1],r=vertices[i+2];
+    removed-=Math.abs((q[3]-p[3])*(r[4]-p[4])-(q[4]-p[4])*(r[3]-p[3]));
+  }
+  return removed;
+}
+
 // Kit.pane puts the glazing grid in uv1, in eighths of a light. Winding
 // depends on the facade normal. Recover the actual axes from the UV corners.
 function lights(surface,start,key) {
@@ -81,9 +93,10 @@ export class LandmarkSurface {
   }
   owns(id) {return this.models.some(m=>id.startsWith('lm.'+m.id+'.'));}
   shot(id) {if(this.owns(id))this.refresh();}
-  blast(h) {if(near(this.bounds,h,h.r))this.refresh();}
+  blast(h) {if(near(this.bounds,h,h.r))return this.refresh();}
   refresh() {
     const changes=new Map();
+    let removed=0;
     const hits=[...this.damage.blasts.values()].filter(h=>near(this.bounds,h,h.r));
     const dirty=this.cuts.size;
     this.cuts.clear();
@@ -112,11 +125,16 @@ export class LandmarkSurface {
           }
           if(!cuts.length)continue;
           this.cuts.set(i,cuts);
-          changes.set(i,clipTriangle(a,b,c,cuts));
+          const vertices=clipTriangle(a,b,c,cuts);
+          removed+=removedFraction(vertices);
+          changes.set(i,vertices);
         }
       }
     }
     if(dirty||changes.size)replaceTriangles(this.mesh.geometry,this.source,changes);
+    const damaged=removed>(this.removed??0)+1e-6;
+    this.removed=removed;
+    return damaged;
   }
   trace(o,d,max) {
     ray.origin.copy(o);ray.direction.copy(d);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { scenery } from './prologue-kit.js';
+import { stationKit } from './stationkit.js';
 import { trackNumber } from './prologue-route.js';
 import { HALF as halfHall, WIDTH as width, STEPS as count } from './station-layout.js';
 
@@ -19,23 +20,26 @@ export function kolinPassage(s, scene) {
     last = s.stops.at(-1) + width;
   const mid = (last + first) / 2,
     length = last - first;
-  k.box(0, -0.1, mid, halfHall * 2, 0.2, length, 0xa6a494);
-  k.box(0, 2.95, mid, halfHall * 2 + 0.12, 0.2, length, 0xbebfbc);
-  k.box(-halfHall, 1.5, mid, 0.14, 3.0, length, 0xc4c8bf);
-  for (const end of [first, last]) k.box(0, 1.5, end, halfHall * 2, 3.0, 0.12, 0xb9c2bf);
+  const below = stationKit(group, s.rooms, {
+    floor: 0xa6a494, ceiling: 0xbebfbc, tile: 0xbfc6c1, led: 0xffedd4, step: 0x969992, nosing: 0xddc989,
+  });
+  below.box(0, -0.1, mid, halfHall * 2, 0.2, length, 'floor');
+  below.box(0, 2.95, mid, halfHall * 2 + 0.12, 0.2, length, 'ceiling');
+  below.box(-halfHall, 1.5, mid, 0.14, 3.0, length, 'tile');
+  for (const end of [first, last]) below.box(0, 1.5, end, halfHall * 2, 3.0, 0.12, 'tile');
   let prev = first;
   for (const v of s.stops) {
-    if (v - width > prev) k.box(halfHall, 1.48, (prev + v - width) / 2, 0.14, 2.96, v - width - prev, 0xbac4c4);
+    if (v - width > prev) below.box(halfHall, 1.48, (prev + v - width) / 2, 0.14, 2.96, v - width - prev, 'tile');
     prev = v + width;
     const rise = topY(s, v) - s.bottom;
     for (let i = 0; i < count; i++) {
       const u = halfHall + ((i + 0.5) * run) / count,
         h = ((i + 1) * rise) / count;
-      k.box(u, h / 2, v, run / count + 0.005, h, width * 2, 0x969992);
-      k.box(u - run / count / 2 + 0.035, h + 0.007, v, 0.07, 0.014, width * 2 - 0.12, 0xddc989);
+      below.box(u, h / 2, v, run / count + 0.005, h, width * 2, 'step');
+      below.box(u - run / count / 2 + 0.035, h + 0.007, v, 0.07, 0.014, width * 2 - 0.12, 'nosing');
     }
     for (const side of [-1, 1]) {
-      k.box(halfHall + run / 2, rise / 2, v + side * width, run, rise + 0.8, 0.13, 0xc2c8c7);
+      below.box(halfHall + run / 2, rise / 2, v + side * width, run, rise + 0.8, 0.13, 'tile');
       k.box(halfHall + run / 2, rise + 0.45, v + side * width, run, 0.12, 0.15, 0x606c73);
     }
     const platform = {0:2,'-15':3,'-41':4,'-57':5,19:'1A'}[v];
@@ -59,7 +63,8 @@ export function kolinPassage(s, scene) {
       Math.PI / 2,
     );
   }
-  for (let v = first + 2; v < last; v += 6) k.box(0, 2.81, v, 2.3, 0.06, 0.24, 0xffedd4, 0, true);
+  for (let v = first + 2; v < last; v += 6) below.box(0, 2.81, v, 2.3, 0.06, 0.24, 'led');
+  below.finish();
   const hall = s.hall,
     hallY = topY(s, hall) - s.bottom,
     face = hall > 0 ? 0 : Math.PI;

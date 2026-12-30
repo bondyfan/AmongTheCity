@@ -3,13 +3,37 @@
 // write for its original account and revision.
 import { browserStore, makeStore, SAVE_KEY, FREE_SAVE_KEY } from './savegame.js';
 import { regionKey } from './regions.js';
+import { freeSlot, freeSlotId } from './free-slots.js';
+import { bagSnapshot } from './free-bag.js';
+import { FREE_BAG_KEY } from './playrules.js';
 
 let current = null;
 export const soloKey = key => current ? current.uid + ':' + key : key;
 export const soloStore = (key = SAVE_KEY) => current ? current.store(key) : browserStore(key);
 export function useSaves(account) { current = account; }
 
-export function accountSaves({ uid, saves }, send, warn) {
+// Discover the saves themselves. A separate list could lose a character if
+// the second write failed, or if two tabs created characters simultaneously.
+export function freeIds(account = current) {
+  const ids = new Set();
+  function add(slot) {
+    const id = freeSlotId(slot);
+    if (id && slot === regionKey(freeSlot(id))) ids.add(id);
+  }
+  if (account) for (const key of account.slots?.() ?? []) add(key);
+  const prefix = account ? account.uid + ':' : '';
+  try {
+    for (let i=0; i<localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix + FREE_SAVE_KEY + '-p-')) continue;
+      if (!account) add(key);
+      else if (key.endsWith(':pending')) add(key.slice(prefix.length,-8));
+    }
+  } catch { /* browser storage is unavailable */ }
+  return [...ids];
+}
+
+export function accountSaves({ uid, saves = {} }, send, warn) {
   const stores = new Map();
   function store(slot) {
     if (stores.has(slot)) return stores.get(slot).store;
@@ -53,6 +77,9 @@ export function accountSaves({ uid, saves }, send, warn) {
     }
     function write(value) {
       if (current !== account) throw Error('Účet se změnil.');
+      const disk = JSON.parse(localStorage.getItem(key));
+      if (disk && disk.revision !== pending?.revision && disk.revision !== sending?.revision &&
+          disk.revision !== base) throw Error('V jiné kartě čeká novější uložení.');
       const row = { base, previous: sending?.revision, revision: crypto.randomUUID(),
         state: value ? JSON.parse(value) : null };
       localStorage.setItem(key, JSON.stringify(row));
@@ -69,19 +96,24 @@ export function accountSaves({ uid, saves }, send, warn) {
     flush();
     return local;
   }
-  const account = { uid, store, retry() { for (const s of stores.values()) s.flush(); } };
+  const account = { uid, store, slots:() => [...Object.keys(saves), ...stores.keys()],
+    retry() { for (const s of stores.values()) s.flush(); } };
   return account;
 }
 
 // Import only on the player's request. Never overwrite an existing account save.
 export function guestCopies() {
   if (!current) return [];
-  return [SAVE_KEY, regionKey(FREE_SAVE_KEY)].flatMap(slot => {
+  return [SAVE_KEY, regionKey(FREE_SAVE_KEY), ...freeIds(null).map(id => regionKey(freeSlot(id)))].flatMap(slot => {
     const target = soloStore(slot);
-    if (target.load().reason !== 'empty') return [];
-    const source = browserStore(slot).load();
+    if (target.peek().reason !== 'empty') return [];
+    const source = browserStore(slot).peek();
     if (!source.ok) return [];
-    return [{ label: slot === SAVE_KEY ? 'kampaň' : 'volnou hru',
-      copy: () => target.load().reason === 'empty' && target.save(source.state, source.state.savedAt || Date.now()) }];
+    const person = source.state.freeCharacter;
+    const name = person?.name;
+    if (person && slot !== SAVE_KEY)
+      person.bag = bagSnapshot(freeSlotId(slot) ? slot + '-bag' : regionKey(FREE_BAG_KEY),person.bag);
+    return [{ label: slot === SAVE_KEY ? 'kampaň' : name ? 'postavu ' + name : 'volnou hru',
+      copy: () => target.peek().reason === 'empty' && target.save(source.state, source.state.savedAt || Date.now()) }];
   });
 }

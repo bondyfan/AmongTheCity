@@ -309,6 +309,7 @@ import { cityStreet, cityPace, nightPace, lateNight, hornDelay, impatientBehind,
 import { laneTick, laneOffset, blinkOf, bodyLane, bodyAdopt, motorwayRefuge } from './mwlanes.js';
 import { horn } from './audio.js';   // safe headless — no-ops without an AudioContext
 import { worldT } from './worldclock.js';
+import { roomRules } from './premium/rooms/environment.js';
 import { flatDrag } from './flat-tyres.js';
 import { trafficRainDrag } from './rain-drag.js';
 import { forgetParts, rememberParts, recallParts, driverLost } from './shot-car.js';
@@ -3217,7 +3218,7 @@ export class Traffic {
         CZECH, inbound ? null : e);
     }
     this._mwTraits(p);
-    if (!inbound && !police && p.mwc === MW.CL_CAR) {
+    if (!inbound && !police && p.mwc === MW.CL_CAR && p.kind !== 'ranger') {
       // A 50 sign also occurs on rural roads around motorway junctions.
       // Use the settlement of the departure cell, never the player's location.
       const urban = this.urbanAt ? c._u > .4 : dist(e.mx, e.mz) <= BUILT_UP_R;
@@ -3683,6 +3684,9 @@ export class Traffic {
     // the mesh itself for any car that has no shell to hang on.
     const shell = m.userData?.body;
     (shell && typeof shell.add === 'function' ? shell : m).add(g);
+    // The Czech light bar also contains the bumper guard. Both it and the
+    // film use shell coordinates. The two LED banks have their own origins.
+    if (A.red) m.userData?.hulls?.push(base, livery);
     car._cop = { l, r, st: 0, power: 0, phase, redLeft: !!A.red };
   }
 
@@ -3737,6 +3741,7 @@ export class Traffic {
   update(dt, playerPos, playerCar, viewer) {
     // main sets the hourly density just before each step. Only override
     // street traffic for this private session, never a public street or race.
+    if (roomRules && !this.street && !this._race && !roomRules.traffic) this.maxCars = 0;
     if (viewer !== undefined) this.setViewer(viewer);
     this._t = (this._t ?? 0) + dt;      // monotonic seconds, for _heldVisible
     if (!this.edges.length || !playerPos) {

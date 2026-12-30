@@ -42,6 +42,7 @@ import { gestures } from './worldmap/gestures.js';
 import { HALL } from './anti-strike/hall-site.js';
 import { drawMark, MARK_COLOR } from './mapmarks.js';
 import { drawNavRoute } from './maproute.js';
+import { drawCircuit } from './test-drive/map.js';
 import { mapUrl, region } from './regions.js';
 import { friendRoom } from './social/friend-room.js';
 import { FRIEND, friendPin } from './social/friend-marks.js';
@@ -487,6 +488,7 @@ export class WorldMap {
   // every frame — this module allocates nothing for it. Omit it and the map
   // behaves exactly as it did in single player.
   update(player, car, heli, peers = null, connected = 0, away = 0) {
+    this._testDrive = car?.testDrive==='loan';
     const roster = Array.isArray(peers) && peers.length ? peers : null;
     // Chasing a friend has to keep working with the map CLOSED — that is the
     // whole point of it, since the map is shut while you actually drive there.
@@ -1548,6 +1550,7 @@ export class WorldMap {
     // of both — the priority the map is read in.
     if (this.layers?.stores !== false && k >= .14*this._dpr)
       this.traders?.drawMap(g, this.cx, this.cz, W, H, k, this._dpr, this._pfont);
+    drawCircuit(g,{cx:W/2,cy:H/2,k,ox:this.cx,oz:this.cz},this._testDrive);
     if (this.waypoint) this._drawRoute(g,W,H,k);
     this._used = this._drawStreets(g, W, H, k, this._drawLabels(g, W, H, k));
     this.land?.draw(this,g,W,H,k);

@@ -1,0 +1,68 @@
+.atc-phone .cl-app {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  color: #f5f8ff;
+}
+.cl-app p { margin: 0; color: var(--ph-muted); line-height: 1.48; font-size: 13px; }
+.cl-app h3 { margin: 10px 0 0; font-size: 16px; letter-spacing: -.025em; }
+.cl-app .cl-crest {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 14px;
+  border-radius: 20px;
+  background:
+    linear-gradient(120deg, transparent 54%, #ffffff10 54% 68%, transparent 68% 71%, #ffffff0a 71% 75%, transparent 75%),
+    var(--cl-ink);
+  color: var(--cl-accent);
+  border: 1px solid currentColor;
+}
+.cl-crest small { display: block; font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.cl-crest strong { color: white; font-size: 21px; line-height: 1.1; display: block; margin-top: 5px; }
+.cl-crest > span {
+  display: grid;
+  place-items: center;
+  flex: 0 0 56px;
+  height: 56px;
+  font-size: 34px;
+  border-radius: 50%;
+  color: var(--cl-ink);
+  background: var(--cl-accent);
+  box-shadow: 0 0 0 2px var(--cl-ink), 0 0 0 3px var(--cl-accent);
+}
+.cl-app :is(.cl-btn, .cl-sample, input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border-radius: 13px;
+  border: 1px solid #ffffff24;
+  padding: 8px 10px;
+  color: inherit;
+  background: #233649;
+  font: inherit;
+}
+.cl-app :is(input, select) { margin-top: 5px; font-size: 16px; color-scheme: dark; }
+.cl-app :is(input, select):focus-visible { outline: 2px solid var(--ph-mint); }
+.cl-app :is(.cl-btn, .cl-sample) { cursor: pointer; font-weight: 650; }
+.cl-app .cl-sample { font-size: 21px; padding: 0; }
+.cl-app .cl-sample[aria-pressed=true] { border-color: white; box-shadow: 0 0 0 2px var(--ph-mint); }
+.cl-row { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 8px; margin: 8px 2px; }
+.cl-app .cl-venue { display: grid; gap: 8px; padding: 14px; background: #ffffff09; border-radius: 16px; }
+.cl-app .cl-time { color: var(--ph-mint); font-variant-numeric: tabular-nums; font-size: 14px; }
+.cl-person { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cl-person .cl-btn { width: auto; flex-shrink: 0; }
+.cl-person strong { color: var(--ph-mint); }
+.cl-message:not(:empty) {
+  position: sticky;
+  bottom: 0;
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #101520;
+  color: #ffe1ad;
+  overflow-wrap: anywhere;
+}

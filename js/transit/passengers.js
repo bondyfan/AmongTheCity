@@ -1,8 +1,7 @@
 import { SITE, hash32 } from '../crowdsites.js';
 import { CALL_ENTRY_ONLY, CALL_EXIT_ONLY } from '../tiledata.js';
 import { OutdoorActions } from '../outdoor-actions.js';
-import { transitBody } from '../transitbody.js';
-import { doorPose, OPEN_TIME } from './doors.js';
+import { transitBody, OPEN_TIME, CLOSE_TIME } from '../transitbody.js';
 import { platform, platformKey, distance, door, landing, onward, waitingPlace } from './platform.js';
 import { passenger, waitPose, activity, walk, board, places, ride, alight, leave } from './passenger-motion.js';
 
@@ -70,7 +69,6 @@ export class BusPassengers {
 
   dispose() {
     this.actions.dispose();
-    for (const car of this.trips.values()) doorPose(car,0);
     for (const p of this.people) p.cit.dispose();
     this.people.length=0;
     this.trips.clear();
@@ -99,7 +97,6 @@ export class BusPassengers {
       if (distance(car,pos)>KEEP+20 && !people.some(p=>p.state==='ride' && p.key===spec.key)) continue;
       this.trips.set(spec.key,car);
       const v=visit(buses.traffic,car,now);
-      doorPose(car,v?.left);
       if (v) this.visits.set(v.key,v);
     }
     if ((this.scan-=dt)<=0) {
@@ -178,6 +175,8 @@ export class BusPassengers {
 
   step(p,now,dt) {
     const {people,peds}=this;
+    const crossing=this.buses.crossing;
+    const reserved=crossing?.key===p.key && !crossing.walk.clear && crossing.walk.name;
     const v=this.visits.get(p.key);
     const mine=v && v.i===p.i && v.platform===p.platform && v.line.id===p.line.id && allowed(v);
     if (p.state==='ride') {
@@ -193,10 +192,10 @@ export class BusPassengers {
         if (p.exit<0) return false;
       }
       const out=v.i===p.exit && !(v.line.stops[v.i].f & CALL_ENTRY_ONLY);
-      const clear=out && v.near && !people.some(o=>o!==p && o.key===p.key &&
+      const clear=out && v.near && reserved!=='mid' && !people.some(o=>o!==p && o.key===p.key &&
         ((o.state==='ride' && o.ready) || (o.state==='exit' && distance(o,o.threshold.at)<.83)));
       const ready=ride(p,car,clear,dt);
-      if (ready && clear && car.ai.standT>=OPEN_TIME && v.left>.85 && now>=(p.retryAt ?? 0)) {
+      if (ready && clear && car.ai.standT>=OPEN_TIME && v.left>CLOSE_TIME+.45 && now>=(p.retryAt ?? 0)) {
         const to=landing(peds,car,v.stop);
         if (to) alight(p,peds,car,to);
         else p.retryAt=now+.4;
@@ -228,6 +227,8 @@ export class BusPassengers {
       }
       const at=door(v.car,'front');
       const target=p.front ?? door(v.car,'front',p.inside ? -.34 : .52);
+      if (reserved==='front' && !p.inside) { p.cit.standPose(); return true; }
+      if (p.inside && v.car.ai.standT<OPEN_TIME) { p.cit.standPose(); return true; }
       if (walk(p,peds,target,p.pace,dt,{at,car:v.car})) {
         if (p.front) p.front=null;
         else if (!p.inside) p.inside=true;
@@ -267,13 +268,13 @@ export class BusPassengers {
       }
       return true;
     }
-    if (mine && !p.sit && p.pauseAge>.28 && v.left>1 && !people.some(o=>o.state==='board' && o.key===p.key)) {
+    if (mine && reserved!=='front' && !p.sit && p.pauseAge>.28 && v.left>1 && !people.some(o=>o.state==='board' && o.key===p.key)) {
       const at=door(v.car,'front',.52);
       const start=p.place.front ?? p.place;
       const side=(start.x-at.x)*at.dx+(start.z-at.z)*at.dz;
       const d=distance(p,start)+distance(start,at)+.86;
       const seat=availableSeat(people,p.key);
-      if (seat>=0 && side>-.64 && d<Math.min(16,(v.left-.58)*3.2)) {
+      if (seat>=0 && side>-.64 && d<Math.min(16,(v.left-CLOSE_TIME-.16)*3.2)) {
         p.state='board';
         p.seat=seat;
         p.exit=Math.min(p.exit,v.limit-1);
@@ -282,7 +283,7 @@ export class BusPassengers {
         p.front=p.place.front;
         p.inside=false;
         p.car=v.car;
-        p.pace=Math.min(3.2,Math.max(d>6 ? 2.45 : 1.65,d/(v.left-.64)));
+        p.pace=Math.min(3.2,Math.max(d>6 ? 2.45 : 1.65,d/(v.left-CLOSE_TIME-.16)));
       }
     }
     return true;

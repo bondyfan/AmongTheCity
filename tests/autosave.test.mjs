@@ -234,8 +234,8 @@ test('the campaign writes nothing before its end, and its end is the mission poi
   assert.deepEqual([onDisk().pos.x, onDisk().pos.z], [2400, -900]);
 });
 
-test('autosave after a mission, sleep, outfit change or confirmed haircut', async () => {
-  assert.deepEqual(Object.keys(POINTS), ['clothing', 'haircut', 'mission', 'sleep']);
+test('autosave after a mission, sleep, outfit change, haircut or port transaction', async () => {
+  assert.deepEqual(Object.keys(POINTS), ['clothing', 'haircut', 'mission', 'sleep', 'ventures', 'homes', 'equipment']);
   for (const p of Object.keys(POINTS)) {
     assert.equal(isPoint(p), true);
     const n = notice(p);

@@ -2,10 +2,19 @@ import { VENUE } from './venue-data.js';
 import { CELLS } from '../stores/goodstex.js';
 import { shopLights, shopSurfaces } from './shop-shader.js';
 import { mallSurfaces } from './mall-shader.js';
+import { indoorPeopleShader } from './indoor-people-shader.js';
 import { hallSurface } from './hall-shader.js';
 import { clubSurfaces } from './club-shader.js';
+import { danceHall } from './dance-hall.js';
+import { parkingSurfaces } from './parking-shader.js';
+import { passageSurfaces } from './passage-shader.js';
+import { threshold } from '../palac/garage-plan.js';
 
 export const venueVertex=/* wgsl */`
+  if(item.surface.w==GARMENT) {
+    let wardrobe=bones[u32(-item.glow.w)];
+    if(wardrobe[1].x== -2.) {out.params.w=streetPanel(v,wardrobe[2],wardrobe[3].w);}
+  }
   if(item.surface.w==${VENUE}.) {
     out.params=v.position;
     if(item.surface.x==6.) {
@@ -29,7 +38,11 @@ export const venueShader=/* wgsl */`
 ${shopLights}
 ${shopSurfaces}
 ${mallSurfaces}
+${indoorPeopleShader}
 ${clubSurfaces}
+${danceHall}
+${parkingSurfaces}
+${passageSurfaces}
 ${hallSurface}
 
 fn dxShaft(v:Varying,t:f32,axis:vec3f) -> f32 {
@@ -86,6 +99,16 @@ fn itemSeed(v:Varying) -> f32 {
   let localN=normalize(select(-face,face,dot(face,view)>0.)+vec3f(0.,1e-10,0.));
   if(base.a<item.surface.z) {discard;}
   let gain=frame.iris.z*min(1.,frame.iris.y);
+  if(style==36u) {
+    return vec4f(danceSurface(slot,v.params,v.tint.rgb,localN,view,aa)*gain,v.tint.a);
+  }
+  if(style==37u) {return vec4f(v.tint.rgb*gain,guestShadow(v.uv)*v.tint.a);}
+  if(style>=38u && style<=41u) {
+    if(-v.params.z>=${threshold}. || v.params.y>=0.) {return vec4f(underRoof(v.position,base.rgb),base.a);}
+    let paint=select(v.tint.rgb,base.rgb,style==41u);
+    return vec4f(garageSurface(v,style,slot,paint,localN,view,aa)*gain,v.tint.a);
+  }
+  if(style==42u) {return vec4f(passageSurface(v,slot,normal,eye,aa)*gain,v.tint.a);}
   var colour=base;
   if(style<=8u) {
     let rgb=shopFinish(v,style,slot,base.rgb,normal,aa);
@@ -105,9 +128,11 @@ fn itemSeed(v:Varying) -> f32 {
     colour=gallery(v,style,slot,base,localN,view,aa);
     return vec4f(colour.rgb*gain,colour.a);
   }
-  if(style==17u) {
+  if(style==17u || (style>=43u && style<=48u)) {
     var surface=base.rgb;
     if(item.surface.w==GARMENT) {surface=clothFinish(v.params,item,surface,pixel).rgb;}
+    if(style==48u) {return vec4f(dancePerson(slot,v.position,normal,eye,surface)*gain,base.a);}
+    if(style!=17u) {return vec4f(indoorPerson(style,slot,v.position,normal,surface,gain),base.a);}
     return vec4f(surface*mallVisitor(v.position,normal)*gain,base.a);
   }
   if(style<=22u) {return dxRoom(v,style,slot,base,normal,eye,aa);}

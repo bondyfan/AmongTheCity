@@ -9,6 +9,7 @@ import { setCatalog, entry } from '../../../js/characters/cast.js';
 import { validLook, decodeLook } from '../../../js/characters/appearance.js';
 import { sanitizeName } from '../../../js/nickname.js';
 import { parse, SAVE_VERSION } from '../../../js/savegame.js';
+import { validSaveSlot, freeSlotId } from '../../../js/free-slots.js';
 import { sessionSeconds } from '../../account-proxy.js';
 import { checkpoint } from './checkpoints.js';
 
@@ -28,7 +29,6 @@ const ok = data => ({ status: 200, ...data });
 // Only the signed-in tab gets this hint. Keep it out of tickets, public
 // characters and socket attachments. A subsequent login decides it anew.
 const devAccess = p => p.autoDev === true ? { devModeMs: Math.min(12 * 3600000, Math.max(0, p.until - Date.now())) } : {};
-const slotRE = /^atc-save(?:-free)?(?:-us-cape|-be-liege)?$/;
 const revisionRE = /^[a-f0-9-]{36}$/;
 
 export class PlayerProfile extends DurableObject {
@@ -54,7 +54,7 @@ export class PlayerProfile extends DurableObject {
   // Synchronous compare and swap. Keep a revision on reset so an old tab
   // cannot resurrect a cleared campaign. Retrying the same write is safe.
   saveGame(p, { uid, slot, base, revision, state }) {
-    if (uid !== p.uid || typeof slot !== 'string' || !slotRE.test(slot) ||
+    if (uid !== p.uid || !validSaveSlot(slot) ||
         typeof revision !== 'string' || !revisionRE.test(revision)) return fail(422);
     const current = this.sql.exec('SELECT revision FROM saves WHERE slot=?', slot).toArray()[0]?.revision ?? null;
     if (current === revision) return ok({ revision });
@@ -63,7 +63,7 @@ export class PlayerProfile extends DurableObject {
     if (state !== null) {
       if (state?.v !== SAVE_VERSION || !Number.isSafeInteger(state.savedAt) || state.savedAt <= 0) return fail(422);
       const clean = parse(JSON.stringify(state));
-      if (!clean.ok) return fail(422);
+      if (!clean.ok || (freeSlotId(slot) && !clean.state.freeCharacter)) return fail(422);
       json = JSON.stringify(clean.state);
     }
     this.sql.exec('INSERT OR REPLACE INTO saves(slot,revision,data) VALUES(?,?,?)',slot,revision,json);

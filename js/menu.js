@@ -3,7 +3,7 @@ import { MOBILE, RECOVERY } from './mobile.js';
 import { windows, desktopEntry } from './windows-desktop.js';
 import { appMenuActions } from './webapp.js';
 // ---- Main menu: the screen before Pardubice ----
-// showMenu resolves before boot. Free play keeps both saved characters in
+// showMenu resolves before boot. Free play keeps all saved characters in
 // one picker. Existing campaign and race links can still enter directly.
 //
 // The multiplayer button gates on the server actually being up: the same
@@ -262,9 +262,9 @@ export function showMenu(onStart) {
           location.assign(url);
           return;
         }
-        choice.name = loadName();
+        choice.name = choice.freeName || loadName();
         if (choice.resumeRegion && choice.resumeRegion !== region().id) {
-          const pos = freeProfiles().profiles.find(p => p.resume && !p.local)?.state.pos;
+          const pos = choice.resumePos;
           if (pos) enterRegion(choice.resumeRegion,pos,{resume:true,live:{choice,name:choice.name}});
           return;
         }

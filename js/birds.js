@@ -215,7 +215,7 @@ export class Birds {
     if (!hard && f.cand.kind === KIND.GROUND) {
       // a hop: the same patch, a few metres further from whoever is walking through
       const d = 4 + 3 * rnd01(h), nx = f.x + ax * d, nz = f.z + az * d;
-      if (!(this.topAt(nx, nz) > b0.y + 1.5)) {
+      if (!(this.topAt(nx, nz) > b0.y + 1.5) && !this.env.world?.stationPassages?.surfaceOpening?.(nx,nz,2)) {
         dest = { ...f.cand, x: nx, z: nz, hop: true };
         pts = routeHop(f.x, b0.y, f.z, nx, this.groundY(nx, nz), nz);
       }

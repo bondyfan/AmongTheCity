@@ -68,13 +68,14 @@ export function pumpAt(city, x, z, margin = 1.5) {
 }
 
 /**
- * The fuel shop the player stands at on foot: a forecourt within `r` metres
- * of its frame centre (the till is under or beside the canopy), or null.
+ * Legacy maps without a shop survey still use the forecourt radius.
+ * Surveyed stations sell at their indoor till or have pumps only.
  */
 export function shopAt(city, x, z, r = 18) {
   let best = null, bd = Infinity;
   for (let i = 0; i < _pumps.length; i++) {
     const p = _pumps[i];
+    if (p.shop !== undefined) continue;
     const dx = p.p[0] - x, dz = p.p[1] - z;
     if (dx * dx + dz * dz > REACH2) continue;
     const f = frameOf(city, p);

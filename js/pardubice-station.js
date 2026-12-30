@@ -26,7 +26,7 @@ export function pardubiceStation(s, scene, world) {
   under.name = s.name + ' • podchody';
   under.position.set(s.x, s.bottom, s.z);
   under.rotation.y = -s.angle;
-  const below = stationKit(under);
+  const below = stationKit(under,s.rooms);
   buildUnderpass(s, below);
   below.finish();
   scene.add(under);

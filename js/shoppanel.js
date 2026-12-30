@@ -4,11 +4,14 @@
 // when the sale went through, so a refused payment leaves the panel exactly as
 // it was and the buttons re-read the balance.
 
-import { charge, relaxed } from './playrules.js';
+import { relaxed } from './playrules.js';
 import { makePanel, el } from './panel.js';
 import { fuelTypeOf } from './fuel.js';
 import { PRICE, kc } from './prices.js';
 import { brunch } from './epee/menu.js';
+import { renderDeal } from './premium/fleet/deal.js';
+import { renderFleet } from './premium/fleet/screen.js';
+import { onPremiumChange } from './premium/access.js';
 
 function payRow(icon, title, line, price, label, can, onClick, cost = true) {
   const r = el('div', 'atc-pn-row');
@@ -69,9 +72,17 @@ export class FoodPanel {
 
 // ---- cars -----------------------------------------------------------------
 export class CarPanel {
-  constructor({ onBuy, onRepair, onCanister, money }) {
+  constructor({ onBuy, onRepair, onCanister, money, garage }) {
     this.onBuy = onBuy; this.onRepair = onRepair; this.onCanister = onCanister; this.money = money;
-    this.panel = makePanel({ title: '', narrow: true });
+    this.garage = garage;
+    this.panel = makePanel({ title: '', narrow: true, onClose: () => {
+      this.unsubscribe?.();
+      this.unsubscribe = null;
+    } });
+    this.panel.card.tabIndex = -1;
+    this.panel.card.addEventListener('keydown', e => {
+      if (e.code === 'Space') e.stopPropagation();
+    });
     this._view = null;
   }
   get isOpen() { return this.panel.isOpen; }
@@ -84,7 +95,22 @@ export class CarPanel {
   show(view) {
     this._view = view;
     this._draw();
+    this._open();
+  }
+
+  showFleet() {
+    this._view = null;
+    this.panel.setTitle('MOJE AUTA');
+    this.panel.sub.textContent = kc(this.money());
+    renderFleet(this.panel.body,this.garage,() => this.panel.close());
+    this._open();
+  }
+
+  _open() {
+    this.panel.card.setAttribute('aria-label', this._view?.name ?? 'Moje auta');
     if (!this.panel.isOpen) this.panel.open();
+    this.panel.card.focus({preventScroll:true});
+    this.unsubscribe ??= onPremiumChange(() => this._view ? this._draw() : this.showFleet());
   }
 
   _draw() {
@@ -114,21 +140,29 @@ export class CarPanel {
       if (v.repair <= 0 && !v.canister) {
         body.appendChild(el('p', 'atc-pn-note', 'Auto je v pořádku. Je uložené, najdeš ho na mapě a počká tam, kde ho necháš.'));
       }
+      const fleet = el('div');
+      renderFleet(fleet,this.garage,() => this.panel.close());
+      body.append(fleet);
       return;
     }
     if (!v.offer) {
       body.appendChild(payRow('🚫', v.name, 'Tohle není na prodej', null, null, false, null));
       return;
     }
-    const total = charge(Math.max(0, v.offer.price - v.tradeIn));
     body.appendChild(payRow('🚗', v.name,
       relaxed ? state : v.offer.note + ' · ' + state + ' · v ceníku ' + kc(v.offer.list), v.offer.price, null, false, null));
-    if (!relaxed && v.tradeIn > 0)
-      body.appendChild(payRow('↔️', 'Protiúčet', 'Tvoje dosavadní auto jde na protiúčet', -v.tradeIn, null, false, null, false));
-    body.appendChild(payRow('✅', relaxed ? 'Převzít auto' : 'K zaplacení', !relaxed && total > have ? 'Chybí ' + kc(total - have) : 'Auto bude tvoje',
-      total, relaxed ? 'Převzít' : 'Koupit', relaxed || have >= total,
-      () => { if (this.onBuy(v.car)) this.panel.close(); }));
+    const root = el('div'), g = this.garage;
+    body.append(root);
+    renderDeal({ root, garage:g, price:v.offer.price, money:this.money, source:'street',
+      valid:() => this.isOpen && g.carAt(g.h.player.pos.x,g.h.player.pos.z) === v.car &&
+        g.view(v.car).offer?.price === v.offer.price && Math.abs(v.car.speed ?? 0) <= 1,
+      purchase:quote => {
+        if (!this.onBuy(v.car,quote)) return 'Nákup se nezdařil. Zkontroluj cenu a svoje zaparkované auto.';
+        this.panel.close();
+        return '';
+      },
+    });
     body.appendChild(el('p', 'atc-pn-note',
-      'Vlastní auto se ukládá, je vidět na mapě, počká tam, kde ho necháš, a můžeš si ho nechat opravit.'));
+      'Aktivní vůz najdeš na mapě. Nákup se uloží při příštím automatickém uložení.'));
   }
 }

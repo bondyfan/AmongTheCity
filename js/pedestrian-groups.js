@@ -160,6 +160,7 @@ export class WalkingGroups {
       peers = sys.street?.frame?.sets?.[1];
     if (cap > 0)
       for (const route of this.index.nearby(sys, fx, fz, RANGE)) {
+        if (sys.terrain?.clearWay?.(route.path) === false) continue;
         if (q && (route.x - q.x) ** 2 + (route.z - q.z) ** 2 < (q.r + route.span * 0.5 + 3) ** 2) continue;
         const day =
           sys._kStreet +
@@ -263,8 +264,7 @@ export class WalkingGroups {
         if (!jumped && !peers?.has(s.key) && !sys._hidden(pose.x, pose.z, fx, fz)) continue;
         sys.sharedHealth?.(s);
         if (s.held) continue;
-        sys._attach(s, wt);
-        live++;
+        if (sys._attach(s, wt)) live++;
       }
     }
   }

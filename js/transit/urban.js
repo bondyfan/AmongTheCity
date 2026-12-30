@@ -4,9 +4,10 @@ import { TRANSIT_BODY, cityBusJoints } from '../transitbody.js';
 
 // Urbanway-inspired body on the existing game chassis. The centre of each
 // boarding door stays on its simulation anchor. All dimensions in metres.
-const stops = TRANSIT_BODY.bus.doors;
-export const leaves = [[stops.front-5.5,.53],[stops.mid-5.5,.72],[2.21,.61]]
-  .map(([mid,w])=>[mid-w,mid+w]);
+export const leaves = Object.entries(TRANSIT_BODY.bus.doors).map(([name,d])=>{
+  const w=TRANSIT_BODY.bus.halfWidth[name];
+  return [d-5.5-w,d-5.5+w];
+});
 const finish = (hex,r=.46,m=.05) => ({c:new THREE.Color(hex).toArray(),r,m});
 const crimson = finish(0xd21c2c,.31);
 const seal = finish(0x282f34,.67);

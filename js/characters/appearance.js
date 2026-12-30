@@ -19,9 +19,10 @@ export const FREE_LOOK_KEY = 'atc-look-free';
 let slot = LOOK_KEY;
 // Keep the confirmed choice usable for this game when storage is blocked.
 let sessionLook;
-export const cuts = Object.freeze({ crop: 'Krátká ofina', wave: 'Vlna na stranu', crest: 'Vysoké číro' });
-const cutLetter = {crop:'C', wave:'W', crest:'H'};
-const styledHG = /^6([CWH])([a-z]{1,9}|F)(?:-([A-Za-z0-9_-]{25}(?:[A-Za-z0-9_-]{2})?))?$/;
+export const cuts = Object.freeze({ crop: 'Krátká ofina', wave: 'Vlna na stranu', crest: 'Vysoké číro',
+  quiff: 'Pompadour', bob: 'Mikádo' });
+const cutLetter = {crop:'C', wave:'W', crest:'H', quiff:'Q', bob:'B'};
+const styledHG = /^6([CWHQB])([a-z]{1,9}|F)(?:-([A-Za-z0-9_-]{25}(?:[A-Za-z0-9_-]{2})?))?$/;
 const SHAPE = /^([12])-([a-z0-9_]{1,12})-([a-z0-9_]{1,12})(?:-([a-z]{1,8}))?$/;
 
 /** { head, body } to a code. */

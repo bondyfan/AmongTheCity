@@ -47,7 +47,7 @@ function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false,cove
   Object.assign(graphics,{backend,active:'webgpu',inWorld:true});
   const no=()=>false;
   const env={
-    ignitionKey:{check:no},streetDispatch:null,
+    ignitionKey:{check:no},raceLeaving:false,raceChoice:null,needsLandscape:false,
     nativeDisplay,graphics,performance:{now:()=>now},document:{hidden,body:{classList:{contains:no}}},
     clock:{getDelta(){const dt=(now-previous)/1000;previous=now;return dt;}},
     setInterval(fn,ms){assert.equal(ms,66);interval=fn;},
@@ -55,7 +55,7 @@ function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false,cove
     record(dt,visible){steps.push([dt,visible]);},
     submit(){backend.updateBuffers();backend.trackSubmission();submitted++;},
     net:{},game:{mode:'play'},MOBILE:mobile,graphicsLost:false,raceSession:race?{}:null,
-    policeRadio:{},police:null,placement:null,world:null,spaceflight:null,roomCars:null,
+    policeRadio:{},streetDispatch:{active:true,stop(){this.active=false;}},police:null,placement:null,world:null,spaceflight:null,roomCars:null,
     pickupVisit:null,antiStrike:null,playerHit:null,hospitalExit:null,welcome:null,raceArrival:null,
     lawnSpray:{stop(){}},cropRustle:{stop(){}},shopping:no,visiting:no,shadowPressure:no,getSettings:()=>({}),
     fistsBusy:no,fistsTaken:no,anyPanelOpen:no,shopFillsView:no,$id:id=>covered && id==='enter-overlay',
@@ -65,7 +65,8 @@ function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false,cove
   const step='function stepGame(dt,visible,deferUploads){record(dt,visible);'+pump+'}';
   const start=runInNewContext(timer+'\n'+step+'\n'+loop+'\ntick',env);
   return {
-    requests,callbacks,steps,meter,writes,backend,document:env.document,
+    requests,callbacks,steps,meter,writes,backend,document:env.document,streetDispatch:env.streetDispatch,
+    soloPortrait(value){env.net=null;env.needsLandscape=value;},
     get photos(){return photos;},get submitted(){return submitted;},
     get timerInstalled(){return !!interval;},
     begin(){start();},
@@ -73,6 +74,20 @@ function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false,cove
     timer(ms){now+=ms;interval();},
   };
 }
+
+test('portrait suspends solo play without accumulating elapsed time or losing the frame callback',t=>{
+  const h=harness(t,{mobile:true});
+  h.begin();
+  h.soloPortrait(true);
+  h.raf(1400);
+  h.raf(30000);
+  assert.equal(h.submitted,1);
+  assert.deepEqual(h.steps,[]);
+  h.soloPortrait(false);
+  h.raf(17);
+  assert.equal(h.submitted,2);
+  assert.deepEqual(h.steps,[[.017,.017]]);
+});
 
 for(const fail of [false,true]) test('GPU wait bounds timer uploads and resumes once on '+(fail?'rejection':'completion'),async t=>{
   const h=harness(t);
@@ -123,6 +138,7 @@ for(const mobile of [false,true]) test('hidden multiplayer timer retains simulat
   const h=harness(t,{mobile});
   h.begin();h.document.hidden=true;
   h.timer(1000);h.timer(1000);
+  assert.equal(h.streetDispatch.active,false);
   assert.equal(h.submitted,1);
   assert.equal(h.photos,0);
   assert.ok(Math.abs(h.steps.reduce((n,[dt])=>n+dt,0)-2)<1e-8);

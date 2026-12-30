@@ -63,6 +63,7 @@ import { gateFloor } from './kuneticka/bailey.js';
 import { landmarkOf, landmarkSolids, solidHas } from './landmarks.js';
 import { pushWalkBox } from './walk-box.js';
 import { ModelDamage } from './model-damage/world.js';
+import { FacadeScuffs } from './facade-impact.js';
 import { returnBuilding } from './model-damage/return-sites.js';
 import { isOldBridgeWay } from './landmarks-praha.js';
 import { Terrain, groundFor } from './terrain.js';
@@ -747,6 +748,7 @@ export class CityWorld {
     // interiors stream on their own schedule (they only matter on foot, and
     // they must keep running even while the chunk streamer has nothing to do)
     this.interiors.update(dt, focus, opts?.onFoot ?? false);
+    this.facadeScuffs?.update(dt, focus);
     this.gardens?.step(focus,dt);
     this.piers?.step(focus,dt);
     this.poles?.update(dt);
@@ -1988,6 +1990,7 @@ export class CityWorld {
   }
 
   surfaceY(x, z, near, track) {
+    if (this.circuit?.covers(x,z)) return this.circuit.contact(x,z,track,_surf);
     const parking = this.interiors?.palac?.driveY(x,z,near) ?? this.brezuvky?.driveY(x,z);
     if (parking != null) {
       if (track) Object.assign(track,{x,z,y:parking,span:null,station:0,loose:0});
@@ -2168,6 +2171,7 @@ export class CityWorld {
   // `near` — roughly where the asker is; see `levels` above for why a deck over
   // your head is not the ground you are standing on.
   heightAt(x, z, near, rise) {
+    if (this.circuit?.covers(x,z)) return this.circuit.contact(x,z,null,_surf).y;
     const apron = this.cape?.apronY(x,z);
     if (apron != null) return apron;
     const landing=miruLandingY(this.city,this.terrain,x,z);
@@ -2691,6 +2695,12 @@ export class CityWorld {
     }
   }
 
+  // Cosmetic bumper strikes never promote a building or enter the blast log.
+  scuffFacade(hit) {
+    this.facadeScuffs ??= new FacadeScuffs(this.scene, this.interiors);
+    this.facadeScuffs.add(hit);
+  }
+
   /** Is there destructible-model geometry at this point? (rocket impacts) */
   solidAt(x, y, z, traced=false) {
     return this.antiStrike?.solid(x,y,z) || this.oldSquare?.solidAt(x,y,z) ||
@@ -2706,6 +2716,7 @@ export class CityWorld {
   // and (once shot at) holes. Vehicles keep the solid footprint until a
   // blast opens it, then collide with the surviving pieces too.
   collide(pos, radius, opts) {
+    if (this.circuit?.covers(pos.x,pos.z) && this.circuit.collide(pos,radius,opts)) return true;
     if (opts?.interior && this.clubs?.near) {
       const clubHit = this.clubs.collide(pos, radius, opts);
       if (clubHit != null) return clubHit;
@@ -2861,7 +2872,10 @@ export class CityWorld {
             }
             continue;
           }
-          pushed = this._pushOutOfPoly(pos, radius, s.ring, s.holes, true) || pushed;
+          if (this._pushOutOfPoly(pos, radius, s.ring, s.holes, true)) {
+            pushed = true;
+            opts?.facadeProbe?.(b, s);
+          }
         }
         continue;
       }
@@ -2871,10 +2885,16 @@ export class CityWorld {
       if (garageCar && palacPart(b)) continue;
       const wreck = !walker && lv != null && this.interiors?.models?.get(b._id);
       if (wreck?.damaged && wreck.ruinK > 0) {
-        pushed = wreck.pushOut(pos, radius, opts.yLo ?? lv, opts.yHi ?? lv + 1.55) || pushed;
+        if (wreck.pushOut(pos, radius, opts.yLo ?? lv, opts.yHi ?? lv + 1.55)) {
+          pushed = true;
+          opts.facadeProbe?.(b);
+        }
         continue;
       }
-      pushed = this._pushOutOfPoly(pos, radius, b.o, b.i, true) || pushed;
+      if (this._pushOutOfPoly(pos, radius, b.o, b.i, true)) {
+        pushed = true;
+        opts?.facadeProbe?.(b);
+      }
     }
     // Water only exists at ground level — ON A BRIDGE the point stands x,z
     // inside the Labe polygon yet 0.85 m above it, and pushing it to the bank
@@ -3032,8 +3052,8 @@ export class CityWorld {
    * applyHit({x, y, z, r, id}) → boolean — the one door every blast goes
    * through, local or relayed or replayed out of a snapshot. Applies the damage
    * NOW if the ground is loaded, otherwise queues it against onTileLoaded.
-   * Returns true when the damage actually landed, false when it was queued or
-   * refused.
+   * Returns true for an applied blast, even in empty space. The optional
+   * outcome tracks newly destroyed pieces separately from that receipt.
    *
    * `id` is the identity of the BLAST, not of the packet, and it is what keeps
    * the mesh honest: a hit whose id has been seen is ignored, so replaying a
@@ -3043,7 +3063,8 @@ export class CityWorld {
    * else. Forward it — without it a hit that reaches a player twice (once live,
    * once inside somebody's snapshot) detonates twice.
    */
-  applyHit(hit, replay = false) {
+  applyHit(hit, replay = false, outcome = null) {
+    if (outcome) outcome.damaged = false;
     if (!hit) return false;
     const x = +hit.x, y = +hit.y, z = +hit.z;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false;
@@ -3068,9 +3089,11 @@ export class CityWorld {
       },rec);
     }
     this._rememberHit(rec);
-    this.modelDamage?.blast(rec);
+    this.facadeScuffs?.clearNear(rec);
+    const modelDamage = this.modelDamage?.blast(rec);
+    if (outcome && modelDamage) outcome.damaged = true;
     // Both live rocket launchers supply the exact configured blast radius.
-    // Wall impacts from vehicles supply 2–3.2 m. Never arm a defaulted
+    // Structural vehicle hits stay below the rocket radius. Never arm a defaulted
     // radius, a clamped packet or a demolition history replay.
     if (!replay && hit.r === MISSILE.blast) this.incidents?.arm(rec);
     if (!this._hitReady(x, z)) {
@@ -3078,7 +3101,8 @@ export class CityWorld {
       if (this._pendingHits.length > PENDING_HITS_MAX) this._pendingHits.shift();
       return false;
     }
-    this.damageBuilding(rec, x, y, z, r, this.repairs && rec);
+    const lost = this.damageBuilding(rec, x, y, z, r, this.repairs && rec);
+    if (outcome && lost > 0) outcome.damaged = true;
     return true;
   }
 
@@ -3127,9 +3151,11 @@ export class CityWorld {
     // Targets are nearest first. Two buildings sharing a party wall can
     // both lose panels, but only one can claim this point of ignition.
     const rocket = this.incidents?.take(hit) ? { hit } : null;
+    let lost = 0;
     for (const [distance, b] of this._blastTargets(x, y, z, r))
-      this.interiors.damage(b, x, y, z, r, 1, time, changed, rocket, distance === 0);
+      lost += this.interiors.damage(b, x, y, z, r, 1, time, changed, rocket, distance === 0);
     for (const key of changed) this._rebuildBuildings(key);
+    return lost;
   }
 
   prepareBlast({ x, y, z }, r) {

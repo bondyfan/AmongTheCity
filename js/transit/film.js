@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { deferSheet } from '../loading/mobile-sheet.js';
 import { campaigns } from '../ads/campaigns.js';
 import { busSheet, widePrint, smallPrint, digitPrint, fleetMark, WIDTH, HEIGHT } from '../ads/bus-print.js';
 import { livery } from './fleet.js';
@@ -74,6 +75,8 @@ const active = new Set();
 export function printBus(group,body,shape,index) {
   if (!stock) {
     const map=new THREE.CanvasTexture(busSheet());
+    // Keep the vector recipe for re-upload when the last bus leaves view.
+    deferSheet(map, g => busSheet(g.canvas), {painted:true});
     map.anisotropy=4;
     map.colorSpace=THREE.SRGBColorSpace;
     stock=new THREE.MeshStandardMaterial({map,roughness:.43,metalness:.03});

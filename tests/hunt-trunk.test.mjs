@@ -19,15 +19,20 @@ function setup(t,kind,heading=0) {
   const trunk=createHuntTrunk(), loads=new Map(), animals=[], notes=[];
   const ctx={
     scene,cars:[car],game:{},player:{grounded:true,pos:{},y:0},held:null,
-    notify:m=>notes.push(m), cargo:c=>loads.get(c)??null,
-    transfer(c,hand,load) {
-      if (ctx.held!==hand || ctx.cargo(c)!==load || !!hand===!!load) return false;
+    notify:m=>notes.push(m), cargo:c=>loads.get(c)?.[0]?.animal??null,
+    ready:()=>!ctx.game.car && !ctx.player.boarding && !ctx.player.exiting,
+    reach(){},
+    manifest:c=>loads.get(c)??[],
+    transfer(c,hand,load,entry) {
+      const list=ctx.manifest(c);
+      if (ctx.held!==hand || !!hand===!!load || (!!load && !list.includes(entry))) return false;
       ctx.held=load;
       if (hand) {
-        loads.set(c,hand);
+        list.push(entry);
+        loads.set(c,list);
         poseAnimal(hand.root,{fall:1});
         hand.root.visible=false;
-      } else loads.delete(c);
+      } else list.splice(list.indexOf(entry),1);
       return true;
     },
   };
@@ -36,12 +41,13 @@ function setup(t,kind,heading=0) {
     ctx.player.pos={x:c.x+cs*side+sn*z,z:c.z-sn*side+cs*z};
     ctx.player.y=c.y;
   }
-  function hold(species='roe') {
+  function hold(species='hare',scale=1) {
     const root=makeAnimal(species);
     poseAnimal(root,{fall:1});
+    root.scale.setScalar(scale);
     scene.add(root);
     root.position.set(ctx.player.pos.x,1.58,ctx.player.pos.z);
-    ctx.held={id:animals.length,species,root,scale:1};
+    ctx.held={id:animals.length,species,root,scale};
     animals.push(root);
     return ctx.held;
   }
@@ -54,7 +60,7 @@ function setup(t,kind,heading=0) {
   const offer=()=>trunk.offer(ctx);
   function act(label,alt=false) {
     const o=alt ? offer()?.alt : offer();
-    assert.equal(o?.label,label,kind);
+    assert.equal(o?.label.split(' · ')[0],label,kind+' '+o?.label);
     assert.equal(o.run(),true);
   }
   stand();
@@ -154,7 +160,7 @@ test('only accessible from the rear on foot, on the same level, for idle passeng
   setPlayRules({mode:'single',freeroam:true,realistic:false});
   try { act('Otevřít kufr'); }
   finally { setPlayRules({}); }
-  for (const kind of ['bus','truck','van','roadster']) assert.equal(setup(t,kind).offer(),null);
+  for (const kind of ['bus','truck','roadster']) assert.equal(setup(t,kind).offer(),null);
 });
 
 test('a frozen drive speed after exiting does not lock a stationary boot',t=>{
@@ -171,7 +177,7 @@ test('a frozen drive speed after exiting does not lock a stationary boot',t=>{
   assert.equal(offer(),null);
 });
 
-for (const [kind,species] of [['bmw','boar'],['octaviaCombi','roe'],['fabia','hare']]) {
+for (const [kind,species] of [['bmw','rabbit'],['octaviaCombi','roe'],['fabia','hare']]) {
   test(kind+': same '+species+' on shoulder, in trunk, after simulated ride and back',t=>{
     const {car,ctx,advance,hold,act,stand,offer,fleet}=setup(t,kind,.92);
     const a=hold(species), root=a.root;
@@ -249,7 +255,7 @@ test('opening never swaps two occupied slots, rejected transfers preserve the mo
   act('Zavřít kufr',true); advance(1.6);
   const b=hold('boar');
   act('Otevřít kufr'); advance();
-  assert.equal(offer().label,'Zavřít kufr');
+  assert.match(offer().label,/Nevejde/);
   assert.equal(ctx.held,b);
   assert.equal(ctx.cargo(car),a);
   ctx.held=null;
@@ -279,18 +285,32 @@ test('closing or walking away mid-lift returns the same catch to the boot',t=>{
   assert.equal(a.root.visible,false);
 });
 
-test('each wildlife skeleton fits the cargo floor, leaving species and size intact',t=>{
-  const {car,hold,act,advance,ctx}=setup(t,'fabia');
+test('Fabia checks the folded mesh at the original scale, including during handoff',t=>{
+  const {car,hold,act,advance,ctx,offer}=setup(t,'fabia');
   act('Otevřít kufr'); advance();
   for(const name of Object.keys(ANIMALS)) {
-    const a=hold(name);
-    act('Naložit úlovek'); advance();
-    const bounds=new T.Box3().setFromObject(a.root,true).translate(car.mesh.position.clone().negate());
-    assert.ok(bounds.min.y>.36 && bounds.max.y<1.1,name);
-    assert.ok(bounds.min.x>-.61 && bounds.max.x<.61,name);
-    assert.ok(bounds.min.z>1.09 && bounds.max.z<2.01,name);
-    assert.equal(a.scale,1);
-    act('Vyložit úlovek'); advance();
+    const a=hold(name,1.04);
+    if(!['hare','rabbit'].includes(name)) {
+      assert.match(offer().label,/Nevejde/,name);
+      assert.ok(offer().run());
+      assert.equal(ctx.held,a);
+      assert.equal(ctx.cargo(car),null);
+      assert.equal(a.root.scale.x,1.04);
+      ctx.held=null;
+      continue;
+    }
+    for(const action of ['Naložit úlovek','Vyložit úlovek']) {
+      act(action);
+      for(let i=0;i<55;i++) {
+        advance(1/60);
+        assert.ok(a.root.scale.distanceTo(new T.Vector3(1.04,1.04,1.04))<1e-8);
+      }
+      if(ctx.held) continue;
+      const bounds=new T.Box3().setFromObject(a.root,true).translate(car.mesh.position.clone().negate());
+      assert.ok(bounds.min.y>.36 && bounds.max.y<1.1,name);
+      assert.ok(bounds.min.x>-.61 && bounds.max.x<.61,name);
+      assert.ok(bounds.min.z>1.09 && bounds.max.z<2.01,name);
+    }
     assert.equal(ctx.held,a);
     ctx.held=null;
   }
@@ -319,4 +339,115 @@ test('front door, despawn and disposal leave original parts and input intact',t=
   assert.equal(body.layers.mask,mask);
   assert.equal(old.run(),false);
   assert.equal(offer(),null);
+});
+
+test('van doors, measured clearance, selective removal and freed capacity', t=>{
+  const {ctx,car,stand,act,advance,hold,offer}=setup(t,'van');
+  act('Otevřít kufr');advance();
+  assert.ok(car.mesh.getObjectByName('van-door-left').rotation.y < -1.5);
+  assert.ok(car.mesh.getObjectByName('van-door-right').rotation.y > 1.5);
+  hold('stag',1.18);
+  assert.match(offer().label,/Nevejde/);
+  const a=hold('stag',1), b1=offer();
+  assert.match(b1.label,/0\/4.*\+2/);
+  act('Naložit úlovek');advance();
+  const b=hold('stag',.96);
+  assert.match(offer().label,/2\/4/);
+  act('Naložit úlovek');advance();
+  const [A,B]=[a,b].map(v=>new T.Box3().setFromObject(v.root,true).translate(car.mesh.position.clone().negate()));
+  assert.ok(A.max.x<B.min.x && A.min.x>-.75 && B.max.x<.75);
+  for(const box of [A,B]) {
+    assert.ok(box.min.y>.55 && box.max.y<1.91);
+    assert.ok(box.min.z>.13 && box.max.z<2.32);
+  }
+  assert.equal(offer().label.includes('4/4'),true);
+  const extra=hold('rabbit');
+  assert.match(offer().label,/Nevejde/);
+  assert.equal(ctx.held,extra);
+  ctx.held=null;
+  stand(car,-.55);
+  const stale=offer();
+  stand(car,.55);
+  assert.equal(stale.run(),false);
+  assert.match(offer().label,/2\. Jelen/);
+  act('Vyložit úlovek');advance();
+  assert.equal(ctx.held,b);
+  assert.deepEqual(ctx.manifest(car).map(e=>e.animal),[a]);
+  assert.match(offer().label,/2\/4/);
+  act('Naložit úlovek');advance();
+  stand(car,-.55);
+  act('Vyložit úlovek');advance();
+  assert.equal(ctx.held,a);
+  act('Zavřít kufr',true);advance();
+  assert.equal(car.mesh.getObjectByName('van-door-left'),undefined);
+  assert.equal(b.root.visible,false);
+});
+
+test('open Ranger bed has a hinged tailgate and a persistent exposed load', t=>{
+  const {car,act,advance,hold,offer,ctx}=setup(t,'ranger');
+  act('Otevřít čelo korby'); advance();
+  const pivot=car.mesh.userData.rangerTailgate;
+  assert.ok(pivot.rotation.x>1.5);
+  hold('stag');
+  assert.match(offer().label,/Chybí upínací sada/);
+  const a=hold('boar');
+  act('Naložit úlovek');advance();
+  act('Zavřít čelo korby',true);advance();
+  assert.equal(pivot.rotation.x,0);
+  assert.ok(a.root.visible);
+  assert.equal(a.root.parent,car.mesh.userData.body);
+  act('Otevřít čelo korby');advance();
+  act('Vyložit úlovek');advance();
+  assert.equal(ctx.held,a);
+});
+
+test('four small loads fill all van units, each remains selectable', t=>{
+  const {ctx,car,stand,act,advance,hold,offer}=setup(t,'van');
+  act('Otevřít kufr');advance();
+  const catches=[];
+  for(const species of ['rabbit','hare','rabbit','hare']) {
+    catches.push(hold(species));
+    act('Naložit úlovek');advance();
+  }
+  const list=ctx.manifest(car);
+  assert.equal(list.length,4);
+  hold('rabbit');
+  assert.match(offer().label,/Nevejde se.*4\/4/);
+  ctx.held=null;
+  for(let i=3;i>=0;i--) {
+    stand(car,.69);
+    act('Vyložit úlovek');advance();
+    assert.ok(catches.includes(ctx.held));
+    catches.splice(catches.indexOf(ctx.held),1);
+    ctx.held=null;
+    assert.equal(list.length,i);
+  }
+  act('Zavřít kufr');
+});
+
+test('bed sides and closed tailgate contain sliding cargo, lowered gate extends its travel',async t=>{
+  const {slideCargo}=await import('../js/hunting/cargo-physics.js');
+  const {ctx,car,act,advance,hold}=setup(t,'ranger');
+  act('Otevřít čelo korby');advance();
+  for(const species of ['rabbit','hare']) {
+    hold(species);
+    act('Naložit úlovek');advance();
+  }
+  const list=ctx.manifest(car),[a,b]=list;
+  for(let i=0;i<60;i++) {
+    car.speed+=.18;
+    car._lat-=.18;
+    for(const e of list) {
+      assert.equal(slideCargo(car,e,1/60,list,false),undefined);
+      assert.ok(Math.abs(e.x)+e.w*.5<=e.space.half+.0001);
+      assert.ok(e.z+e.d*.5<=e.space.back+.0001);
+    }
+    assert.ok(Math.abs(a.x-b.x)>=(a.w+b.w)/2-.0001 || Math.abs(a.z-b.z)>=(a.d+b.d)/2-.0001);
+  }
+  let fell;
+  for(let i=0;i<70 && !fell;i++) {
+    car.speed+=.22;
+    fell=slideCargo(car,a,1/60,list,true);
+  }
+  assert.ok(fell && a.z>a.space.back+.5);
 });

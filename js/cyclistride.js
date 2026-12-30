@@ -61,9 +61,6 @@ export function rideStep(sys, r, dt, wt, cx, cz) {
     r.late += dt;
     if (!r.ghost) { r.ghost = true; r.ghostT = 0; if (s.body === r) { s.body = null; s.held = 1; } sys.stats.late++; }
   }
-  const moved = arc - r.arc;
-  r.arc = arc;
-
   // where that is, and a step aside for whoever is in the way
   planPose(plan, arc, r.hintS, _P);
   // (only while rolling: a bicycle standing at a kerb does not slide sideways)
@@ -79,6 +76,19 @@ export function rideStep(sys, r, dt, wt, cx, cz) {
     dx = -Math.sin(sample.h); dz = -Math.cos(sample.h);
     x = sample.x + dx*ds; z = sample.z + dz*ds;
   }
+  let way = plan.legs[_P.leg].w.r;
+  _P.x = x; _P.z = z;
+  if (sys.ground?.fit?.(_P, way) === false) {
+    way = plan.legs[r.leg].w.r;
+    if (sys.ground.fit(r, way) === false) return false;
+    x = r.x; z = r.z; r.v = 0; arc = r.arc;
+    dx = r.dx; dz = r.dz;
+    _P.leg = r.leg; _P.curv = r.curv;
+  } else {
+    x = _P.x; z = _P.z;
+  }
+  const moved = arc - r.arc;
+  r.arc = arc;
   r.x = x; r.z = z; r.dx = dx; r.dz = dz; r.curv = _P.curv; r.leg = _P.leg;
   r.heading = Math.atan2(-dx, -dz);
 
@@ -91,7 +101,7 @@ export function rideStep(sys, r, dt, wt, cx, cz) {
   const wb = (B.frontF - B.rearF) * sc;
   const ga = r.ga, gy = r.gy;
   if ((arc - ga[r.gi] > 0.5 || arc < ga[r.gi]) && sys.ground) {
-    const yf = sys.ground.heightAt(x + dx * B.frontF * sc, z + dz * B.frontF * sc);
+    const yf = sys.ground.heightAt(x + dx * B.frontF * sc, z + dz * B.frontF * sc, way);
     if (Number.isFinite(yf)) { r.gi = (r.gi + 1) & 3; ga[r.gi] = arc; gy[r.gi] = yf; }
   }
   // (the front wheel has rolled on since it last asked: carry the slope forward)

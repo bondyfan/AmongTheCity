@@ -78,11 +78,15 @@ const TRUCK = [
 ];
 const BUS = [[0xb5271f, 6, 'red'], [0x9a2822, 2, 'red'], [0xd8d5ce, 1, 'white']];
 const TROLLEY = [[0xb5271f, 2, 'red'], [0x9a2822, 1, 'red']];
+const RANGER = [
+  [0xf29919, 5, 'bright'], [0x44484d, 3, 'grey'], [0x17191d, 2, 'black'],
+  [0xe8e8e3, 2, 'white'], [0xb9bec6, 1, 'silver'], [0x224c81, 1, 'blue'],
+];
 export const SILVIA_PEARL = 0x078a98;
 const SILVIA = [[SILVIA_PEARL, 1, 'bright']];
 export const RX7_WINE = 0xc0183b;
 const RX7 = [[RX7_WINE, 1, 'red']];
-const POOLS = { silvia: SILVIA, bmw: PREMIUM, mercedes: PREMIUM, tesla: TESLA, roadster: ROADSTER, van: VAN, truck: TRUCK, semi: TRUCK, bus: BUS, trolleybus: TROLLEY, rx7: RX7 };
+const POOLS = { silvia: SILVIA, ranger: RANGER, bmw: PREMIUM, mercedes: PREMIUM, tesla: TESLA, roadster: ROADSTER, van: VAN, truck: TRUCK, semi: TRUCK, bus: BUS, trolleybus: TROLLEY, rx7: RX7 };
 const cumulative = (pool) => { let s = 0; const c = pool.map((e) => (s += e[1])); return { pool, c, s }; };
 const _cum = new Map();
 function poolFor(kind) {
@@ -100,7 +104,7 @@ export function pickColor(kind, r) {
   return pool[lo][0];
 }
 const _family = new Map();
-for (const p of [SILVIA, FLEET, PREMIUM, TESLA, ROADSTER, VAN, TRUCK, BUS, TROLLEY, RX7]) for (const e of p) if (!_family.has(e[0])) _family.set(e[0], e[2]);
+for (const p of [SILVIA, FLEET, PREMIUM, TESLA, ROADSTER, VAN, TRUCK, BUS, TROLLEY, RANGER, RX7]) for (const e of p) if (!_family.has(e[0])) _family.set(e[0], e[2]);
 /** 'silver' | 'grey' | 'white' | 'black' | 'blue' | 'red' | 'brown' | 'beige' | 'green' | 'bright' | 'gold' | 'pink' | 'other' */
 export const colorFamily = (hex) => _family.get(hex) ?? 'other';
 

@@ -11,7 +11,7 @@
 // places.
 
 import { CHUNK } from './config.js';
-import { SPECIES, flockAt, hash32, rnd01 } from './birdsites.js';
+import { KIND, SPECIES, flockAt, hash32, rnd01 } from './birdsites.js';
 import { chunkPerches } from './birdperches.js';
 
 const SCAN_R = 150, DROP_R = 260;       // chunks searched for perches, and forgotten
@@ -45,6 +45,8 @@ function judge(B, key, ch) {
   const hour = B.env.hourOf?.() ?? 12;
   const ids = [], spares = [], seen = new Set();
   for (const cand of ch.cands) {
+    // The outermost seat of a pavement flock can be 1.9 m from its centre.
+    if (cand.kind===KIND.GROUND && B.env.world?.stationPassages?.surfaceOpening?.(cand.x,cand.z,2)) continue;
     const fl = flockAt(cand, { urban: ch.urban, water: cand.water, hour, density: B.density });
     if (!fl) { spares.push(cand); continue; }
     if (seen.has(fl.id)) continue;

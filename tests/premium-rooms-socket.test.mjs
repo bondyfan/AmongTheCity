@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { once } from 'node:events';
+import { localRooms } from './premium-rooms-fixture.mjs';
+import { DEFAULTS } from '../js/premium/rooms/protocol.js';
+
+test('loopback room sockets verify origin, account, social link, access, join, and forced sign-out', { timeout: 20000 }, async t => {
+  const { host, guest, sockets, client } = await localRooms(t);
+  const bad = client(host, { origin: 'https://other.invalid' });
+  await once(bad.ws, 'error');
+  const anonymous = client(null);
+  assert.equal((await once(anonymous.ws, 'close'))[0], 4001);
+  const a = client(host), b = client(guest);
+  assert.equal((await a.take(m => m.type === 'view')).uid, host.uid);
+  assert.equal((await b.take(m => m.type === 'view')).uid, guest.uid);
+  const action = { type: 'create', settings: DEFAULTS, region: 'cz' };
+  b.send({ ...action, uid: host.uid, premium: true });
+  assert.equal((await b.take(m => m.type === 'reply')).error, 'premium');
+  a.send(action);
+  const { room, contacts } = await a.take(m => m.room?.isHost);
+  assert.deepEqual(contacts, [{ uid: guest.uid, name: guest.name }]);
+  a.send({ type: 'invite', roomId: room.id, uid: guest.uid });
+  const { inbox } = await b.take(m => m.inbox?.length);
+  b.send({ type: 'join', region: 'cz', key: inbox[0].key });
+  const joined = await b.take(m => m.room?.id === room.id);
+  assert.equal(joined.room.isHost, false);
+  assert.equal(joined.room.members.length, 2);
+  b.send({ type: 'message', channel: 'jobs', roomId: room.id, toId: room.hostId, isHost: true, payload: { v: 1 } });
+  const event = await a.take(m => m.type === 'message');
+  assert.equal(event.isHost, false);
+  assert.equal(event.fromId, joined.room.selfId);
+  sockets.get(host.uid).close(4001);
+  assert.equal((await b.take(m => m.reason === 'ended')).room, null);
+});

@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { footprintClear } from '../parkspot.js';
 import { DisplayCars, SHOW_CARS } from './showroom.js';
 import { showBays } from './showplaces.js';
-
-const kinds = Object.keys(SHOW_CARS);
+import { displayOrder, showLayout } from './showlayout.js';
+import { drawTerrace, terraceSite } from './showterrace.js';
 
 // A small mipmapped aggregate texture shared between all streamed sites.
 let grain, users=0;
@@ -29,7 +29,7 @@ function asphaltMap() {
 
 // One batch includes the paved approach, bays, line work and the
 // shelter of an open-air dealer. All strips share a local, draped grid.
-function paint(bays,world,p,pads) {
+function paint(bays,world,p,pads,terrace) {
   const pos=[], colors=[], uv=[];
   const asphalt = new THREE.Color(0x596068), white = new THREE.Color(0xfafaf8);
   const mint = new THREE.Color(0x45dcca), steel=new THREE.Color(0x22303d);
@@ -95,6 +95,7 @@ function paint(bays,world,p,pads) {
       }
     }
   }
+  if (terrace) drawTerrace(frame(terrace),terrace.y);
   if (p.front!=null) {
     const a=p.lot[0]/10000, nx=Math.sin(a),nz=Math.cos(a);
     const {strip,point}=frame({...p,nx,nz});
@@ -137,10 +138,23 @@ export function occupied(b,c) {
     Math.abs(dx*b.nz-dz*b.nx)<1.45+along*w+across*l;
 }
 
+// A pedestrian at the counter can be 3.2 m to the side of a single
+// display. Test the actual reserved rectangle, including mirror clearance.
+export function personInBay(b,p) {
+  const dx=p.x-b.x, dz=p.z-b.z;
+  return Math.abs(dx*b.nx+dz*b.nz)<2.95 && Math.abs(dx*b.nz-dz*b.nx)<1.48;
+}
+
 export function forecourt(h,p) {
   const world=h.world;
   const bays=[], stands=[];
   const seed=p.key ?? Math.abs(Math.round(p.x*71+p.z*23));
+  const kinds=displayOrder(seed);
+  const hall=p.front==null ? null : world.stores.list?.find(r=>r.key===p.key);
+  // The yard can stream before the hall. Only populate the two dedicated
+  // outdoor slots until it arrives. Visitor and blocked bays use no model.
+  const indoor=p.front==null ? 0 : hall?.full?.layout.stands.length ??
+    (hall ? showLayout(hall.site).stands.length : kinds.length-2);
   const obstacles=[...h.vehicles.cars];
   for (const peer of world.stores.peers?.values() ?? []) obstacles.push(peer);
   const frames=showBays(p);
@@ -152,16 +166,17 @@ export function forecourt(h,p) {
     const ground=world.terrain.heightAt(x,z);
     if(Math.abs(world.surfaceY(x,z,ground).y-ground)>1) continue;
     bays.push(b);
-    if (!sign || stands.length>=8 || Math.hypot(x-h.player.pos.x,z-h.player.pos.z)<3.3 ||
+    if (!sign || stands.length>=kinds.length-indoor || personInBay(b,h.player.pos) ||
         obstacles.some(c=>occupied(b,c))) continue;
-    const kind=kinds[(seed+slot*3)%kinds.length];
+    const kind=kinds[kinds.length-1-stands.length];
     const {color,name}=SHOW_CARS[kind];
     const outline=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>
       [x+1.6*u*nz+2.8*v*nx,z-1.6*u*nx+2.8*v*nz]);
     stands.push({x,z,heading,slot,kind,color,name,outline,id:'yard:'+p.x+','+p.z+':'+slot});
   }
   const pads=[];
-  const mesh=bays.length ? paint(bays,world,p,pads) : null;
+  const terrace=terraceSite(h,p,bays,obstacles);
+  const mesh=bays.length ? paint(bays,world,p,pads,terrace) : null;
   if (mesh) h.scene.add(mesh);
   const shop = new DisplayCars(stands,world.stores.d);
   // The wheel contact spans exactly the asphalt strips in the mesh.
@@ -175,7 +190,7 @@ export function forecourt(h,p) {
     }
     return null;
   }
-  return { shop, bays, deck, dispose() {
+  return { shop, bays, deck, terrace, awaitingHall:p.front!=null && !hall, dispose() {
     shop.dispose();
     if (mesh) {
       mesh.removeFromParent();

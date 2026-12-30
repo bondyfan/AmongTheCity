@@ -53,6 +53,7 @@ import { fitBuilding } from './building-proportions.js';
 import { stampPartyWallsSteps } from './partywalls.js';
 import { withRoadPatches } from './roadpatches.js';
 import { servicesInto } from './d11services.js';
+import { stampFuelShops } from './stores/fuel/sites.js';
 import { CHUNK, BRIDGE_Y, BRIDGE_RAMP } from './config.js';
 import { junctionOutline, indexBays, computeVerge, finishJunction, roadRank } from './streets.js';
 import { bayAt, WALK_W } from './streets.js';
@@ -2890,6 +2891,8 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   const stage = new Map();
   let landJ = null;            // indexJunctions' landing half, run when the roads land
   const buildings = stamp(data.buildings).filter(b => !carParcel(b) && !replacesHotel(b));
+  const fuelWalks = [];
+  if (region().czech) yield* stampFuelShops(data, buildings, fuelWalks);
   const driveways = [];
   const fastFood = [];
   const covers = [];
@@ -2953,6 +2956,9 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
 
   // ids for the resident layers continue past the heavy ones in the same slot
   let roads = stamp(data.roads), rails = stamp(data.rails), paved = stamp(data.paved);
+  // Keep the IDs of all mapped features stable across streaming and reloads.
+  if (fuelWalks.length) paved = paved.concat(fuelWalks.map((walk,i) =>
+    ({ ...walk, _id: (slot + 1) * IDS_PER_TILE - 2048 - i })));
   if (region().czech && hospitalTile(data)) {
     paved = hospitalLots(paved, (slot + 1) * IDS_PER_TILE - 1025);
     if (!kept) hospitalWays(roads);
@@ -3405,6 +3411,23 @@ export async function loadCity(url) {
       releaseDecode?.();
     }
   };
+  // A distant landing needs the neighbourhood without moving the eviction
+  // centre away from the player. Share even the last sliced indexing steps
+  // with an in-flight load (state 2 is set before its listeners finish).
+  function startTile(t) {
+    const back = t.state;
+    t.state = 1;
+    return t.loading = loadTile(t, back).finally(() => { t.loading = null; });
+  }
+  city.holdTiles = (x, z, radius) => {
+    // Include water reaching the landing from a distant owner, just as
+    // ensureTiles does. Slim owners retain their water layer.
+    const held = nearby(x,z,radius,true).filter(t => distSqTo(t,x,z) <= radius * radius ||
+      t.state !== 3 && distSqToBounds(t.wb,x,z) <= radius * radius);
+    for (const t of held) t.holds = (t.holds ?? 0) + 1;
+    const ready = Promise.all(held.map(t => t.loading ?? (t.state === 2 ? null : startTile(t))));
+    return { ready, release() { for (const t of held.splice(0)) t.holds--; } };
+  };
   // Kick off every idle tile whose BOUNDS come within TILE_REACH of (x,z).
   // Resolves when the tiles this call started are all indexed; already-inflight
   // tiles are someone else's promise. Called ~1×/s from CityWorld.update —
@@ -3422,9 +3445,7 @@ export async function loadCity(url) {
       const waterNear = t.state === 0
         && distSqToBounds(t.wb, x, z) <= TILE_REACH * TILE_REACH;
       if (!ownerNear && !waterNear) continue;
-      const back = t.state;                            // 0 = never seen, 3 = slim
-      t.state = 1;
-      (batch ??= []).push(loadTile(t, back));
+      (batch ??= []).push(startTile(t));
     }
     evictFar(x, z);
     return batch ? Promise.all(batch) : _resolved;
@@ -3436,7 +3457,7 @@ export async function loadCity(url) {
   // features untouched.
   function evictFar(x, z) {
     for (const t of resident) {
-      if (t.state !== 2 || !t.heavy) continue;
+      if (t.state !== 2 || !t.heavy || t.holds) continue;
       if (distSqTo(t, x, z) <= EVICT_REACH * EVICT_REACH) continue;
       const { buildings, trees } = t.heavy;
       if (city.keepAlive && buildings.some(city.keepAlive)) continue;

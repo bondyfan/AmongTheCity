@@ -1,4 +1,5 @@
 import { captions, freeCaptions, ease, filmEnd } from './cut.js';
+import { needsLandscape } from '../../mobile-screen.js';
 
 export function titles(skip, pause, reduced) {
   const root = document.createElement('div');
@@ -22,7 +23,7 @@ export function titles(skip, pause, reduced) {
     event.stopPropagation();
     skip();
   };
-  const visibility = () => { if (document.hidden) pause(); };
+  const visibility = () => { if (document.hidden || needsLandscape) pause(); };
   document.addEventListener('visibilitychange', visibility);
   document.addEventListener('atc:orientation', visibility);
   document.body.append(root);

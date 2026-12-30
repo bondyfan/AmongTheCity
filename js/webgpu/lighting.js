@@ -94,9 +94,9 @@ export function nearby(data, pools, eye, tails=[], fires, darkness=pools?._on ??
     }
   }
   for (const tail of tails) {
-    if (!night && !tail.beacon) continue;
+    if (!night && !tail.beacon && !tail.fire) continue;
     const {x,y,z}=tail;
-    lights.push({d:x*x+y*y+z*z,x,y,z,tail});
+    lights.push({d:x*x+y*y+z*z,x,y,z,tail,fire:tail.fire});
   }
   // A flashing light cannot fall back to the static lamp grid. Reserve
   // its slot even when the patrol is parked beside a dense row of shops.

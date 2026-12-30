@@ -23,7 +23,7 @@ const { Garage } = await import('../js/garage.js');
 const { carId } = await import('../js/room-cars.js');
 
 test('every vehicle profile has an explicit passenger or excluded classification', () => {
-  const excluded = ['bus','trolleybus','truck','semi','van'];
+  const excluded = ['bus','trolleybus','truck','semi','van','ranger'];
   const passenger = VEHICLE_KINDS.filter(k=>!excluded.includes(k)).sort();
   assert.equal(passenger.length,14);
   assert.equal(showroomOffer('silvia').name,'Nissan Silvia S15 Spec-R');
@@ -162,7 +162,9 @@ test('trade-in happens once, including a model without a used price', () => {
   assert.equal(garage.tradeInValue(),4_000_000);
   assert.equal(garage.order('fabia',123,0,spot,399_900),null);
   assert.equal(garage.car,c);
-  const f=garage.order('fabia',123,0,spot,0);
+  const trade=garage.quote(showroomOffer('fabia').price,true);
+  assert.equal(trade.total,0);
+  const f=garage.order('fabia',123,0,spot,trade);
   assert.equal(garage.car,f);
   assert.equal(garage.tradeInValue(),200_000);
   assert.deepEqual(parked,[f]);

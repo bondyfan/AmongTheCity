@@ -9,6 +9,7 @@ export const rx7 = {
   accel: 11.6, vmax: 78, grip: 9.18, mass: 1.245, driveRear: 1, cgH: .445, brakeK: 1.11,
   brand: 'mazda', badgeF: { size: .086, y: .466 }, badgeR: { size: .107, y: .68 },
   plateF: .354, plateR: .476,
+  exhaust: [.562,.24,2.1865],
   hull: { sh: .86, bw: .945, yA: .33, yB: .79, sts: [
     [-2.197,.141,.434,.729], [-2.137,.113,.516,.863], [-1.964,.105,.576,.937],
     [-1.65,.115,.627,.981], [-1.21,.105,.676,.999], [-.81,.101,.744,.964],
@@ -104,7 +105,10 @@ function lights(S) {
     // Shallow, radiused rectangular reflector with two projector barrels.
     const tip=new T.Vector3().fromArray(panel.p,b[3]*3).applyAxisAngle(new T.Vector3(1,0,0),lift);
     const y=tip.y-.099, z=tip.z+.014;
-    trim.add(local(new T.BoxGeometry(.264,.14,.054),x,y,z+.011),black);
+    // Let the fascia buckle with the lenses. The recessed skirt continues
+    // under the bonnet even when an impact has lifted the upper edge.
+    trim.add(local(new T.BoxGeometry(.264,.14,.054,6,3),x,y,z+.011),black);
+    trim.add(local(new T.BoxGeometry(.258,.098,.052,6,2),x,y-.105,z+.027),black);
     for(const s of [-1,1]) {
       const r=s<0 ? .051 : .041, px=x+s*side*.061;
       const lens=(radius,depth)=>local(new T.CylinderGeometry(radius,radius,.012,16)
@@ -118,21 +122,59 @@ function lights(S) {
   return mergeBody([{geo:panel.build(),kind:'paint'},{geo:trim.build(),kind:'detail'},{geo:beams.build(),kind:'head'}]);
 }
 
+// Crush both ends of the hinge travel in the bonnet's frame. Only the
+// damaged car owns these positions. A garage repair swaps the geometry.
+const dents=new WeakMap();
+function dentLights(rest,bend) {
+  const pose=angle=>{
+    const pos=new T.BufferAttribute(rest.slice(),3);
+    pos.applyMatrix4(new T.Matrix4().makeRotationX(angle).setPosition(this.position));
+    return {pos,base:pos.array.slice()};
+  };
+  const d=dents.get(this.geometry) ?? {rest,down:pose(0),up:pose(lift)};
+  const down=bend(d.down.pos,d.down.base), up=bend(d.up.pos,d.up.base);
+  if (!down && !up) return false;
+  dents.set(this.geometry,d);
+  applyDents(this,d);
+  return true;
+}
+
+function applyDents(pair,{rest,down,up}) {
+  // Only the displacement is blended. Rotate it back into hinge space so
+  // changing the switch never swings a crushed panel out of the bonnet.
+  const a=pair.rotation.x, t=a/lift, c=Math.cos(a), s=Math.sin(a);
+  const delta=i=>(1-t)*(down.pos.array[i]-down.base[i])+t*(up.pos.array[i]-up.base[i]);
+  const p=pair.geometry.attributes.position;
+  for (let i=0;i<p.count;i++) {
+    const j=i*3, y=delta(j+1), z=delta(j+2);
+    p.setXYZ(i,rest[j]+delta(j),rest[j+1]+c*y+s*z,rest[j+2]-s*y+c*z);
+  }
+}
+
 export function mountRX7Lights(near,dress,S) {
   const pair=new T.Mesh(pods ??= lights(S),dress.hulls[0].material);
   pair.name='rx7-headlights';
   pair.position.set(0,S.topAt(axisZ,.57),axisZ);
   pair.rotation.x=lift;
   pair.castShadow=pair.receiveShadow=true;
+  pair.deformHull=dentLights;
+  dress.hulls.push(pair);
   near.add(pair);
   if(dress.state) dress.state.rx7Lights=pair;
 }
 
 export function moveRX7Lights(state,dt) {
   const pair=state.rx7Lights;
-  const target=state.lit?lift:0;
-  if (pair.rotation.x!==target)
-    pair.rotation.x+=Math.max(-2.2*dt,Math.min(2.2*dt,target-pair.rotation.x));
+  const target=(pair.userData.headlights ?? state.lit)?lift:0;
+  if (pair.rotation.x===target) return;
+  pair.rotation.x+=Math.max(-2.2*dt,Math.min(2.2*dt,target-pair.rotation.x));
+  const g=pair.geometry, d=dents.get(g);
+  if (!d) return;
+  applyDents(pair,d);
+  g.attributes.position.needsUpdate=true;
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+  if (g.boundingBox) g.computeBoundingBox();
 }
 
 function nose(c,{M,plinth,box}) {
@@ -206,9 +248,10 @@ function rear(c,{M,plinth,box,cylZ}) {
   D.add(blade,carbon);
   c.near(()=>{
     for(let k=-2;k<=2;k++) D.add(box(.021,.088,.225,k*.18,.224,2.019,0,.23),black);
-    D.add(cylZ(.082,.201,.562,.24,2.08,22),titanium);
-    D.add(cylZ(.078,.039,.562,.24,2.165,22),M.satin);
-    D.add(cylZ(.069,.019,.562,.24,2.177,22),M.liner);
+    const [x,y,z]=c.K.exhaust;
+    D.add(cylZ(.082,.201,x,y,z-.1065,22),titanium);
+    D.add(cylZ(.078,.039,x,y,z-.0215,22),M.satin);
+    D.add(cylZ(.069,.019,x,y,z-.0095,22),M.liner);
     d('rear',rrect(.233,.657,.303,.68,.007,2),pearl,{...sides,eps:.012});
     d('rear',rect(-.22,.795,.22,.811),M.ruby,{eps:.012});
     put(c.brake,'rear',rect(-.201,.795,.201,.811),null,{eps:.017});

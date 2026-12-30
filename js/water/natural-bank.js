@@ -93,6 +93,9 @@ function triangle(sink,a,b,c) {
 }
 
 export function naturalBank(sink,body,ring,i,sign,part,parts,terrain,water,full) {
+  // The cut edge of the land follows road and rail earthworks. Using the
+  // raw height grid here can leave the entire bank below a raised street.
+  const land=sink.ground??terrain;
   const j=(i+1)%ring.length,[ax,az]=ring[i],[bx,bz]=ring[j];
   const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
   const nx=-sign*dz/len,nz=sign*dx/len;
@@ -116,7 +119,7 @@ export function naturalBank(sink,body,ring,i,sign,part,parts,terrain,water,full)
     const m=Math.hypot(u,v);
     if(m<.001) {u=nx;v=nz;} else {u/=m;v/=m;}
     const sLevel=k*samples/count,lo=Math.min(samples-1,Math.floor(sLevel));
-    const g=terrain.heightAt(x,z),level=levels[lo]+(levels[lo+1]-levels[lo])*(sLevel-lo);
+    const g=land.heightAt(x,z),level=levels[lo]+(levels[lo+1]-levels[lo])*(sLevel-lo);
     const dune=noise(x*.30,z*.30,32),turf=noise(x*.83,z*.83,33),grit=noise(x*1.7,z*1.7,34);
     const h=Math.max(.086,g-level+.063+.042*turf);
     const width=.59+1.29*dune+.51*turf+.31*grit+.78*Math.max(0,h-.36);
@@ -126,7 +129,7 @@ export function naturalBank(sink,body,ring,i,sign,part,parts,terrain,water,full)
     const s=.45+.34*dune;
     const mid=.43+.11*grit;
     const row=[
-      vertex(x-u*s,terrain.heightAt(x-u*s,z-v*s)-.095,z-v*s,.098,.141,.032,u,v,0),
+      vertex(x-u*s,land.heightAt(x-u*s,z-v*s)-.095,z-v*s,.098,.141,.032,u,v,0),
       vertex(x,level+h,z,(.15-.068*moss)*shade,(.105+.071*moss)*shade,.026*shade,u,v,.24*grade),
       vertex(x+u*run*mid,level+h*(.62-.16*dune)-.027,z+v*run*mid,
         (.148-.067*moss)*shade,(.079+.05*moss)*shade,.031*shade,u,v,1.28*grade),

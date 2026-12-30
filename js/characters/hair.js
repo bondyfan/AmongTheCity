@@ -75,7 +75,25 @@ function strands(av, cut) {
     const f = rand(), a = (f-.5)*2.65;
     const root = v(.078*x,.114+.09*r*Math.cos(a),-.012+.092*r*Math.sin(a));
     const shade = .8 + rand()*.8;
-    if (cut === 'wave') {
+    if (cut === 'quiff') {
+      // Short temples and a raised forelock combed back over the crown.
+      const lift = (.046 + .068*(1-f))*r*r;
+      const sweep = .042 + .082*r*(1-f);
+      lock(root, v(.091*x,root.y+lift+.018,root.z-.031*(1-f)),
+        v(.091*x+.012*r,root.y+.48*lift-.045*f,root.z+sweep),
+        .007+rand()*.006,shade,X);
+    } else if (cut === 'bob') {
+      // Part at the crown. Fan around the cheeks and nape, then turn the
+      // ends inward just below the jaw. Keep the centre of the face clear.
+      const side = Math.sign(x) || 1, angle = -.91 + 2.48*f;
+      const edge = .106*Math.cos(angle)*side, depth = .13*Math.sin(angle);
+      // Start on the opposite side of the part so the two layers overlap.
+      // The roots follow the rounded skull down to the hairline.
+      root.set(-.012-.014*side+rand()*.009, .217-.051*Math.pow(2*f-1,2), -.097+.175*f);
+      lock(root, v(1.52*edge,.217+rand()*.019-.026*Math.abs(2*f-1),1.31*depth),
+        v(edge+.005*x,-.01+.024*f+rand()*.012,depth-.008),
+        .007+rand()*.004,shade,Z);
+    } else if (cut === 'wave') {
       const h = Math.cos(a*.88);
       root.z = -.023+.094*r*Math.sin(a);
       root.y = .12 + .083*r*h;

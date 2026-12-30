@@ -1,7 +1,7 @@
 import { hotelLot, X as hotelX, Z as hotelZ } from './brezuvky/site.js';
 import { dealerBayAt } from './stores/showplaces.js';
 import { region } from './regions.js';
-const MAHE = region().id === 'mahe';
+const MAHE = region().id === 'mahe', CZECH = !!region().czech;
 import { parkedKinds } from './traffic-models.js';
 import { localCars } from './mahe/fleet.js';
 // ---- parking lots that breathe with the clock ------------------------------
@@ -364,7 +364,8 @@ export class ParkingLots {
         if (shop) occ = occShop;
         else if (lot._townLot) occ=Math.min(.52, .31*occTown+.61*occShop);
       }
-      for (const st of stallsFor(lot)) {
+      const stalls = stallsFor(lot);
+      for (const st of stalls) {
         if (st.burned || this.reservedBays?.(st)) continue;
         const cid='l:'+Math.round(st.x*100)+','+Math.round(st.z*100);
         if (!st.car && this.moved?.has(cid)) continue;
@@ -382,7 +383,10 @@ export class ParkingLots {
           if (y === null) { this._remove(st); continue; }
           settleParking(c, y);
         }
-        const want = rnd(st.x, st.z, 'occ') < occ;
+        // One regular work pickup at the end of the Březůvky hotel row.
+        // Claims, door locks, garage ownership and departure work as usual.
+        const hotelPickup = lot === hotelLot && st === stalls[0];
+        const want = hotelPickup || rnd(st.x, st.z, 'occ') < occ;
         if (want === !!st.car) continue;
         const dd = Math.hypot(st.x - pos.x, st.z - pos.z);
         // The previous view could not see these stalls after a teleport.
@@ -396,7 +400,12 @@ export class ParkingLots {
           // the player's own car is standing here (left where it was bought,
           // or parked in a space that was free): nothing arrives on top of it
           if (owned && standsIn(owned.x, owned.z, st.x, st.z, st.h, owned.heading)) { st.burned = true; continue; }
-          const kind = lorry ? LORRY_KIND : KINDS[(rnd(st.x, st.z, 'k') * KINDS.length) | 0];
+          // Use a separate deterministic draw so other stalls retain their
+          // model and plate. Check the longer body against actual obstacles.
+          const pickup = !lorry && CZECH && (lot === hotelLot ? hotelPickup :
+            rnd(st.x,st.z,'pickup') < (lot._townLot || cls==='service' ? .055 : .023))
+            && mapFootprintClear(this.city,st.x,st.z,st.h,5.72,2.03);
+          const kind = lorry ? LORRY_KIND : pickup ? 'ranger' : KINDS[(rnd(st.x, st.z, 'k') * KINDS.length) | 0];
           const { len, wid } = kindOf(kind);
           if (this.world?.stationParking?.blocks(st,len,wid)) continue;
           const y = parkingLevel(this.city, this.world, st, len, wid);

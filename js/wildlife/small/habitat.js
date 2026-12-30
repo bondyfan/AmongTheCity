@@ -1,6 +1,7 @@
 import { chunkKey, pointInPolygon } from '../../geo.js';
 import { nearestSeg } from '../../roadsegments.js';
 import { wallDistance } from '../../tree-clearance.js';
+import { district, SUBURB, VILLAGE } from '../../czech-districts.js';
 import { forestAt, noise } from '../habitat.js';
 
 const lawns=new Set(['grass','grassland','meadow','park','garden','orchard','village_green','scrub','heath']);
@@ -34,7 +35,29 @@ export function verge(cell,x,z) {
   return gap;
 }
 
-export function territory(world,x,z,choice) {
+// A detached house by itself can be in the middle of town. Use the
+// navigation gazetteer as well as the architectural survey. Keep enough
+// clearance for the entire escape path, even across a district boundary.
+function catHome(places,houses,x,z) {
+  const list=places?.buckets?places.buckets.get(Math.floor(x/8000)+','+Math.floor(z/8000)):places;
+  if(!list) return false;
+  let allowed=false;
+  for(const p of list) {
+    if(p.r>2) continue;
+    const d2=(p.x-x)**2+(p.z-z)**2;
+    if(p.r<2 && d2<(.8*p.R+8)**2) return false;
+    const outer=p.r===2?p.R:p.R+Math.min(400,.2*p.R);
+    if(d2<(outer-8)**2) allowed=true;
+  }
+  if(!allowed) return false;
+  for(const f of houses) {
+    const zone=district(f);
+    if((zone===VILLAGE || zone===SUBURB) && !f.u && wallDistance([f],x,z,16)<16) return true;
+  }
+  return false;
+}
+
+export function territory(world,x,z,choice,places) {
   const key=chunkKey(x,z),cell=world.city.chunkIndex.get(key);
   if(!cell || world.built && !world.built.has(key) || world.terrain.ready?.(x,z)===false) return;
   const wet=world.mappedWetlands?.at(x,z);
@@ -46,12 +69,15 @@ export function territory(world,x,z,choice) {
   const gap=verge(cell,x,z);
   if(gap<.65) return;
   const town=wallDistance(cell.buildings??[],x,z,22)<22;
-  if(town && choice<.75) return choice<.54?'cat':choice<.64?'rat':'mouse';
+  if(town && choice<.75) {
+    // Thin the former cat sites without replacing them with other wildlife.
+    if(choice<.54) return choice<.09 && catHome(places,cell.buildings,x,z)?'cat':undefined;
+    return choice<.64?'rat':'mouse';
+  }
   if(gap<5) return choice<.3?'hedgehog':choice<.6?'lizard':undefined;
   const lawn=cell.green?.some(g=>lawns.has(g.t) && g.o && pointInPolygon(x,z,g.o) &&
     !g.i?.some(h=>pointInPolygon(x,z,h)));
   if(lawn) return choice<.49?'butterfly':choice<.73?'grasshopper':choice<.88?'lizard':'hedgehog';
-  if(town) return 'cat';
 }
 
 // Keep the closest territories first. Reach beyond the outer ring only

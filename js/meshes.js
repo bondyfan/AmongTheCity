@@ -2,6 +2,7 @@ import { courtPlanting, gardenPlanting, lawnWear } from './pardubice-court.js';
 import { markFruit, plantOrchards } from './orchards/plant.js';
 import { atPlatforms, gradeStationYard, stationSleeper } from './pardubice-railway.js';
 import { dealerBayAt, dealerSites } from './stores/showplaces.js';
+import { atSite as nearCircuit, clearForCircuit } from './test-drive/course.js';
 import { balconyEdges, homeRun, sectionOf, withRun } from './households.js';
 import { veranda } from './mahe/veranda.js';
 import { islandTree, islandPlants, gardenTrees, shoreGrove } from './mahe/gardens.js';
@@ -1197,7 +1198,7 @@ function inWater(x, z, waters) {
 
 // waterway polylines aren't in geo's chunk index — bucket them once, lazily,
 // by bbox inflated by their half-width, and cache the map on the city object
-function wwBuckets(city) {
+export function wwBuckets(city) {
   let m = city._wwChunks;
   if (m) return m;
   m = city._wwChunks = new Map();
@@ -7013,6 +7014,11 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     }
   }
   // The accepted trees also supply distant crowns and trunk colliders.
+  if (CZECH_YARD && trees.length && nearCircuit(x0+CHUNK/2,z0+CHUNK/2,CHUNK/2+120)) {
+    let count=0;
+    for (const t of trees) if (!clearForCircuit(t.x,t.z)) trees[count++]=t;
+    trees.length=count;
+  }
   if (CZECH_YARD && trees.length && hallPaving(x0+CHUNK/2,z0+CHUNK/2,CHUNK/2+TREE_BORDER)) {
     let count=0;
     for (const t of trees) if (!hallPaving(t.x,t.z,treeReach(specOf(t)))) trees[count++]=t;

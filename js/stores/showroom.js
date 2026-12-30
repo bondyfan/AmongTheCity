@@ -44,18 +44,35 @@ export class DisplayCars {
   }
 
   /** Stand a display car on its stand, unless it was taken earlier this session. */
-  _park(st,outline) {
+  _park(st,outline,look = packLook(FINISH.GLOSS, 0, st.slot & 7, false)) {
     const C = this.d.cars;
     if (!C || TAKEN.has(st.id)) return;
     if (C.parked.some(c => c.owned && standsIn(c.x,c.z,st.x,st.z,st.heading,c.heading))) return;
     // showroom paint: full gloss, not a speck on it
-    const car = C.add(st.kind, st.x, st.z, st.heading, st.color, packLook(FINISH.GLOSS, 0, st.slot & 7, false));
+    const car = C.add(st.kind, st.x, st.z, st.heading, st.color, look);
     car.unlocked = true;                         // (js/carlocks.js) a display car is open
     fill(car, Infinity);
     car._grounded = true;
     car._show = { o: outline, id: st.id, name: st.name, gone: false };
     C.parked.push(car);
     this.cars.push({ st, car });
+    return car;
+  }
+
+  // Change the real car, its E prompt and the printed spec together.
+  // The slot and theft perimeter stay with the premises.
+  exhibit(entry,kind,color,look) {
+    if (!this.cars.includes(entry) || !this._onStand(entry) || !Object.hasOwn(SHOW_CARS,kind)) return;
+    const {st,car}=entry;
+    const next={ ...st, kind, color, name:SHOW_CARS[kind].name };
+    const parked=this._park(next,car._show.o,look);
+    if (!parked) return;
+    this.release(car);
+    if (this.layout) {
+      this.layout.stands[st.slot]=next;
+      this.rec.full?.fit?.updateCard?.(next);
+    }
+    return parked;
   }
 
   /** Is this display car still standing on its stand, with nobody in it? */

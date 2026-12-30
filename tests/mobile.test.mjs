@@ -55,10 +55,10 @@ test('phone window stays bounded at street level, in an open view and at speed',
 });
 
 test('hints use the same labels as the current on-screen buttons', () => {
-  const keys = ['E', 'F', 'M'].map(textContent => ({textContent}));
+  const keys = ['E', 'F', 'U', 'M'].map(textContent => ({textContent}));
   const hint = { querySelectorAll: () => keys };
   touchHint(hint, true);
-  assert.deepEqual(keys.map(k => k.textContent), ['Ven', 'Motor', 'Mapa']);
+  assert.deepEqual(keys.map(k => k.textContent), ['Ven', 'Světla', 'Doplnit', 'Mapa']);
   keys[0].textContent = 'E';
   touchHint(hint, false);
   assert.equal(keys[0].textContent, 'Akce');
@@ -99,7 +99,7 @@ test('walk and look together, no stuck keys after cancel, blur, a modal or a veh
     get moveZ(){return this.touch.mz;}, get moveX(){return this.touch.mx;},
   };
   const car = { speed:0 };
-  const ignition = bindIgnition(window, () => car, () => true, () => log.push('start'));
+  const ignition = bindIgnition(window, () => car, () => true, () => log.push('start'), () => log.push('lights'));
   const arms = {};
   const update = installTouch({hud, canvas, input, ignition, arms, blocked:()=>false});
   update('foot');
@@ -128,11 +128,27 @@ test('walk and look together, no stuck keys after cancel, blur, a modal or a veh
   control('KeyF').fire('pointerdown',8);
   assert.deepEqual(carControls(input,1), { gas:1, steer:0, both:false, brake:true, throttle:1 });
   window.dispatchEvent(new Event('blur'));
-  assert.ok(!input.touch.active && !input.keys.size && !ignition.filling(Infinity));
+  assert.ok(!input.touch.active && !input.keys.size && !ignition.step(Infinity));
   assert.deepEqual(log,['KeyE','Space']);
   control('KeyF').fire('pointerdown',9);
   control('KeyF').fire('pointerup',9);
-  assert.deepEqual(log,['KeyE','Space','start']);
+  assert.deepEqual(log,['KeyE','Space','lights']);
+  control('KeyF').fire('pointerdown',19);
+  control('KeyF').fire('pointerup',18);
+  ignition.step(performance.now()+650);
+  control('KeyF').fire('pointerup',19);
+  assert.deepEqual(log,['KeyE','Space','lights','start']);
+  assert.ok(control('KeyU').hidden);
+  update('car',true);
+  assert.equal(control('KeyU').hidden,false);
+  control('KeyU').fire('pointerdown',20);
+  assert.ok(ignition.step(performance.now()+500));
+  update('car',false);
+  assert.ok(!ignition.step(Infinity));
+  control('KeyF').fire('pointerdown',21);
+  control('KeyF').fire('pointercancel',21);
+  ignition.step(Infinity);
+  assert.deepEqual(log,['KeyE','Space','lights','start']);
   pad.fire('pointerdown',10,60,20);
   document.body.dataset.panelOpen = '1';
   update('car');
@@ -156,6 +172,19 @@ test('walk and look together, no stuck keys after cancel, blur, a modal or a veh
   control('Space').fire('pointerup',12);
   assert.equal(input.touch.jump, true);
   pad.fire('pointerdown',13,60,8);
+  control('attack').fire('pointerdown',17);
+  document.dispatchEvent(new Event('atc:orientation'));
+  pad.fire('pointermove',13,60,10);
+  control('attack').fire('pointerup',17);
+  assert.ok(!input.touch.jump && !input.touch.active && !input.keys.size && !input.touchAttack);
+  assert.ok(!input.leftPressed && !input.leftReleased);
+  update('car');
+  control('KeyF').fire('pointerdown',18);
+  document.dispatchEvent(new Event('atc:orientation'));
+  control('KeyF').fire('pointerup',18);
+  assert.ok(!ignition.step(Infinity));
+  assert.deepEqual(log,['KeyE','Space','lights','start','Space','Space']);
+  pad.fire('pointerdown',22,60,8);
   canvas.dispatchEvent(new Event('webglcontextlost'));
   assert.ok(!input.touch.jump && !input.touch.active && !input.keys.size);
 });

@@ -6,8 +6,8 @@
 // Plain numbers, no imports: local frame of a car, nose at -z, kerb side +x,
 // y up from the road.
 //
-// doors   metres BACK FROM THE NOSE along the kerb side to the middle of the
-//         door people board by (the front one) and step off by (the middle)
+// doors   metres back from the nose to each kerb-side entrance. The player
+//         can use any pair. Pedestrians enter at the front and exit midship.
 // sign    the lit face of each display: its centre, width and height. `front`
 //         and `rear` are across the car (x, y), `side` along it (z, y) on the
 //         kerb side; front and rear stand `out` metres proud of the nose/tail
@@ -19,9 +19,13 @@
 //         step back from where the people are waiting
 // Longitudinal seams shared by the urban body and its vinyl cutouts.
 export const cityBusJoints = [-2.7, -1.35, 0, 1.35, 2.7];
+// Seconds, including the pneumatic release and the rubber stops.
+export const OPEN_TIME = .62, CLOSE_TIME = .54;
+export const BUS_FLOOR = .48;
 export const TRANSIT_BODY = {
   bus: {
-    doors: { front: 0.95, mid: 5.3 },
+    doors: { front: 0.95, mid: 5.3, rear: 7.71 },
+    halfWidth: { front: .53, mid: .72, rear: .61 },
     halt: -6.2,                       // js/vehicles.js: 11.0 m long
     sign: {
       front: { x: 0, y: 2.73, w: 1.74, h: 0.21, out: 0.05 },
@@ -31,7 +35,8 @@ export const TRANSIT_BODY = {
     poles: null,
   },
   trolleybus: {
-    doors: { front: 0.98, mid: 6.1 },
+    doors: { front: 0.98, mid: 6.1, rear: 11.22 },
+    halfWidth: { front: .66, mid: .72, rear: .66 },
     halt: -6.8,                       // 12.2 m long
     sign: {
       front: { x: 0, y: 2.72, w: 1.8, h: 0.23, out: 0.05 },
@@ -47,7 +52,7 @@ export const TRANSIT_BODY = {
 /** The table row for a car (by its kind), or null for anything that is not a bus. */
 export const transitBody = (car) => TRANSIT_BODY[car?.kind] ?? null;
 
-/** Where the front and the middle door of a bus are, metres back from its nose. */
+/** Door centres in metres back from the nose. */
 export function doorsOf(car) {
   return (TRANSIT_BODY[car?.kind] ?? TRANSIT_BODY.bus).doors;
 }

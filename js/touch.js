@@ -1,5 +1,6 @@
 import { makePanel, el } from './panel.js';
 import { ARMS } from './armory.js';
+import { needsLandscape } from './mobile-screen.js';
 
 // Normalise diagonals, keep a quiet centre and leave the outer edge for running.
 export function stickVector(x, y, radius) {
@@ -73,7 +74,7 @@ export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, 
   const held = new Map();
   let mode = '';
   function allowed() {
-    return !document.hidden && !document.body.dataset.panelOpen && !blocked();
+    return !needsLandscape && !document.hidden && !document.body.dataset.panelOpen && !blocked();
   }
   // Each finger owns a single control until release, even if it leaves it.
   function bind(node, start, move, end) {

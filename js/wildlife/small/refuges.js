@@ -104,9 +104,9 @@ function* route(world,a,end) {
     owners.set(key,group);
     const {y:base,road}=world.surfaceY(x,z);
     if(road && (!cityAnimal(a.kind)||verge(cell,x,z)<.65)) return;
-    // Footways and dropped kerbs sit above the wheel surface. Keep
-    // the grass datum in gaps between slabs and reject overhead decks.
-    const floor=cityAnimal(a.kind) ? Math.max(base,world.walkY(x,z)) : base;
+    // The wheel contact is 5 cm above grass but can be below paving.
+    // Plant cat paws on the walking surface in both cases.
+    const floor=a.kind==='cat'?world.walkY(x,z):cityAnimal(a.kind)?Math.max(base,world.walkY(x,z)):base;
     if(Math.abs(floor-base)>.52 || i && Math.abs(y-floor)>.21) return;
     y=floor;
     if(!clearGround(world,x,z,y,pad) || world.mappedWetlands?.at(x,z)?.depth>0 ||

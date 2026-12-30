@@ -89,6 +89,7 @@ export class VehicleDodge {
     const probe={x,z}, opts={interior:true};
     for (let i=1;i<=n;i++) {
       const px=x+dx*i/n, pz=z+dz*i/n;
+      if (actor!==this.player && this.sys.terrain?.blocked?.(px,pz)) return;
       const floor=world.supportY(px,pz,y+INTERIOR.stepUp);
       if (!Number.isFinite(floor) || Math.abs(floor-y)>.24) return;
       y=floor;

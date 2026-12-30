@@ -1,4 +1,3 @@
-import { dubinaFront, lidlDoor, lidlReturn, lidlSpots } from './lidl/plan.js';
 // ---- stores/site.js: a store's own axes, its door and where its glass is ----
 // WORKER SAFE: pure numbers. The chunk mesher (js/stores/build.js), the solids
 // the player collides with, the interior and the people in it all read ONE
@@ -13,7 +12,11 @@ import { dubinaFront, lidlDoor, lidlReturn, lidlSpots } from './lidl/plan.js';
 
 import { entranceOf } from '../interiors.js';
 import { storeKey } from './showtags.js';
-export { storeKey };
+import { inRing } from './footprint.js';
+import { albertBranch, albertSpots } from './albert/format.js';
+import { dubinaFront, lidlDoor, lidlReturn, lidlSpots } from './lidl/plan.js';
+import { billaFront, billaApron } from './billa/plan.js';
+export { storeKey, inRing };
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -56,7 +59,7 @@ export function apronOf(site, relAt) {
   for (let i = 0; i < 2; i++) {
     const a = site.dw(u0, d), b = site.dw(u1, d);
     const rise = y0 - Math.min(relAt(a[0], a[1]), relAt(b[0], b[1]));
-    d = Math.max(d, Math.min(9, rise * 5));
+    d = Math.max(d, Math.min(site.chain.kind === 'fuel' ? 2 : 9, rise * 5));
   }
   const a = site.dw(u0, d), b = site.dw(u1, d);
   return { u0, u1, d, y0, yL: Math.min(y0, relAt(a[0], a[1]) + 0.03), yR: Math.min(y0, relAt(b[0], b[1]) + 0.03) };
@@ -80,8 +83,10 @@ export function apronY(ap, u, v) {
  *   glassTop        how high the glazing reaches (at the front line)
  */
 export function makeSite(f, chain, front) {
-  const ring = f.o, n = ring.length, A = chain.arch;
+  if (chain.id === 'albert') chain = albertBranch(f, chain);
+  const ring = f.o, n = ring.length;
   const key = storeKey(f);
+  const A = chain.id === 'billa' ? billaFront(chain.arch, key) : chain.arch;
   const sgn = ringSign(ring);
   // the front: the edge that was picked, or the longest one
   let fi = front ?? -1;
@@ -137,21 +142,22 @@ export function makeSite(f, chain, front) {
   // ---- heights ----
   const hF = A.hF, hB = A.hB ?? A.hF;
   // groundFor puts the foundation 20% of the rise above the low edge,
-  // up to 1.2 m. Keep the dining room above the high edge even on a steep
+  // up to 1.2 m. Keep these rooms above the high edge even on a steep
   // site, and carry its doorway, signs and roof up with the finished floor.
-  const diningRoom = chain.id === 'mcdonalds';
+  const aboveGrade = chain.id === 'mcdonalds' || chain.id === 'albert' || chain.kind === 'fuel' || chain.kind === 'hobby';
   const floor = () => {
-    if (!diningRoom) return floorRel(f);
+    if (!aboveGrade) return floorRel(f);
     const fall = f._gfall ?? 0;
     return fall - Math.min(fall*.2,1.2) + .06;
   };
-  const raised = () => diningRoom ? Math.max(0, floor() - .30) : 0;
+  const raised = () => aboveGrade ? Math.max(0, floor() - .30) : 0;
   const topAt = (x, z) => {
     if (hF === hB) return hF + raised();
     const v = (x - ox) * nx + (z - oz) * nz;
     return hB + (hF - hB) * clamp((v + hv) / Math.max(1, 2 * hv), 0, 1);
   };
-  const glassTop = A.style === 'hall' ? hF - 1.15 : Math.min(hF - (A.bandH ?? 0) - 0.5, 3.6);
+  const glassTop = chain.id === 'albert' && chain.branch === 'podebradska' ? 5.85 :
+    A.style === 'hall' ? hF - 1.15 : Math.min(hF - (A.bandH ?? 0) - 0.5, 3.6);
 
   // ---- wall runs: where each edge is wall, glass or the door ----
   const segs = [];
@@ -189,6 +195,10 @@ export function makeSite(f, chain, front) {
         continue;
       }
     }
+    if (chain.id === 'billa' && e.i===A.streetWindows && e.len>12) {
+      run(e, 0, .8, 'wall'); run(e, .8, e.len-1.6, 'glass'); run(e, e.len-1.6, e.len, 'wall');
+      continue;
+    }
     // a showroom is glass on every side a passer-by can look in from
     if (A.glassAll && e.role !== 'back' && e.len > 3.2) {
       const m = Math.min(0.6, e.len * 0.12);
@@ -218,9 +228,12 @@ export function makeSite(f, chain, front) {
   const side = uR >= -uL ? 1 : -1;
   const site = { key, chain, ring, sgn, ux, uz, nx, nz, ox, oz, hu, hv, edges, front: fe, along, door, segs,
     get hF() { return hF + raised(); }, get hB() { return hB + raised(); },
-    get glassTop() { return glassTop + raised(); }, topAt, local, world, dw, uL, uR, side,
+    // Keep the suspended ceiling above the oak screen on sloping plots.
+    get ceiling() { return chain.kind === 'showroom' ? A.ceil + this.floor - .18 : A.ceil; },
+    get glassTop() { return chain.id === 'billa' ? Math.max(glassTop, floor() + 2.86) : glassTop + raised(); }, topAt, local, world, dw, uL, uR, side,
     // read live: the fall across the footprint is only known once its height map has arrived
     get floor() { return floor() + (chain.kind === 'showroom' ? .12 : 0); } };
+  if (chain.kind === 'hobby') site.shopName = chain.id === 'diy' && f.n ? f.n : chain.label;
   site.spots = spotsOf(site);
   if (chain.id === 'lidl') lidlSpots(site, site.spots);
   return site;
@@ -236,17 +249,25 @@ export function makeSite(f, chain, front) {
  */
 export function spotsOf(site) {
   const A = site.chain.arch, w = site.door.w, s = site.side;
+  if (site.chain.kind === 'fuel') {
+    // Narrow pedestrian threshold only. No columns or trolley bay in the lanes.
+    return { bay: null, canopy: {u0:-1.35, u1:1.35, d:1.05}, side:s };
+  }
   const room = s > 0 ? site.uR : -site.uL;        // front left on the trolley side
   const fast = site.chain.kind === 'fast';
   // (trolleys are a grocer's: a restaurant and a showroom have none)
-  const bayLen = fast || site.chain.kind === 'showroom' ? 0 : Math.min(6.5, room - w / 2 - 1.6);
+  const bayLen = fast || site.chain.kind === 'showroom' || site.chain.kind === 'hobby' ? 0 : Math.min(6.5, room - w / 2 - 1.6);
   const b0 = w / 2 + 1.1;
   const bay = bayLen >= 2.4 ? { u0: s > 0 ? b0 : -(b0 + bayLen), u1: s > 0 ? b0 + bayLen : -b0, v0: 0.5, v1: 2.5 } : null;
+  if (site.chain.id === 'albert') return albertSpots(site, bay);
+  if (site.chain.id === 'billa') return billaApron(site, bay);
   let canopy;
   if (A.style === 'hall') {
     const far = bay ? b0 + bayLen + 0.6 : w / 2 + 1.4, near = Math.min(w / 2 + 1.4, (s > 0 ? -site.uL : site.uR));
     canopy = { u0: s > 0 ? -near : -far, u1: s > 0 ? far : near, d: 3.7, y: 3.45 };
   } else if (fast) canopy = { u0: -w / 2 - 0.7, u1: w / 2 + 0.7, d: 1.5, get y() { return 2.85 + (site.hF - A.hF); } };
+  else if (site.chain.kind === 'hobby') canopy = { u0: -w / 2 - 2.2, u1: w / 2 + 2.2, d: 2.9,
+    get y() { return 3.2 + (site.hF - A.hF); } };
   else canopy = { u0: -w / 2 - 2.2, u1: w / 2 + 2.2, d: 2.9, y: 3.2 };
   // the pylon stands off the corner the door is further from
   const far = -site.uL > site.uR ? site.uL - 2.2 : site.uR + 2.2;
@@ -301,6 +322,7 @@ export function pickFront(f, chain, src) {
     lots.push({ x: cx / (3 * a), z: cz / (3 * a), area: Math.abs(a / 2) });
   }
   const longK = chain.arch.style === 'hall' ? 0.4 : 0.2;
+  const entries = chain.kind === 'hobby' ? [] : null;
   let best = ent?.i ?? 0, bestS = -Infinity;
   for (let i = 0; i < n; i++) {
     const a = ring[i], b = ring[(i + 1) % n];
@@ -309,18 +331,43 @@ export function pickFront(f, chain, src) {
     const mx = sgn * ez / L, mz = -sgn * ex / L;
     const px = (a[0] + b[0]) / 2, pz = (a[1] + b[1]) / 2;
     let s = Math.min(L, 60) * longK + (i === ent?.i ? 5 : 0);
+    if (entries) {
+      // Avoid loading bays, recessed annexes and doors opening onto a
+      // narrow strip. Prefer a wall with a clear path to the main hall.
+      for (const d of [4, 9, 15]) {
+        if (!inRing(ring, px - mx * d, pz - mz * d) || inRing(ring, px + mx * d, pz + mz * d)) s -= 40;
+      }
+      if (L < 11) s -= 30;
+    }
     for (const g of lots) {
       const dx = g.x - px, dz = g.z - pz, d = Math.hypot(dx, dz);
       if (d > 120) continue;
       const facing = (dx * mx + dz * mz) / (d || 1);
       if (facing > 0.2) s += Math.min(g.area, 3000) / 100 * facing * (1 - d / 130);
     }
-    // a neighbour five metres in front of the wall: no car park there, no doors
+    // Check the approach as well. A narrow neighbouring building can
+    // cover the entrance even when the car park five metres out is clear.
     for (const o of src?.buildings ?? []) {
       if (o === f || !o.o || o.o.length < 3 || (o.y ?? 0) > 0.5) continue;
-      if (inRing(o.o, px + mx * 5, pz + mz * 5)) { s -= 200; break; }
+      if (inRing(o.o, px + mx * 5, pz + mz * 5) ||
+        (entries && (inRing(o.o, px + mx, pz + mz) || inRing(o.o, px + mx * 3, pz + mz * 3)))) {
+        s -= 200;
+        break;
+      }
     }
+    entries?.push({ i, s });
     if (s > bestS + 1e-9) { bestS = s; best = i; }
+  }
+  // Large concave DIY sheds can front two car parks. A clear second
+  // entrance beats routing the player through a loading wing.
+  if (!entries) return best;
+  for (const { i, s } of entries.sort((a,b) => b.s - a.s)) {
+    if (s < -150) break;
+    const site = makeSite(f, chain, i), r = shopRect(site, .45);
+    const [u,v] = site.local(site.door.x, site.door.z);
+    if (u < r.u0 + 2.4 || u > r.u1 - 2.4 || v < r.v1 || v > r.v1 + 8 || r.v1-r.v0 < 11) continue;
+    if (f.i?.some(h => h.some(p => Math.abs(site.local(...p)[0]-u) < 6))) continue;
+    return i;
   }
   return best;
 }
@@ -345,16 +392,6 @@ export function siteOf(f, chain, cell) {
     _sites.set(f, s);
   }
   return s;
-}
-
-/** Is (x, z) inside the footprint ring? */
-export function inRing(o, x, z) {
-  let inside = false;
-  for (let i = 0, j = o.length - 1; i < o.length; j = i++) {
-    const a = o[i], b = o[j];
-    if ((a[1] > z) !== (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
-  }
-  return inside;
 }
 
 /**

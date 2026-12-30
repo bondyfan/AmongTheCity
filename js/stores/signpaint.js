@@ -11,7 +11,9 @@
 
 import { chainById, hoursText } from './chains.js';
 import { parseSign } from './signs.js';
+import { albertPanel } from './albert/mark.js';
 import { drawTile, drawBand } from './logodraw.js';
+import { facadePrint } from './billa/print.js';
 
 export const SIGN_STYLE = { logos: 'drawn' };
 
@@ -115,7 +117,13 @@ export function paintStoreSign(g, brand, label, ox, oy, w, h) {
   // each variant is drawn in its own design space and stretched over the slot:
   // the quad it is shown on has that variant's true proportions
   const drawn = SIGN_STYLE.logos === 'drawn';
-  if (k.variant === 'sq') {
+  if (k.id === 'albert' && albertPanel(g, k.variant, drawn, ox, oy, w, h)) {
+    g.restore();
+    return true;
+  }
+  if (k.id === 'billa' && (k.variant === 'offer' || k.variant === 'welcome' || k.variant === 'hours')) {
+    facadePrint(g, k.variant, ox, oy, w, h, hoursText(chain));
+  } else if (k.variant === 'sq') {
     g.setTransform(w / 256, 0, 0, h / 256, ox, oy);
     if (drawn) {
       g.fillStyle = css(chain.sign.bg); g.fillRect(0, 0, 256, 256);

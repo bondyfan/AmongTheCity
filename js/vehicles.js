@@ -4,8 +4,10 @@ import { profiles, localPaint } from './mahe/fleet.js';
 import { fleetIndex } from './transit/fleet.js';
 import { printBus, sweepPrints } from './transit/film.js';
 import { picasso, citroenBadge } from './picasso.js';
+import { ranger, fordBadge, fordOval, mountRangerTailgate } from './ranger.js';
 import { rx7, mazdaBadge, mazdaOvals, mountRX7Lights, moveRX7Lights } from './rx7.js';
 import { silvia, nissanBadge } from './silvia.js';
+import { updateExhaust } from './exhaust.js';
 import { golf4, volkswagenBadge } from './golf4.js';
 // ---- Vehicles: the cars + arcade drive physics (v6: real sheet metal) ----
 // Cars are the city's second citizens: traffic.js marches a swarm of them
@@ -49,7 +51,7 @@ import { golf4, volkswagenBadge } from './golf4.js';
 import * as THREE from 'three';
 import { climate } from './climate.js';
 import { serviceBrake, lockedRear, stabilityBrake, weatherGrip, cornerDriveLimit } from './carcontrol.js';
-import { driftStep, driftYaw, resetDrift } from './drift.js';
+import { driftInput, driftStep, driftYaw, resetDrift } from './drift.js';
 import { trackStep } from './armour-drive.js';
 import { CAR, CAR_COLORS, LAYER_Y } from './config.js';
 import { dentCar, dentFromWork, impactContact, finishContacts, crushImpact } from './crumple.js';
@@ -84,6 +86,7 @@ import { rainDrag } from './rain-drag.js';
 import { pitchOf } from './roadpose.js';
 import { sameLevel, inBand } from './levelsep.js';
 import { hullPushOut, hullReach } from './carhull.js';
+import { facadeImpact } from './facade-impact.js';
 import { barrierContact } from './mwsolid.js';
 import { bridgeContact } from './bridge-rail-contact.js';
 import { POLE_R, FELL_SPEED } from './poles.js';
@@ -104,9 +107,8 @@ const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 // the events evaporate, which is exactly what single player wants. Whoever
 // installs the sink forwards to netcity's queueEvent().
 //
-// THE RATE LIMIT IS THE POINT, not decoration. Every event we emit becomes a
-// demolition on every other client in the room. A modified client (or an
-// honest one wedged nose-first against a wall) that emitted per frame would be
+// Both cosmetic scuffs and structural hits share the event budget.
+// A client wedged nose-first against a wall emitting per frame would be
 // a denial of service on everyone else's frame budget, and no receiver can
 // tell "he really is crashing a lot" from an attack. So the cap lives at the
 // SOURCE too, as a token bucket: EV_BURST back-to-back events (a genuine
@@ -167,7 +169,8 @@ function drawBadge(brand) {
   x.scale(2, 2);
   const disc = (r, col) => { x.beginPath(); x.arc(c, c, r, 0, Math.PI * 2); x.fillStyle = col; x.fill(); };
   const ring = (r, w, col) => { x.beginPath(); x.arc(c, c, r, 0, Math.PI * 2); x.lineWidth = w; x.strokeStyle = col; x.stroke(); };
-  if (brand === 'mazda') mazdaBadge(x);
+  if (brand === 'ford') fordBadge(x);
+  else if (brand === 'mazda') mazdaBadge(x);
   else if (brand === 'skoda') {
     // The okřídlený šíp — and it is a SILHOUETTE, not line art. One solid wing
     // fills the upper two thirds: a lobe on the right, three feathers fanning
@@ -374,7 +377,7 @@ function decalTexFor(kind, colorHex, look = 0) {
 // model starts from; mass is tonnes-ish and only its RATIOS matter. Physics
 // reads len/wid off the car, so a bus really is a wall on wheels.
 const KIND = {
-  golf4, picasso,
+  golf4, picasso, ranger,
   // Škoda Octavia IV liftback, to the real car's drawing (4.69 x 1.83 x 1.47 m,
   // wheelbase 2.686): long overhangs at both ends, so the axles sit well inside
   // the body (the stations run from -2.24 to +2.44 round wheels at +-1.343),
@@ -583,7 +586,7 @@ KIND.octaviaCombi = {
 };
 // spawn code rolls from this — traffic.js picks BY NAME from its own pools
 // (indexing broke the day the roster was renamed, so never rely on order)
-export const CAR_KINDS = ['octavia', 'fabia', 'bmw', 'mercedes', 'tesla', 'van', 'truck', 'bus', 'octaviaCombi', 'golf4', 'picasso'];
+export const CAR_KINDS = ['octavia', 'fabia', 'bmw', 'mercedes', 'tesla', 'van', 'truck', 'bus', 'octaviaCombi', 'golf4', 'picasso', 'ranger'];
 // Legacy kind names — main.js's spawn list and pre-v4 saves still say sedan/
 // hatch/kombi/suv. They resolve to the closest modern silhouette at every
 // door into this module, so an old save gets an Octavia, not a crash.
@@ -622,6 +625,7 @@ export function normalizeKind(k) {
 // pulls 0–100 in 5.7 s, which no badge on a real one would justify).
 const CAR_LABELS = {
   rx7: ['Mazda RX-7 FD', '13B Turbo · dva rotory · šest rychlostí · zadokolka na drift'],
+  ranger: ['Ford Ranger Wildtrak', 'Double Cab 4×4 · 2.0 EcoBlue Bi-Turbo · 205 k · desetistupňový automat'],
   picasso: ['Citroën Grand C4 Picasso', '2009 · 1.6 HDi · sedmimístné MPV · předokolka'],
   silvia: ['Nissan Silvia S15 Spec-R', '2.0 Turbo · šest rychlostí · zadokolka na drift'],
   golf4:    ['Volkswagen Golf IV', '2002 · 1.6 · pětidveřový hatchback · předokolka'],
@@ -796,7 +800,7 @@ function pacejka(alpha) {
  */
 function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb), grade = 0, drift = null) {
   if (car.air) return coastInAir(car,dt);
-  const L = car.len * WHEELBASE;
+  const L = K === ranger ? 2 * K.axle : car.len * WHEELBASE;
   const a = L * CG_FRONT, b = L - a;
   const kz2 = KZ2 * a * b;
   let vx = car.speed, vy = car._lat ?? 0, r = car.yaw ?? 0;
@@ -833,6 +837,7 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb), grade 
   const thr = drive > 0 ? K.thrust ?? 0 : 0;
   let ax = 0;
   if (drive > 0) ax = K.accel * Math.pow(Math.max(0, 1 - vx / K.vmax), 1.3) * drive;
+  if (drift) ax = Math.min(ax, .54 * grip);
   if (drive < 0) ax = Math.min(K.accel, 12) * 0.7 * drive;
   if (ax && soil?.mud) {
     const driven = soil.front * (1 - rearShare) + soil.rear * rearShare;
@@ -885,6 +890,7 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb), grade 
   if (drive > 0 && K.driveRear > 0.8) {
     const uSpin = uR * (1 + SPIN_LOW * Math.max(0, 1 - vx / SPIN_V));
     uR = Math.max(uR, Math.min(SPIN_CAP, uSpin));
+    if (drift) uR = Math.max(uR, .98 * Math.min(1, drift.spin / 8) * drive);
   }
   const latR = hb ? HB_LAT : Math.sqrt(1 - uR * uR);
   const uF = Math.min(0.98, Math.abs(axT - rearForce) / Math.max(0.5, capF));
@@ -905,8 +911,10 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb), grade 
   const fr = -capR * latR * pacejka(Math.atan(vlr / vxs));   // rear, along R
   const ff = fw * cd;                     // the front's component along R
   // −fw·sd is cornering drag: a steered tyre pushing sideways also pushes back.
-  const aLong = ax + coast - fw * sd + grade;
-  const aLat = ff + fr;
+  // Sliding rubber wastes energy along the direction of travel.
+  const scrub = drift ? .008 * drift.speed - .005 * Math.abs(vy) : 0;
+  const aLong = ax + coast - fw * sd + grade - scrub * vx;
+  const aLat = ff + fr - scrub * vy;
   let rdot = (-a * ff + b * fr + esp * (car.wid ?? CAR.wid) * 0.42) / kz2;
   if (drift) rdot = driftYaw(drift, r, rdot, aLong, aLat);
 
@@ -1151,6 +1159,7 @@ function plateGeo(K, S) {
 }
 function badgeGeo(K, S, style) {
   if (K === rx7) return mazdaOvals(S);
+  if (K === ranger) return fordOval(K.badgeF.y, S.z0 - .039);
   if (!K.brand) return null;
   const list = [];
   for (const rear of [false, true]) {
@@ -1243,12 +1252,21 @@ export function makeCarMesh(colorHex, kind = 'octavia', look = 0, exterior = nul
   const decal = decalTexFor(kind, colorHex, look);
   group.userData.registration = decal.userData.registration;
   const dress = dressCar({ g, K, kind, hex: colorHex, look, decal, near, far, wheels });
+  if (K === ranger) mountRangerTailgate(group, near, dress);
   if (K === rx7) mountRX7Lights(near, dress, g.shape);
   if (fleet>=0) dress.hulls.push(printBus(group,body,g.shape,fleet));
   // dentCar crumples these: the merged body is one mesh, every draped layer
   // in it, so a pushed-in nose takes its grille and headlamps with it
   group.userData.hulls = dress.hulls;
+  group.userData.noseZ = g.shape.z0;
+  group.userData.cowlZ = g.shape.green?.z0;
   group.userData.body = body;
+  if (K.exhaust) {
+    // The valance folds under at the bottom, including both muffler caps.
+    const tip = K.exhaust.slice();
+    g.shape.warp(tip);
+    group.userData.tailpipe = tip;
+  }
   group.userData.wheelR = K.wheelR;
   group.userData.lod = { near, far, wheels, far_: false };
   group.userData.indicator = { near: g.near.indicator, far: g.far.indicator };
@@ -1263,6 +1281,8 @@ export function makeCarMesh(colorHex, kind = 'octavia', look = 0, exterior = nul
 export function setCarLod(group, isFar) {
   const l = group?.userData?.lod;
   if (!l || l.far_ === isFar) return;
+  // The distant pickup has a fixed upright panel. It cannot cover a load.
+  if (isFar && group.userData.rangerTailgate?.rotation.x) return;
   l.far_ = isFar;
   l.near.visible = !isFar;
   l.far.visible = isFar;
@@ -1518,14 +1538,13 @@ export class Vehicles {
       const cabin = m.userData.cabin?.userData;
       if (cabin) turnWheel(cabin, car.steer);
       const spin = car.speed * dt / m.userData.wheelR;
-      const rearSpin = car.driftPower
-        ? spin + car.driftPower * (car.vGround - car.speed + 9) * dt / m.userData.wheelR
-        : spin;
+      const tread = car._drift && car._bLive ? car._ride?.wheels : null;
       for (let i = 0; i < 4; i++) {
         const r = car.wheels[i].rotation;
         // forward (−z) travel spins the axle negative; wrap so the angle
         // never drifts into float-precision territory on long drives
-        const roll = i >= 2 && car._bLive && car._hbPrev ? r.x : (r.x - (i < 2 ? spin : rearSpin)) % (Math.PI * 2);
+        const step = tread?.[i].grounded ? tread[i].treadSpeed * dt / m.userData.wheelR : spin;
+        const roll = i >= 2 && car._bLive && car._hbPrev ? r.x : (r.x - step) % (Math.PI * 2);
         const steer = (i<2 ? -car.steer : 0)+(car.crush?.toe[i] ?? 0);
         // Both components feed the same quaternion. Skip stationary wheels.
         if (r.x !== roll || r.y !== steer) r.set(roll, steer, r.z);
@@ -1571,7 +1590,9 @@ export class Vehicles {
         // reads as smoke and it cannot starve a demolition.
         // Saturated tracks throw clods and water (RainTyres), not dry dust.
         const dry = 1 - THREE.MathUtils.smoothstep(Math.max(climate.wet,climate.snow),.15,.66);
-        if (dry > 0 && (car.slip01 ?? 0) > 0.22) {
+        // The two drift cars use the actual skid contacts on sealed roads.
+        const contactSmoke = (car.kind === 'silvia' || car.kind === 'rx7') && !(car.offroad > .45);
+        if (!contactSmoke && dry > 0 && (car.slip01 ?? 0) > 0.22) {
           car._tsT = (car._tsT ?? 0) - dt;
           if (car._tsT <= 0) {
             car._tsT = 0.09;
@@ -1676,6 +1697,7 @@ export class Vehicles {
       b.position.y = -0.055 * dmgK - 0.14 * (car._sag ?? 0) + (car._heave ?? 0);
       b.rotation.z = car._roll + (car._crushR ?? 0);  // +z roll lifts the right flank
       b.rotation.x = car._pitch;         // +x pitch lifts the nose
+      if (m.userData.tailpipe) updateExhaust(car);
       if (car.flats) {
         updateFlats(car,b);
         if (m.visible && this.world && this.scene) {
@@ -1924,6 +1946,13 @@ function fencePass(car,world,K) {
 // contact, not a force field.
 const _wallOpts = { y: 0, wholeCarBarriers: true, vehiclePairs: _pairs };
 const _barrier = {};
+// CityWorld also pushes these probes out of parked cars, pools and posts.
+// Only an actual building may supply the surface for a bumper strike.
+let probeBuilding, probeSolid;
+function recordFacade(building, solid) {
+  probeBuilding = building;
+  probeSolid = solid;
+}
 function wallPass(car, world, flex) {
   _wallOpts.profile = kindOf(car.armourKind ? 'truck' : car.kind); // overhead clearance at the Palác entrance
   _wallOpts.waterEntry = car.seats?.[0]?.inCar === car;
@@ -1937,21 +1966,33 @@ function wallPass(car, world, flex) {
   // the second clear of the wall, so a square hit read as a one-corner hit and
   // span the car on a dead-straight run into a flat wall.
   let n = 0, snx = 0, snz = 0, sax = 0, saz = 0, sw = 0, deep = 0;
+  let building, solid, wallX, wallZ, wallNX, wallNZ;
   _hitTree = false;
+  _wallOpts.facadeProbe = recordFacade;
   for (let i = 0; i < nPts; i++) {
     const of = i < 2 ? hl : i < 4 ? -hl : 0, os = i & 1 ? hw : -hw;
     const wox = fx * of + rx * os, woz = fz * of + rz * os;
     _pt.x = car.x + wox; _pt.z = car.z + woz;
     const ox = _pt.x, oz = _pt.z;
     _wallOpts.y = (car.y ?? 0) + 0.3;
+    probeBuilding = probeSolid = null;
     if (world.collide(_pt, 0.5, _wallOpts)) {
       const px = _pt.x - ox, pz = _pt.z - oz;
       const pl = Math.sqrt(px * px + pz * pz);
       snx += px; snz += pz; n++;
       sax += wox * pl; saz += woz * pl; sw += pl;   // deeper corners carry the lever
-      if (pl > deep) { deep = pl; _hitX = ox; _hitZ = oz; }   // where metal met masonry
+      if (pl > deep) {
+        deep = pl; _hitX = ox; _hitZ = oz;
+        building = probeBuilding;
+        if (building) {
+          solid = probeSolid;
+          wallNX = px / pl; wallNZ = pz / pl;
+          wallX = _pt.x - .5 * wallNX; wallZ = _pt.z - .5 * wallNZ;
+        }
+      }
     }
   }
+  _wallOpts.facadeProbe = probeBuilding = probeSolid = null;
   // The wall probes extend beyond the paint. A motorway rail meets the
   // fitted body and tyres at its own height, once for this whole pose.
   const barrier = barrierContact(world, car, _barrier) || bridgeContact(world, car, _barrier);
@@ -2037,10 +2078,7 @@ function wallPass(car, world, flex) {
   // car.speed reads near zero in a broadside. It still cannot, and a car that
   // merely scrapes along a wall now pays for the scrape and not for its speed.
   if (impact > HIT_DMG_V) {
-    // the wall wins, the car pays: severity by impact speed. CRASH sound,
-    // permanent damage, a spray of body-colour trim, and above ~50 km/h
-    // the BUILDING pays too: a small localized blast (a fraction of a
-    // rocket) knocks a few pieces off the facade where the nose went in.
+    // Keep the car response independent of what the wall can withstand.
     const mass = car.mass ?? kindOf(car.kind).mass;
     const lost = .5 * mass * jn * impact * (1-e);
     const side = Math.abs(nx*rx+nz*rz)>.71;
@@ -2050,19 +2088,27 @@ function wallPass(car, world, flex) {
     crash(sev);
     world.crashDebris?.(_hitX, car.y, _hitZ, car.color,
       Math.min(10, 2 + impact * 0.5 | 0), impact * 0.45);
-    car._chipCd = Math.max(0, (car._chipCd ?? 0));
-    if (impact > 14 && car._chipCd <= 0 && world.damageBuilding && !_hitTree && !barrier) {
-      car._chipCd = 1.5;
-      const hy = car.y + 1.0, rad = 2.0 + sev * 1.2;
-      const hit = { x: +_hitX.toFixed(1), y: +hy.toFixed(1), z: +_hitZ.toFixed(1), r: +rad.toFixed(2) };
+    if (!building || _hitTree || barrier) return;
+    // Use only the closing component at the facade when multiple normals
+    // contributed to the impulse. A second corner cannot add its work again.
+    const closing = Math.min(impact, -(cvx * wallNX + cvz * wallNZ));
+    if (closing <= HIT_DMG_V) return;
+    const hit = facadeImpact(world, {
+      building, solid, x: wallX, ground: car.y, z: wallZ, nx: wallNX, nz: wallNZ,
+      mass, closing, work: lost * (closing / impact) ** 2, slip: Math.abs(cvx * wallNZ - cvz * wallNX)
+    });
+    // A scrape immediately before a different, head-on contact must not
+    // make a lorry harmless. One continuing contact is gated by crushImpact.
+    if (!hit || (car._chipCd > 0 && (car._chipBreach || !hit.r))) return;
+    car._chipCd = 1.5;
+    car._chipBreach = !!hit.r;
+    if (hit.r) {
       if (world.applyHit) world.applyHit(hit);
-      else world.damageBuilding(null, _hitX, hy, _hitZ, rad);
-      // …and the same hole on everyone else's copy of that facade. Same
-      // {x,y,z,r} shape city.applyHit() takes, so the receiver has nothing to
-      // translate. Rounded to 10 cm: this is a 2–3 m blast sphere, the extra
-      // digits are pure bandwidth. Rate-limited inside emitVehicleEvent:
-      // per-car _chipCd (1.5 s) is not a global cap and never was.
+      else world.damageBuilding?.(null, hit.x, hit.y, hit.z, hit.r);
       emitVehicleEvent('vhit', hit);
+    } else {
+      world.scuffFacade?.(hit);
+      emitVehicleEvent('vscuff', hit);
     }
   }
 }
@@ -2137,9 +2183,13 @@ export function driveStep(car, ctl, dt, world, others) {
   const foot = ctl.freeBrake ?? serviceBrake(car, pedal, hb, ctl.both);
   const driftCar = car.kind === 'silvia' || car.kind === 'rx7';
   const assist = driftCar && !tracked && !car.ai && !car.proxy && ctl.freeBrake == null;
-  if (car._drift && !assist) resetDrift(car);
+  if (!assist && (car._drift || car._pullTime || car._burnHeld)) {
+    resetDrift(car);
+    car._pullTime = 0;
+    car._burnHeld = false;
+  }
   if (driftCar && !car._drift) car.driftPower = 0;
-  const pull = assist && pedal > .25 && Math.abs(steer) > .14;
+  const hold = assist && driftInput(car, lever, pedal, steer, dt, weatherGrip(climate));
   // Only an unattended car gets the grade term. The suspension has already
   // chosen its road deck and rejected drops beyond the end of a bridge.
   const grade = ctl.freeBrake == null ? 0 : -G * Math.sin(car._gp ?? 0);
@@ -2147,7 +2197,7 @@ export function driveStep(car, ctl, dt, world, others) {
   car.espActive = false;
   car._espBrake = false;
   // Cut power only. Even a wreck, a dry tank or an unwired car can stop.
-  const gas = foot || (hb && !pull) || car.hotwire || car.damage >= 1 || car.ignition === 'off' || car.ignition === 'cranking' ? 0
+  const gas = foot || (hb && !hold) || car.hotwire || car.damage >= 1 || car.ignition === 'off' || car.ignition === 'cranking' ? 0
     : ctl.throttle ? ctl.throttle(car, pedal) : pedal;
   car.impactV = 0; car.impactCos = 0; car.impactWith = null;
   // ---- …and the collisions on theirs ----
@@ -2169,11 +2219,18 @@ export function driveStep(car, ctl, dt, world, others) {
         trackStep(car,driveGas,steer,hb ? 1 : foot,sdt,grade,weatherGrip(climate));
         continue;
       }
-      if (assist && (lever || car._drift)) {
-        const drift = driftStep(car, K, driveGas, steer, lever, sdt, weatherGrip(climate));
-        hb = drift ? drift.locked : lever;
+      if (assist && (lever || car._drift || car._pullTime)) {
+        const drift = driftStep(car, K, driveGas, steer, lever, hold, sdt, weatherGrip(climate));
+        hb = lever && !drift?.burn;
+        if (drift?.burn) {
+          // Front brake balances the spinning rear axle at rest.
+          tyreStep(car, K, 0, false, sdt, 1);
+          car._serviceBrake = 1;
+          car.driveLoad = driveGas;
+          continue;
+        }
         if (drift) {
-          tyreStep(car, K, drift.gas, hb, sdt, foot, grade, drift);
+          tyreStep(car, K, driveGas, hb, sdt, foot, grade, drift);
           continue;
         }
       }
@@ -2198,7 +2255,10 @@ export function driveStep(car, ctl, dt, world, others) {
     _wallOpts.ignoreVehicle=null;
     _pairs.clear();
     finishContacts(car,cdt);
-    if (car._drift && car.impactV > 4) resetDrift(car);
+    if (assist && car.impactV > 4) {
+      resetDrift(car);
+      car._pullTime = 0;
+    }
   }
   bodyStep(car, dt, world, car.mass ?? K.mass);
   if ((car._chipCd ?? 0) > 0) car._chipCd -= dt;
@@ -2216,14 +2276,14 @@ export function driveStep(car, ctl, dt, world, others) {
   // Contact-patch scrub per axle, in m/s. Zero through a clean corner — in the
   // kinematic limit BOTH of these cancel exactly — so it is a true slide
   // detector rather than a cornering detector.
-  const L2 = car.len * WHEELBASE;
+  const L2 = K === ranger ? 2 * K.axle : car.len * WHEELBASE;
   const yr = car.yaw ?? 0;
   const sdd = Math.sin(car.steer), cdd = Math.cos(car.steer);
   // Locked wheels scrub along the road as well as across it: the handbrake
   // drags the rear, and a panic stop drags everything. Without this a straight
   // handbrake stop would leave no mark and make no noise, which is most of what
   // the manoeuvre is for.
-  const lockR = hb ? Math.abs(car.speed) : 0;
+  const lockR = hb ? Math.abs(car.speed) : car._drift?.spin ?? 0;
   // 0.22, not more: at 0.32 a straight-line panic stop from 108 km/h saturated
   // slip01 outright, so an emergency brake was indistinguishable from a full
   // sideways drift in both the mix and the marks it left.
@@ -2320,7 +2380,11 @@ export function seatAnchor(car, i = 0) {
   // loft) perch the driver at ~62 % of their tall slab hull instead
   // The Roadster's fixed cushion sits down in the chassis. The stock
   // saloon position puts the seated driver's head through the canopy.
-  const y = (g ? g.sts[0][1] : top * 0.62) - (car.kind === 'roadster' ? .525 : .42);
+  const y = (g ? g.sts[0][1] : top * 0.62) - (car.kind === 'roadster' ? .525 : K === rx7 ? .478 : .42);
+  if (K === ranger) {
+    const x = i === 4 ? 0 : (i % 2 ? 1 : -1) * (MAHE ? -1 : 1) * wid * (i < 2 ? .35 : .423);
+    return { x, y: i < 2 ? .801 : .829, z: i < 2 ? -.446 : .405 };
+  }
   // The Grand has three individual seats in row two. Index 6 fills its
   // centre last, keeping left/right parity for all three pairs by the doors.
   if (K === picasso) {
@@ -2528,7 +2592,7 @@ function cabinSpec(kind) {
     rake: g ? 0.38 : 1.02,
     dashZ: Math.max(wheelZ - 0.223, cowlZ + 0.098),  // the fascia facing the driver
     sw: Math.min(0.50, ((g ? g.baseW * half : hullHalfAt(K, seat.z, beltY)) - CAB_TRIM) * 0.62),
-    nSeats: K === picasso ? 7 : g && !g.capEnd && kind !== 'roadster' && K !== rx7 ? 4 : 2,
+    nSeats: K === ranger ? 5 : K === picasso ? 7 : g && !g.capEnd && kind !== 'roadster' && K !== rx7 ? 4 : 2,
     bulkhead: !g || !!g.capEnd || kind === 'roadster',
   };
 }
@@ -2569,6 +2633,22 @@ function wheelCentre(s) {
   const tube = Math.max(0.017, s.wheelR * 0.095);
   return (MAHE ? 1 : -1) * Math.min(s.seatX, Math.max(0.12, wallAt(s.K, s.K.green, s.wheelZ,
     s.wheelY + s.wheelR * Math.cos(s.rake) * 0.55) - 0.03 - s.wheelR - tube));
+}
+
+// A scheduled bus has a raised driver's pod on the left. The low floor in
+// transit/saloon.js runs uninterrupted beside it, through to the front step.
+// Keep the full driving cabin available for the player's own vehicles.
+function transitCabin(s, liner, column) {
+  const trim=[column], seat=[];
+  const a=seatAnchor({kind:s.kind}), z=s.cowlZ, back=a.z+.51;
+  const fit=seatFit(s.K,null,a.x,a.z,a.y,s.sw);
+  seatParts(seat,trim,fit.x,a.z,a.y,s.floorY,fit.ww,s.linerY-.09);
+  B(trim,.77,s.floorY-.47,back-z,-.733,(s.floorY+.47)/2,(z+back)/2);
+  B(trim,.77,.71,s.dashZ-z+.07,-.733,s.floorY+.35,(s.dashZ+z)/2);
+  B(trim,.77,1.42,.05,-.733,1.18,back);
+  B(trim,.047,.92,back-z,-.35,.93,(z+back)/2);
+  B(trim,.06,.044,back-z,-.35,1.41,(z+back)/2);
+  return {liner,trim:mergeGeoms(trim),seat:mergeGeoms(seat),rim:null};
 }
 
 function buildCabin(kind, wheelType = 0) {
@@ -2684,7 +2764,7 @@ function buildCabin(kind, wheelType = 0) {
   // ---- rear of the cabin ---------------------------------------------------
   const trimEnd = d.trim.length;
   if (s.nSeats > 2 || s.K === rx7) {
-    if (s.K !== picasso) B(d.trim, iwR * 1.92, 0.03, 0.40, 0, beltY + 0.03, backZ - 0.10);   // parcel shelf
+    if (s.K !== picasso && s.K !== ranger) B(d.trim, iwR * 1.92, 0.03, 0.40, 0, beltY + 0.03, backZ - 0.10);   // parcel shelf
     B(d.trim, iwR * 1.92, Math.max(0.10, beltY - floorY), 0.05,
       0, (floorY + beltY) / 2, backZ - 0.02);
   }
@@ -2715,6 +2795,7 @@ function buildCabin(kind, wheelType = 0) {
   // From outside the actual hull already supplies the window surrounds.
   // The straight interior pillars can protrude through the curved body.
   out.street = { liner, trim:mergeGeoms(d.trim.slice(0,trimStart).concat(d.trim.slice(trimEnd))) };
+  if (!MAHE && (kind==='bus' || kind==='trolleybus')) out.transit=transitCabin(s,liner,col);
   for (const [key] of CABIN_MATS) out[key] = d[key].length ? mergeGeoms(d[key]) : null;
   out.doorL = d.doorL.length ? mergeGeoms(d.doorL) : null;
   out.doorR = d.doorR.length ? mergeGeoms(d.doorR) : null;
@@ -2760,8 +2841,10 @@ export function warmCabin(car) {
 export function makeCabinShell(car, instruments = false) {
   const { cab, geo, v } = warmCabin(car);
   const g = new THREE.Group();
+  const pod=!instruments && car.ai?.fixed && cab.transit;
+  const street=pod || cab.street;
   for (const [key, mat0] of CABIN_MATS) {
-    const part = !instruments && key in cab.street ? cab.street[key] : cab[key];
+    const part = !instruments && key in street ? street[key] : cab[key];
     if (!part) continue;
     const mat = key === 'seat' ? seatMatFor(v.seat) : mat0;
     const m = new THREE.Mesh(part, mat);
@@ -2774,7 +2857,7 @@ export function makeCabinShell(car, instruments = false) {
   }
   // the two front door cards: [left, right], hidden by js/cardoor.js while
   // that door stands open (the leaf carries a card of its own)
-  g.userData.doorCards = [cab.doorL, cab.doorR].map((geo2) => {
+  g.userData.doorCards = [cab.doorL, pod ? null : cab.doorR].map((geo2) => {
     if (!geo2) return null;
     const m = new THREE.Mesh(geo2, trimMat);
     m.castShadow = m.receiveShadow = false;
@@ -2789,7 +2872,8 @@ export function makeCabinShell(car, instruments = false) {
   g.userData.steering = steering;
   const fascia = new THREE.Mesh(cab.fascia, dashboardMaterial);
   if (car.kind === 'roadster') fascia.finishSource = car.mesh?.userData.carState?.body;
-  g.add(fascia, steering);
+  if (!pod) g.add(fascia);
+  g.add(steering);
   if (instruments) {
     g.userData.panel = makeInstruments(cab.instruments, car);
     g.add(g.userData.panel.mesh);

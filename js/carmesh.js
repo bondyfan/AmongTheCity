@@ -188,6 +188,7 @@ export function setCarState(group, lit, brake) {
   const mat = bodyMatFor(s.key, s.hex, s.decal, lit, brake, door, tint, s.mud);
   s.mudShown = s.mud;
   s.body.material = mat;
+  if (s.rangerPanel) s.rangerPanel.material = mat;
   if (s.rx7Lights) s.rx7Lights.material = mat;
   if (s.leaf) s.leaf.material = bodyMatFor(s.key, s.hex, s.decal, lit, false, s.leafDoor, null, s.mud);
   // A damaged distance dress draws on its own and can show an open window.

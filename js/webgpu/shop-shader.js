@@ -43,7 +43,8 @@ fn dealerFinish(pos:vec3f,r:vec3f,base:vec3f,rgb:vec3f,gloss:f32,glass:f32) -> v
 export const shopSurfaces=/* wgsl */`
 fn shopCarShade(p:vec2f,ray:vec2f,slot:u32) -> f32 {
   var strength=0.;
-  for(var i=0u;i<5u;i++){
+  let count=u32(bones[slot+1u][1].w);
+  for(var i=0u;i<count;i++){
     let j=i+7u;
     let c=bones[slot+j/4u][j%4u];
     let d=p-c.xy;

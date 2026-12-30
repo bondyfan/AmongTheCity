@@ -4,6 +4,7 @@ import { breakCarPart, own } from './shot-car.js';
 import { DRIVE_DAMAGE, frontPowerLoss } from './drive-damage.js';
 
 const rest = new WeakMap();
+const rails = new WeakMap();
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 function falloff(d) {
   const t=clamp(1-d,0,1);
@@ -74,6 +75,89 @@ export function dentFromWork(car,x,y,z,nx,nz,mass,work,previous,width,side=false
 // Directly imposed dents have only a depth. Use the same spring law for
 // a one-tonne reference car. Collision solvers always supply both energies.
 const dentEnergy=depth=>depth*(YIELD+.5*STIFFNESS*depth);
+
+// Compress the longitudinal rails between the bumper and the windscreen.
+// The plate and the patrol crossbar have vertices only at their ends.
+// Interpolate between the mounts so even much finer trim takes the same
+// bend. Sample the contact at the bumper for all layers.
+function frontBend(car,lx,lz,u,v,depth,previous,width,radius) {
+  const {noseZ=-car.len*.48,cowlZ=noseZ+1.4}=car.mesh.userData;
+  const start=noseZ+.035, span=clamp(cowlZ-start,1,1.65);
+  const limit=Math.min(.85,.59*span);
+  const centre=lx+(noseZ-lz)*u/v;
+  const skew=clamp(.42*centre+.5*u,-.32,.32);
+  const mount=.38, wing=.76;
+  // Limit travel at the mounts before interpolating. Clamping individual
+  // vertices would push the grille through the flat plate on a second hit.
+  let travel=rails.get(car.mesh);
+  if (!travel) rails.set(car.mesh,travel=[0,0,0,0]);
+  function push(x,i) {
+    const r=Math.max(0,Math.abs((x-centre)*v)-width);
+    const impulse=(depth-previous)*v*falloff(r/radius)*clamp(.94+skew*x,.67,1);
+    const delta=Math.min(impulse,limit-travel[i]);
+    travel[i]+=delta;
+    return delta;
+  }
+  const left=push(-mount,0), right=push(mount,1);
+  const leftWing=push(-wing,2), rightWing=push(wing,3);
+  // An off-centre hit may only just reach the opposite plate mount.
+  // Taper to zero at the contact boundary before the unaffected lamp.
+  const reach=(radius+width)/v;
+  const leftSpan=clamp(reach-centre-mount,0,wing-mount);
+  const rightSpan=clamp(reach+centre-mount,0,wing-mount);
+  return function bendFront(pos,base,mirror=1) {
+    let touched=false;
+    for (let i=0;i<pos.count;i++) {
+      const x=mirror*base[3*i], y=base[3*i+1], z=base[3*i+2];
+      if (z>=start+span) continue;
+      const outside=Math.abs(x)-mount;
+      const extent=x<0 ? leftSpan : rightSpan;
+      const edge=outside<=0 ? 0 : outside>=extent ? 1 : outside/extent;
+      const stroke=Math.abs(x)<=mount ? left+(right-left)*(.5+x/(2*mount))
+        : x<0 ? left+(leftWing-left)*edge : right+(rightWing-right)*edge;
+      if (!stroke) continue;
+      // Even at full travel the longitudinal slope stays below one.
+      const t=Math.max(0,(z-start)/span);
+      const k=stroke*(1-t)*(1-.10*t)*falloff(Math.max(0,y-1)/1.15);
+      if (k<=0) continue;
+      // One low crown in the sheet metal. The front edge drops with the
+      // lamps and the valance, while the top rises over the engine.
+      const top=clamp((y-.34)/.42,0,1);
+      const ridge=.41+.11*skew*x-.12*x*x;
+      const crown=Math.max(0,1-Math.hypot(t-ridge,.04)/ridge);
+      const fold=top*(.44-.12*edge)*crown-.045-.15*(y-.5)+.22*skew*x+.05*edge;
+      const flare=.13*x*crown+.32*u;
+      const bow=1-.23*Math.min(.32,Math.abs(y-.52));
+      pos.setXYZ(i,pos.getX(i)+mirror*k*flare,Math.max(.018,pos.getY(i)+k*fold),pos.getZ(i)+k*bow);
+      touched=true;
+    }
+    return touched;
+  };
+}
+
+// Turn signals are mirrored and may first light up long after the impact.
+// Keep their two LODs in the same repair/disposal list as the distant shell.
+function bendSignals(car,bend) {
+  const {indicator,lod}=car.mesh.userData;
+  if (!indicator) return;
+  for (const side of ['L','R']) {
+    const pair=indicator[side] ??= {};
+    for (const key of ['near','far']) {
+      const original=indicator[key];
+      if (!original) continue;
+      const part=pair[key] ??= {geometry:original,userData:{}};
+      const g=own(car,part), pos=g.attributes.position;
+      if (bend(pos,original.attributes.position.array,side==='L'?-1:1)) {
+        pos.needsUpdate=true;
+        g.computeVertexNormals();
+        g.computeBoundingSphere();
+      }
+    }
+    const lamp=car._bl?.[side][0];
+    if (lamp) lamp.geometry=pair[lod.far_?'far':'near'].geometry;
+  }
+}
+
 export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0,
   energy=dentEnergy(depth),priorEnergy=dentEnergy(previous)) {
   const hulls=car.mesh?.userData?.hulls;
@@ -88,18 +172,11 @@ export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0,
   const max=side ? .34 : Math.min(.95,car.len*.22);
   const reach=side ? .72 : .85+Math.min(.8,depth*1.35);
   const radius=.49+depth*.95;
-  const state=car.mesh.userData.carState;
-  for (const mesh of state?.far ? [...hulls,state.far] : hulls) {
-    if (depth<=previous) break;
-    if (!mesh?.geometry) continue;
-    const g=own(car,mesh), pos=g.attributes.position;
-    let base=rest.get(g);
-    // Cutting a pane can append new rim vertices between two impacts.
-    if (!base || base.length!==pos.array.length) {
-      const enlarged=pos.array.slice();
-      if (base) enlarged.set(base.subarray(0,enlarged.length));
-      rest.set(g,base=enlarged);
-    }
+  const front=!side && v>0 && lz<-car.len*.22 && depth>previous;
+  const bend=front
+    ? frontBend(car,lx,lz,u,v,depth,previous,width,radius)
+    : bendPanel;
+  function bendPanel(pos,base) {
     let touched=false;
     for (let i=0;i<pos.count;i++) {
       const px=base[3*i], py=base[3*i+1], pz=base[3*i+2];
@@ -109,8 +186,7 @@ export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0,
       if (r>=radius || along>reach || along<-.62) continue;
       const envelope=falloff(r/radius)*falloff(Math.max(0,along)/reach)*falloff(Math.abs(py-ly)/(side?.93:1.28));
       if (!envelope) continue;
-      // The sill and passenger cell resist collapse. The long panels above
-      // the engine buckle upwards while the bumper folds under the nose.
+      // The sill and passenger cell resist collapse.
       const cell=falloff(Math.abs(pz)/(car.len*.43));
       const crush=(1-.74*cell)*(py<.18 ? .61 : 1);
       const ox=pos.getX(i)-px, oz=pos.getZ(i)-pz;
@@ -124,6 +200,22 @@ export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0,
         clamp(pos.getY(i)+k*fold,Math.max(.018,py-.22),py+.35),pz+oz+k*(v-u*flare));
       touched=true;
     }
+    return touched;
+  }
+  const state=car.mesh.userData.carState;
+  for (const mesh of state?.far ? [...hulls,state.far] : hulls) {
+    if (depth<=previous) break;
+    if (!mesh?.geometry) continue;
+    const g=own(car,mesh), pos=g.attributes.position;
+    let base=rest.get(g);
+    // Cutting a pane can append new rim vertices between two impacts.
+    if (!base || base.length!==pos.array.length) {
+      const enlarged=pos.array.slice();
+      if (base) enlarged.set(base.subarray(0,enlarged.length));
+      rest.set(g,base=enlarged);
+    }
+    // Hinged panels supply their vertices in the same car frame as the shell.
+    const touched=mesh.deformHull ? mesh.deformHull(base,bend) : bend(pos,base);
     if (touched) {
       pos.needsUpdate=true;
       g.computeVertexNormals();
@@ -131,6 +223,7 @@ export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0,
       if (g.boundingBox) g.computeBoundingBox();
     }
   }
+  if (front) bendSignals(car,bend);
   if (!car.wheels?.length || !car.mesh.userData.lod) return;
   const sag=car.crush ??= {toe:[0,0,0,0],bent:[0,0,0,0],mounts:car.wheels.map(w=>[w.position.x,w.position.z]),power:0};
   if (lz<-car.len*.32) {
@@ -190,6 +283,12 @@ function crackPane(car,side,x,z) {
 
 export function straightenFrame(car) {
   contacts.delete(car);
+  rails.delete(car.mesh);
+  const data=car.mesh?.userData;
+  if (car._bl && data?.indicator) {
+    const original=data.lod.far_ ? data.indicator.far : data.indicator.near;
+    for (const side of ['L','R']) car._bl[side][0].geometry=original;
+  }
   const frame=car.crush;
   if (frame) for (const [i,[x,z]] of frame.mounts.entries()) {
     const w=car.wheels[i];

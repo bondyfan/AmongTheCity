@@ -481,6 +481,9 @@ export function buildHull(S, o) {
     const ym = (S.fLo(zm) + S.fHi(zm)) / 2;
     for (let k = 0; k < NK - 1; k++) {
       const j = k < M - 1 ? k : NK - 2 - k, grp = groupOf(j);
+      // A pickup keeps the wings. Its liner, rails and tailgate replace
+      // the deck and rear cap, beginning at the last ring of the cab.
+      if (S.style.openBed && zm > S.green.z1 && J[j] >= 7) continue;
       const a = vid(i, k, grp), b = vid(i, k + 1, grp), c = vid(i + 1, k + 1, grp), d = vid(i + 1, k, grp);
       paint.triFrom(a, b, c, 0, ym, zm);
       paint.triFrom(a, c, d, 0, ym, zm);
@@ -491,6 +494,7 @@ export function buildHull(S, o) {
   // rolls over); slab-sided kinds keep a crisp face.
   const cols = lod ? 2 : 5;
   for (const end of [0, n - 1]) {
+    if (end && S.style.openBed) continue;
     const dir = end === 0 ? -1 : 1, r = P[end];
     const id = (j, c) => {
       const x = r[j * 3] * (2 * c / cols - 1);

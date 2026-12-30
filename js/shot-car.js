@@ -116,9 +116,9 @@ export function own(car,m) {
     const original = m.geometry;
     m.geometry = m.geometry.clone();
     m.userData.owned = true;
+    m.userData.undamaged = original;
     const u = car.mesh.userData;
     if (!u.hulls.includes(m)) {
-      m.userData.undamaged = original;
       (u.shotMeshes ??= []).push(m);
     }
     if (u.carState?.body === m && u.carState.leaf) u.carState.leaf.geometry = m.geometry;

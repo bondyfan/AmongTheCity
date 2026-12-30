@@ -6,7 +6,7 @@ Lokální stav a kontrola podkladů 21. 12. 2026. Úprava se týká 1. PP, pří
 
 1. Ve Volné hře vyber Pardubice. Přijeď po nábřeží Závodu míru od kruhového objezdu směrem k Masarykovu náměstí. Začátek zkušební trasy je u bodu `?devmode&tp=828,-782.1,281.31`. Přímo na odbočce lze začít přes `?devmode&tp=857.5,-775.3,191.31`. Parametr umístí postavu, auto se tím nepřidává.
 2. V osobním autě odboč doprava, drž pravý pruh pod modrou cedulí a zpomal před závorou. Na nájezdu se otevře automaticky. Vlevo jsou myčka a dobíjení. Vpravo hledej červené označení A a přechod k výtahu.
-3. Po zaparkování vystup klávesou **E**. Před výtahem stiskni **E** a vyber přízemí. Stejně se vrať do garáží. U auta použij **E** k nastoupení, **F** ke spuštění motoru, **S** k vycouvání. **C** přepíná kameru.
+3. Po zaparkování vystup klávesou **E**. Před výtahem stiskni **E** a vyber přízemí. Stejně se vrať do garáží. U auta použij **E** k nastoupení, podrž **F** ke spuštění motoru a vycouvej pomocí **S**. Krátké **F** přepíná světla. **C** přepíná kameru.
 4. Sleduj zelené šipky k výjezdu, projeď druhou závorou a nahoře odboč doprava. Pěšky je průchozí i okraj rampy kolem sklopené závory. Jde o popis herní trasy.
 
 ## Jaké podklady určují model

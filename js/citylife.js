@@ -111,7 +111,7 @@ export function wireCityLife({ city, traffic, peds, vehicles = null, world = nul
       tramWait?.update(pos);
       tramStops?.update(dt, pos);
       masts?.update(dt, pos);
-      dress?.update(dt, t01);
+      dress?.update(dt, t01, pos);
       names?.update(dt, pos);
       kerb?.update(dt, pos, t01);
     },

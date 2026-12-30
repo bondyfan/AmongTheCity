@@ -15,7 +15,7 @@ import { units } from './units.js';
 import { Visitors } from './visitors.js';
 import { Salon } from './coco/service.js';
 import { Solids,stops,place,garage } from './physics.js';
-import { driveY,garageView,approachContact } from './garage-plan.js';
+import { driveY,garageView,garageCamera,approachContact } from './garage-plan.js';
 import { ramp,moveArms } from './garage-ramp.js';
 import { BASE,C,S,H,local,worldAt,inside,ring,flights,along,rise,levelName,dining } from './plan.js';
 
@@ -127,9 +127,10 @@ class Palac {
   }
   approachContact(x,z) {return this.ready&&approachContact(x,z);}
   garageView(x,z,y) {return this.ready&&garageView(x,z,y);}
-  cameraY(x,z,y,near) {
+  garageCamera(x,z,y) {return this.ready?garageCamera(x,z,y):0;}
+  cameraY(x,z,y,near,amount=1) {
     const deck=this.driveY(x,z,near)??near;
-    return Math.max(deck+.42,Math.min(y,deck+2.24));
+    return Math.max(deck+.42,y-amount*Math.max(0,y-deck-2.24));
   }
   trace(o,d,max) {
     const piece=traceModels([this],o,d,max);

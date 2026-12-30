@@ -19,6 +19,7 @@ import { AUTO_SCALE } from './gamedisplay.js';
 import { QualityControl, QUALITY_OPTIONS } from './settings-quality.js';
 import { streetQuality } from './street-quality.js';
 import { climateChoice } from './climate.js';
+import { roomRules } from './premium/rooms/environment.js';
 import { resetDevTime } from './worldclock.js';
 import { makeDevDay } from './devday.js';
 import { isDevMode, onDevModeChange } from './devaccess.js';
@@ -98,7 +99,7 @@ let free = false, kept = {}, resync = () => {};
 let shared = false;
 let savedClimate = null;
 let roomClimate = {};
-export function climateSettings() { return shared ? roomClimate : S; }
+export function climateSettings() { return shared ? roomClimate : (roomRules ?? S); }
 export function setRoomSeason(season) {
   roomClimate = { season };
   if (shared) resync();

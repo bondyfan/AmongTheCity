@@ -1,4 +1,5 @@
 import { relaxed } from './playrules.js';
+import { roomRules } from './premium/rooms/environment.js';
 import { RadioReports } from './police-radio/reports.js';
 
 export const radioReports = new RadioReports();
@@ -234,6 +235,7 @@ for (let s = 1; s <= 5; s++) DROP_AT[s] = STAR_AT[s] - HYST * (STAR_AT[s] - STAR
 // ---- state ---------------------------------------------------------------
 let _heat = 0;
 let _stars = 0;
+let _testTheft = false;
 let _searchId = 0;        // distinguish clear + new report between two police steps
 let _now = 0;             // this module's own stepped clock — see THE CLOCK
 let _seenAt = 0;          // deadline: they had eyes on you until this
@@ -261,6 +263,7 @@ const _noCtx = Object.freeze({});
  *  hysteresis, and anchoring is what makes it path-dependent rather than a
  *  second threshold table nobody can keep in step with the first. */
 function ladder(h, prev) {
+  if (_testTheft) return 6;
   let s = prev < 0 ? 0 : prev > 5 ? 5 : prev;
   while (s < 5 && h >= STAR_AT[s + 1]) s++;
   while (s > 0 && h < DROP_AT[s]) s--;
@@ -413,10 +416,22 @@ function resolve(a, b) {
  *  player is told about stars, not about points. */
 export function heat() { return _heat; }
 
-/** 0..5. The number the HUD draws and the number police.js acts on. */
+/** Regular heat reaches five. Leaving the proving ground is a separate alert. */
 export function stars() { return _stars; }
 export function searchId() { return _searchId; }
 export function victims() { return _victims; }
+
+// The dealer's tracker reports the car without inventing witnesses or injuries.
+// In a world with police switched off, recall the car and briefly show the
+// alert. Do not retain it in a checkpoint or turn on police in that world.
+export function testDriveTheft() {
+  _testTheft = true;
+  _crime = 'krádež předváděcího vozu';
+  _heat = HEAT_MAX;
+  _heardAt = _now + SEEN_HOLD;
+  relevel('testDriveTheft');
+  return !relaxed && roomRules?.police !== false;
+}
 
 // A refused stop is a floor, not another collision or a charge in the
 // current incident. Preserve its peak so an actual new offence still counts.
@@ -431,13 +446,15 @@ export function ignoreStopOrder() {
 // A reload recreates all actors. Carry the count, never live scene objects.
 // Old saves have no reliable casualty history and cannot infer it from heat.
 export function snapshot() {
-  return { heat:_heat, crime:_crime, victims:_victims };
+  if (_testTheft && (relaxed || roomRules?.police === false)) return { heat:0, crime:'', victims:0 };
+  return { heat:_heat, crime:_crime, victims:_victims, ...(_testTheft ? { testTheft:true } : {}) };
 }
 
 export function restore(record) {
   clear();
   if (relaxed || !Number.isFinite(record?.heat) || record.heat <= 0) return;
   _heat = Math.min(HEAT_MAX, record.heat);
+  _testTheft = _heat === HEAT_MAX && record.testTheft === true && roomRules?.police !== false;
   _crime = typeof record.crime === 'string' ? record.crime : '';
   if (Number.isInteger(record.victims)) _victims = Math.max(0, Math.min(MAX_WANTED_VICTIMS, record.victims));
   _heardAt = _now + SEEN_HOLD;
@@ -519,7 +536,7 @@ function collisionCharge(collision, amount, newVictim) {
  * Returns the additional charge, zero for a duplicate.
  */
 export function add(n, crime, victim = null, source = 'direct', occurredAt = _now, collision = null) {
-  if (relaxed) return 0;
+  if (relaxed || (roomRules?.police === false && !_stars)) return 0;
   resolve(n, crime);
   let amt = _rAmt;
   const noun = _rNoun;
@@ -574,6 +591,13 @@ export function update(dt, ctx) {
   const step = Number.isFinite(dt) && dt > 0 ? (dt > DT_MAX ? DT_MAX : dt) : 0;
   _now += step;
   const c = ctx || _noCtx;
+  if (_testTheft) {
+    if (relaxed || roomRules?.police === false) {
+      if (_now >= _heardAt + 4) clear();
+      return;
+    }
+    if (c.car?.testDrive === 'stolen') _heardAt = _now + SEEN_HOLD;
+  }
 
   // Sample legacy callers only while wanted.
   if (_stars > 0 && !c.police?.reportsSight && _now >= _scanAt) {
@@ -599,6 +623,7 @@ export function clear() {
   _searchId++;
   radioReports.clear();
   _heat = 0;
+  _testTheft = false;
   _seenAt = 0;
   _heardAt = 0;
   _incAt = 0;
@@ -635,4 +660,4 @@ export function onStars(fn) { if (typeof fn === 'function') _starFns.push(fn); }
 // a decision anybody has to get right. Every function above is module-level and
 // closes over nothing, so neither form can lose its binding.
 export default { CRIMES, radioReports, heat, stars, victims, snapshot, restore, frac, lastCrime, time, lastStarEvent, starEvents,
-  seen, searchId, confirmSight, searching, searchLeft, ignoreStopOrder, add, update, clear, reset, onStars };
+  seen, searchId, confirmSight, searching, searchLeft, ignoreStopOrder, testDriveTheft, add, update, clear, reset, onStars };

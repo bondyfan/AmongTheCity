@@ -1,6 +1,6 @@
 // Scan the shipped game map. No network, tile edits or game build.
-// node scripts/scan-showrooms.mjs [--write] from the repository root.
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+// ~/.local/bin/atc-heavy -- node scripts/scan-showrooms.mjs [--write]
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { displayRows } from './showroom-lots.mjs';
 import { showroomTerrain } from './showroom-terrain.mjs';
@@ -18,6 +18,16 @@ const chain = chainById('autosalon');
 const root = 'public/data/regions/';
 const fmt = n => Math.round(n * 10) / 10;
 const results = {};
+
+const entrances = new Map([
+  ['-172713.9,34080.2',[-172713.1,34077.2]], ['-86696.4,-3966.2',[-86696.1,-3966]],
+  ['-91219.3,114520',[-91219.3,114520.3]], ['-93248.1,-50',[-93246,-48.8]],
+  ['-100820,-6876.7',[-100820,-6867.7]], ['62391,92867.6',[62401,92850.3]],
+  // Keep the wider forecourts accessible even when a single delivery
+  // space is found sooner by the finer steering probes.
+  ['-79840.1,68090',[-79840.9,68094.3]], ['-89346.7,-9078.3',[-89350.6,-9092.6]],
+]);
+
 const near = (a,b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
 
 // Limit the obstacle checks to the immediate surroundings of each sale.
@@ -101,7 +111,26 @@ function bay(city,f,row,terrain) {
   return handoverSpot(h,{x,z,key});
 }
 
-function survey(t,f,terrain) {
+// A venue on the edge of a map tile can face a road or a wall stored in
+// the next one. Use the same 52 m neighbourhood as the streaming dealer.
+function frontage(dir,row) {
+  const [x,z]=row;
+  const layers={};
+  for(let i=Math.floor((x-52)/4800);i<=Math.floor((x+52)/4800);i++) {
+    for(let j=Math.floor((z-52)/4800);j<=Math.floor((z+52)/4800);j++) {
+      const path=dir+i+'_'+j;
+      const tile=existsSync(path+'.atc') ? decodeMap(gunzipSync(readFileSync(path+'.atc'))) :
+        existsSync(path+'.json') ? JSON.parse(readFileSync(path+'.json')) : null;
+      if (!tile) continue;
+      tile.buildings=tile.buildings?.filter(b=>!carParcel(b));
+      const cell=surroundings(tile,row,100);
+      for (const [k,v] of Object.entries(cell)) if(Array.isArray(v)) (layers[k]??=[]).push(...v);
+    }
+  }
+  return { ...layers,chunkIndex:{get:()=>layers,has:()=>true} };
+}
+
+function survey(t,f,terrain,dir) {
   let row = location(t,f,terrain);
   let city=surroundings(t,row,100);
   let spot=bay(city,f,row,terrain);
@@ -109,6 +138,19 @@ function survey(t,f,terrain) {
     row=location(t,f,terrain,true);
     city=surroundings(t,row,100);
     spot=bay(city,f,row,terrain);
+  }
+  // Surveyed sign positions. The original points were in the neighbouring
+  // building or rounded onto the edge of the road. Recompute the stalls
+  // using the corrected entrance rather than translating the old layout.
+  if (row[3]==null) {
+    const corrected=entrances.get(row.slice(0,2).join(','));
+    if (corrected) {
+      row.splice(0,2,...corrected);
+      city=frontage(dir,row);
+      spot=bay(city,f,row,terrain);
+      if (!spot || !footprintClear(city,...corrected,0,1,1,{rails:true,paths:false}))
+        throw Error('Obstructed dealership entrance at '+corrected);
+    }
   }
   const site=row[3]==null ? null : makeSite(f,chain,row[3]);
   row.lot=displayRows(site ? access(city,site) : city, terrain, f, row, site, spot);
@@ -137,12 +179,12 @@ for (const region of readdirSync(root).sort()) {
       if (process.env.SHOW_SAMPLES && f.u?.includes(';') && f.u.split(';').includes('car')) console.log(f.u, f.n);
       if (f.u!=='car') continue;
       raw++;
-      if (sellsCars(f)) buildings.push({f,row:survey(t,f,terrain)});
+      if (sellsCars(f)) buildings.push({f,row:survey(t,f,terrain,dir)});
     }
     for (const f of t.venues ?? []) {
       if (f.t!=='car') continue;
       raw++;
-      if (sellsCars(f,f.t)) venues.push({f,row:survey(t,f,terrain)});
+      if (sellsCars(f,f.t)) venues.push({f,row:survey(t,f,terrain,dir)});
     }
   }
   // A sales floor can have several brands at different points inside.

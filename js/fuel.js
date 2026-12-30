@@ -241,6 +241,7 @@ const S_SLOT = 0xf0e2;       // a parked car's identity, from where it stands
 const CARS = Object.freeze({
   octavia:  Object.freeze({ fuel: 'benzin',  tank: 50,  per100: 7.6 }),
   fabia:    Object.freeze({ fuel: 'benzin',  tank: 45,  per100: 7.0 }),
+  ranger:   Object.freeze({ fuel: 'nafta',   tank: 80,  per100: 8.8 }),
   rx7:      Object.freeze({ fuel: 'benzin',  tank: 76,  per100: 15.4 }),
   picasso:  Object.freeze({ fuel: 'nafta',   tank: 60,  per100: 6.4 }),
   silvia:   Object.freeze({ fuel: 'benzin',  tank: 65,  per100: 12.6 }),

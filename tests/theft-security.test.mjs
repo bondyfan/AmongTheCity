@@ -7,7 +7,7 @@ import * as wallet from '../js/wallet.js';
 import * as wanted from '../js/wanted.js';
 import {Bag} from '../js/stores/cart.js';
 import {withTrunkFinds} from '../js/hunting/trunk-finds.js';
-
+import {withCargoKits} from '../js/hunting/cargo-kits.js';
 import {equipment, options} from '../js/theft/security/equipment.js';
 import {isLocked} from '../js/carlocks.js';
 import {RoomChanges} from '../js/room-changes.js';
@@ -136,7 +136,7 @@ test('Two flashers use the car lenses, pulse with sound, expire and leave shared
 function inventory() {
   let value='{"trunkFinds":["van|p:1"],"tiedKits":1}', full=false;
   const store={getItem:()=>value,setItem:(k,v)=>{if(full) throw Error('full');value=v;}};
-  return {load:()=>new Bag(withTrunkFinds(store)),value:()=>JSON.parse(value),full:v=>full=v};
+  return {load:()=>new Bag(withCargoKits(withTrunkFinds(store))),value:()=>JSON.parse(value),full:v=>full=v};
 }
 
 test('Equipment is per saved car, atomic on failed storage, survives later bag writes and leaves cargo metadata intact',()=>{
@@ -157,6 +157,7 @@ test('Equipment is per saved car, atomic on failed storage, survives later bag w
   assert.equal(wallet.money(),400);
   assert.equal(bag.count(),0);
   assert.ok(bag.save());
+  assert.equal(db.value().tiedKits,1);
   assert.ok(db.value().trunkFinds.includes('van|p:1'));
   assert.equal(equipment({...ctx,bag:db.load()}).read(),4);
   c={...c,_buySeed:819};

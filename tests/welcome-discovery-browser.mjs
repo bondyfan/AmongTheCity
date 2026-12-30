@@ -103,10 +103,10 @@ try {
   }
   if (mode==='drive') {
     await page.keyboard.press('e');
-    await wait(()=>__atc.game.car?.kind==='octavia' && __atc.game.car.color===0x2061aa &&
+    await wait(()=>__atc.game.car?.kind==='golf4' && __atc.game.car.color===0x2061aa &&
       !__atc.player.boarding && !__atc.player.doorAnim);
     await shot('boarding');
-    await page.keyboard.press('f');
+    await page.keyboard.press('f',{delay:700});
     await wait(()=>__atc.game.car.ignition==='running');
     await page.keyboard.down('w');
     await wait(()=>Math.abs(__atc.game.car.speed)>1);

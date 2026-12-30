@@ -321,6 +321,9 @@ function forgetRide() { _ride.veh = null; _ride.kind = RIDE_NONE; _ride.impact =
 // ---- the two rules -------------------------------------------------------
 
 function trackRide(veh, kind, dt) {
+  // The track's safety reset can stop a moving loan in one step. The car
+  // still takes damage, but a reset must never send the driver to hospital.
+  if (veh?.testDrive === 'loan') { forgetRide(); return; }
   if (kind === RIDE_NONE || !readRide(veh, kind)) { forgetRide(); return; }
   // A different machine — or the same slot holding a different object after a
   // respawn — is a fresh baseline and nothing else. THE transition fix.

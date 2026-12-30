@@ -37,6 +37,7 @@ import { clearAccess } from './room-detail/access.js';
 import { panelFront, panelPlan } from './panel-plan.js';
 import { liegeSign } from './liege/streets.js';
 import { shopIdentity } from './stores/shop-sign.js';
+import { HOBBY_CHAINS, LOCAL_HOBBY, diyTrade, furnitureStore, hobbyTrade } from './stores/hobby/brands.js';
 import { fitBranch, ownFront } from './stores/alza/branch.js';
 import { isPardubice, cornerDoor } from './stores/alza/pardubice.js';
 import { isSelene } from './varin/site.js';
@@ -66,7 +67,6 @@ const pickOf = (arr, id, salt) => arr[Math.floor(rnd(id, salt) * arr.length) % a
 // to plain `yes`, but nobody calls a block of flats "Kaufland".
 const NAME_RULES = [
   [/\b(kaufland|lidl|albert|billa|penny|tesco|globus|interspar|spar|makro|norma|coop|flop)\b/i, 'supermarket'],
-  [/(hornbach|hobby|obi|baumax|bauhaus|mountfield|asko|sconto|jysk)/i, 'supermarket'],
   [/(nákupní|nakupni|obchodní (dům|centrum)|obchodni (dum|centrum)|galerie|arkád|arkad|palác|palac|palace|forum|fórum|atrium|\boc\b|\bod\b)/i, 'mall'],
   [/(škol|skol|gymnázi|gymnazi|univerzit|fakult|učiliš|ucilis|konzervatoř|mateřsk|matersk|internát|internat)/i, 'school'],
   [/(nemocnic|poliklinik|klinik|ordinac|zdravotn|lékařsk|lekarsk|hospic)/i, 'hospital'],
@@ -108,7 +108,7 @@ const TYPE_USE = {
 // Czech HUD labels — the action hint tells you what you are walking into
 export const USE_LABEL = {
   flats: 'Bytový dům', house: 'Rodinný dům', mall: 'Nákupní centrum',
-  supermarket: 'Supermarket', shop: 'Obchod', office: 'Administrativní budova',
+  supermarket: 'Supermarket', hobby: 'Hobby market', shop: 'Obchod', office: 'Administrativní budova',
   school: 'Škola', hospital: 'Nemocnice', hotel: 'Hotel',
   industrial: 'Průmyslová budova', parking: 'Parkovací dům', church: 'Kostel',
   garage: 'Garáž', civic: 'Veřejná budova', restaurant: 'Restaurace',
@@ -162,9 +162,8 @@ const BRANDS = [
   { re: /(globus|interspar|makro|tesco)/i, use: 'supermarket', label: 'Hypermarket',
     tills: 12, aisles: 12, trolleys: true, bakery: true, restaurant: true, backHouse: 0.26,
     wall: 0xe2e0d8, sign: 0x00539b },
-  { re: /(uni hobby|hornbach|\bobi\b|bauhaus|baumax|asko|sconto|jysk|mountfield)/i,
-    use: 'supermarket', label: 'Hobbymarket',
-    tills: 5, aisles: 6, racking: true, backHouse: 0.15, wall: 0xdcd8cc, sign: 0xf07f13 },
+  ...[...HOBBY_CHAINS, LOCAL_HOBBY].map(c => ({ re: c.re, use: 'hobby', label: c.label,
+    racking: true, sign: c.sign.bg, trim: c.sign.fg, wall: c.arch.wall, chain: c })),
   // ---- fast food ----
   // These now come from the DATA. The restaurants are amenity NODES, which the
   // pipeline used to drop on the floor — scripts/lib/venues.mjs keeps them and
@@ -197,6 +196,7 @@ const BRANDS = [
 // shopfronts alongside French and Creole)
 const CZ_SIGNS = region().czech;
 const GENERIC_SIGN = {
+  hobby: { label: 'HOBBY MARKET', sign: 0x175357, trim: 0xffffff },
   shop: { label: CZ_SIGNS ? 'OBCHOD' : 'SHOP', sign: 0x35618c, trim: 0xf2f4f6 },
   supermarket: { label: CZ_SIGNS ? 'POTRAVINY' : 'SUPERMARKET', sign: 0x2e6b45, trim: 0xf2f4f6 },
   restaurant: { label: CZ_SIGNS ? 'RESTAURACE' : 'RESTAURANT', sign: 0x7a4326, trim: 0xf6efe4 },
@@ -236,7 +236,7 @@ export function signBrandOf(f, use) {
 export function brandOf(f) {
   if (f._brand !== undefined) return f._brand;
   let hit = null;
-  if (f.n) for (const b of BRANDS) if (b.re.test(f.n)) { hit = b; break; }
+  if (f.n) for (const b of BRANDS) if (b.re.test(f.n) && (!b.chain || hobbyTrade(f, b.chain))) { hit = b; break; }
   return (f._brand = hit);
 }
 
@@ -259,7 +259,7 @@ const OFFICE_WALLS = ['#9fa9b4', '#93a1af', '#a9b3bd', '#8d99a7'];
 // Uses whose ground floor is one big open volume — no corridor, no partitions,
 // just a hall with things standing in it.
 const OPEN_USES = new Set(['industrial', 'parking', 'church', 'garage',
-  'supermarket', 'shop', 'mall', 'restaurant']);
+  'supermarket', 'hobby', 'shop', 'mall', 'restaurant']);
 
 /**
  * classify(f) → use-class string. Cached on the feature as `_use`.
@@ -285,10 +285,13 @@ export function classify(f) {
   // Housing that OSM explicitly typed as housing keeps its use; the trade still
   // reaches the street through signBrandOf, which reads `u` on its own.
   const housing = TYPE_USE[f.t] === 'flats' || TYPE_USE[f.t] === 'house';
+  const furniture = furnitureStore(f);
   if (!housing && (f._counter || f.u === 'car' || /autosalon|autocentrum/i.test(f.n))) use = 'office';
+  else if (!housing && furniture) use = 'shop';
+  else if (!housing && ((diyTrade(f.u) && hobbyTrade(f, LOCAL_HOBBY)) || (f.n && brandOf(f)?.use === 'hobby'))) use = 'hobby';
   else if (f.u && !housing) {
     if (/^(mall|department_store)$/.test(f.u)) use = 'mall';
-    else if (/^(supermarket|hypermarket|wholesale|doityourself|hardware|furniture)$/.test(f.u)) use = 'supermarket';
+    else if (/^(supermarket|hypermarket|wholesale)$/.test(f.u)) use = 'supermarket';
     else if (/^(school|college|university|kindergarten)$/.test(f.u)) use = 'school';
     else if (/^(hospital|clinic|doctors)$/.test(f.u)) use = 'hospital';
     else if (/^(hotel|hostel|guest_house)$/.test(f.u)) use = 'hotel';
@@ -329,7 +332,7 @@ export function classify(f) {
   // promotions the type alone can't see: a 3-storey 13 000 m² "retail" IS a
   // mall, a single-storey 2000 m² one is a supermarket, and a 60 m² "flats"
   // is somebody's cottage.
-  if (use === 'shop') {
+  if (use === 'shop' && !furniture && !diyTrade(f.u)) {
     if (area >= 3500 && lv >= 2) use = 'mall';
     // a multi-storey `commercial` is an office building, not six floors of shop
     else if (f.t === 'commercial' && lv >= 3) use = 'office';
@@ -1032,7 +1035,7 @@ function openLayout(f, plan, fi, use) {
       ...rect(-fr.hu, -fr.hv, fr.hu, fr.hv),
       kind: use === 'church' ? 'nave' : use === 'parking' ? 'deck'
         : use === 'garage' ? 'garage' : use === 'restaurant' ? 'diner'
-        : use === 'shop' ? 'sales' : 'hall',
+        : use === 'shop' || use === 'hobby' ? 'sales' : 'hall',
     });
   }
   return { walls, rooms };
@@ -1078,7 +1081,7 @@ export function storeyPlan(f, use = classify(f)) {
   const singleVolume = use === 'industrial' || use === 'church' || use === 'garage'
     || (use === 'restaurant' && !f._liege)
     || (use === 'supermarket' && (brand ? !brand.storeys : usable < 12))
-    || (use === 'shop' && !f._liege && usable < 7.5);
+    || ((use === 'shop' || use === 'hobby') && !f._liege && usable < 7.5);
   if (singleVolume) levels = 1;
   else if (brand?.storeys) levels = brand.storeys;
   levels = clamp(Math.round(levels), 1, Math.max(1, Math.floor(usable / I.minStorey)));
@@ -1225,6 +1228,8 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
   }
 
   if (plan.sign?.shop?.logo==='alza') plan.alza=fitBranch(plan);
+  if (f._albert && use==='mall') plan.albert=f._albert;
+  if (f._billa && use==='mall') plan.billa=f._billa;
   const openUse = OPEN_USES.has(use) && use !== 'mall';
   for (let fi = 0; fi < storeys; fi++) {
     // The ground floor stands one threshold above the terrain — see

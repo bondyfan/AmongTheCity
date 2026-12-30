@@ -80,11 +80,29 @@ export class RainSpray {
     scene.add(this.mesh);
   }
 
+  // A sliding tread carries the thin film momentarily, releasing a low
+  // bright fan. Drops in standing water still use the slower pool splash.
+  atomise(p,rightX,rightZ,dirX,dirZ,speed,depth,count) {
+    const first=this.n;
+    this.scatter(p,rightX,rightZ,dirX,dirZ,speed,depth,count);
+    for (let i=first;i<this.n;i++) {
+      const q=this.drops[i];
+      const carry=Math.min(24,speed)*(.32+.45*Math.random());
+      q.vx+=dirX*carry+rightX*.9;
+      q.vz+=dirZ*carry+rightZ*.9;
+      q.vy*=1.25;
+      q.slope=p.sx*q.vx+p.sz*q.vz;
+      q.glint=q.width<0 ? 1.65 : 3.6;
+      q.width*=1.24;
+    }
+  }
+
   scatter(p, rightX, rightZ, dirX, dirZ, speed, depth, count, mud=false, water=0, leading=false) {
     const surge = Math.min(1,water/.2);
     const energy = Math.min(1, speed / 22) ** .68 * Math.sqrt(depth)*(1+.46*surge);
     for (let i = 0; i < count && this.n < LIMIT; i++) {
       const q = this.drops[this.n++];
+      q.glint = 1;
       // The leading tyres push a short curling sheet ahead of the contact
       // patch. Keep the fine spray drifting back behind both axles.
       const bow = leading && water>.025 && Math.random()<.54*surge;
@@ -131,7 +149,7 @@ export class RainSpray {
       centre.setXYZ(i, q.x, q.y, q.z);
       motion.setXYZW(i, q.vx, q.vy, q.vz, q.width * (q.width < 0 ? 1 + .99*t : 1 - .41*t));
       const s = q.soil;
-      color.setXYZW(i, s || .69, s ? s*.61 : .82, s ? s*.33 : .93, q.alpha * (1 - t*t));
+      color.setXYZW(i, s || .69*q.glint, s ? s*.61 : .82*q.glint, s ? s*.33 : .93*q.glint, q.alpha * (1 - t*t));
       i++;
     }
     g.instanceCount = this.n;

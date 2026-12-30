@@ -460,6 +460,7 @@ export function createFlight(o) {
     },
     posePlayer(dt,input) { return board.pose(dt,input,cabin); },
     hooks: {
+      inside: (x, z, y) => cabin.inside(x, z, y),
       carrying: (x, z) => cabin.carrying(x, z),
       floor: (x, z, maxY) => cabin.floor(x, z, maxY),
       collide: (pos, r, opts) => cabin.collide(pos, r, opts) || (opts?.interior && (security.collide(pos,r,trip) || steps?.collide(pos,r,trip))) || false,

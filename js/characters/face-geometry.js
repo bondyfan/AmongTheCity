@@ -4,6 +4,7 @@ import { BufferGeometry, BufferAttribute } from 'three';
 import { FACE_COUNT, FRANK_BODY } from './face-code.js';
 import { frankWeights, sculptFrank, frankMaterial, incisors } from './frank.js';
 import { shapeBody } from './body-geometry.js';
+import { matchesHGSource } from './hg-figure.js';
 
 const pending = new Map();
 const invalid = () => { throw Error('Incompatible face data'); };
@@ -61,11 +62,7 @@ export function faceBank(id) {
 export function matchesFace(g,level) {
   const p = g?.attributes.position;
   if (!level || !p || p.count!==level.count) return false;
-  let at = 0;
-  for (const i of [0,p.count>>1,p.count-1]) for (let j=0;j<3;j++) {
-    if ((Math.round(p.getComponent(i,j)*16000)&65535)!==level.check[at++]) return false;
-  }
-  return true;
+  return matchesHGSource(p,(v,i)=>(Math.round(v*16000)&65535)===level.check[i]);
 }
 
 // Reorient the smooth authored normals by the change in the skin surface.

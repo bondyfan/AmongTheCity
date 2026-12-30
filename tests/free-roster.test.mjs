@@ -1,0 +1,318 @@
+import {beforeEach,test} from 'node:test';
+import {register} from 'node:module';
+import assert from 'node:assert/strict';
+import {freeSlot,validSaveSlot,characterName} from '../js/free-slots.js';
+import {accountSaves,guestCopies,soloKey,soloStore,useSaves} from '../js/account-saves.js';
+import {createFreeCharacter,freeProfiles,freeChoice,nameFreeProfile} from '../js/free-profiles.js';
+import {blank,browserStore,FREE_SAVE_KEY,SAVE_KEY,welcomeState,parse} from '../js/savegame.js';
+import {welcomeKey,welcomeStore,startVisit,settleOrganizerBet,returnToWelcome,resumeVisit} from '../js/welcome/return.js';
+import {setCatalog} from '../js/characters/cast.js';
+import {loadMyLook} from '../js/characters/appearance.js';
+import {setMoney,money as balance} from '../js/wallet.js';
+import {_setRegionForTest,regionKey} from '../js/regions.js';
+import {FINISH} from '../server-city/races/course.js';
+import {withTrunkFinds} from '../js/hunting/trunk-finds.js';
+
+const hg='1-hg_owen-hg_owen';
+const find=id=>freeProfiles().profiles.find(p=>p.id===id);
+const add=(name,realistic=true)=>createFreeCharacter(name,hg,realistic,soloKey(''));
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+function storage() {
+  const values=new Map();
+  return {get length(){return values.size;},key:i=>[...values.keys()][i],getItem:k=>values.get(k)??null,
+    setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+}
+beforeEach(()=>{
+  _setRegionForTest('cz');
+  useSaves(null);
+  for (const key of ['localStorage','sessionStorage'])
+    Object.defineProperty(globalThis,key,{configurable:true,value:storage()});
+  globalThis.location=Object.assign(new URL('https://game.example/'),{reload(){}});
+  globalThis.history={state:null,replaceState(state,title,url){this.state=state;location.href=url;}};
+  setCatalog([{id:'m01',sex:'m',kind:'adult'},{id:'f01',sex:'f',kind:'adult'},
+    {id:'hg_owen',sex:'m',kind:'adult',hg:true,creator:true}]);
+});
+
+function legacy() {
+  const common={...blank(),stats:{walked:771},ach:{start:42},wardrobe:{paid:{owned:5,worn:1}},
+    car:{kind:'octavia',x:10,z:90,h:0,damage:.3,fuel:12,color:0x123456},tickets:{os:3,r:2}};
+  browserStore(FREE_SAVE_KEY).save({...common,look:'1-f01-f01',played:612,money:8754,pos:{x:-95668,z:-6192,h:1}},99);
+  welcomeStore().save({...common,look:'1-m01-m01',played:815,money:3756,pos:{x:21,z:-121,h:.4},
+    welcome:welcomeState({phase:'kuba',kuba:{called:135,picked:true}})},100);
+  localStorage.setItem('atc-bag-free','{"voda":2}');
+  localStorage.setItem(welcomeKey()+'-bag','{"chleb":5}');
+  localStorage.setItem('atc-name','Multiplayer');
+  localStorage.setItem(SAVE_KEY,'unrelated campaign');
+}
+function nameBoth() {
+  for (const [id,name] of [['ordinary','Eliška Krátká'],['welcome','Jiří Říha']]) {
+    const p=find(id);
+    assert.equal(freeChoice(p,p.code,'resume'),null);
+    const next=nameFreeProfile(p,name);
+    assert.equal(next.id,id);
+    assert.equal(next.name,name);
+    assert.equal(next.code,p.code);
+    assert.equal(next.key,p.key);
+    const strip=({savedAt,freeCharacter,welcome,...rest})=>({...rest,welcome:welcome&&{...welcome,revision:null}});
+    assert.deepEqual(strip(next.state),strip(p.state));
+    assert.equal(nameFreeProfile(p,'Zastaralý výběr'),null);
+  }
+}
+function simulation(t) {
+  register(new URL('./three-alias.mjs',import.meta.url));
+  t.mock.timers.enable({apis:['setTimeout']});
+  const dom=new Proxy(function(){},{
+    get:(_,key)=>key===Symbol.toPrimitive?()=>'':key===Symbol.iterator?function*(){}:
+      key==='length'?0:key==='hidden'?true:dom,
+    set:()=>true,apply:()=>dom,construct:()=>dom,
+  });
+  globalThis.document=globalThis.window=dom;
+}
+const host=()=>({game:{mode:'play'},input:{onKey(){}},parked:[],parkedFleet:[],world:{city:{pois:[],paved:[]}},
+  vehicles:{add:(kind,x,z,heading,color)=>({kind,x,z,heading,color})},
+  player:{pos:{x:75,z:-119},heading:.8,y:221,grounded:true}});
+
+test('buying a strap checkpoints the bag and money together even on immediate reload',async t=>{
+  simulation(t);
+  const {Bag}=await import('../js/stores/cart.js');
+  const {withCargoKits}=await import('../js/hunting/cargo-kits.js');
+  const {buyStrap,strapCount,STRAP_ID}=await import('../js/stores/tie-downs.js');
+  const wallet=await import('../js/wallet.js');
+  const created=add('Hana',true);
+  const id=created.freeId;
+  const c=await import('../js/career.js?strap-checkout');
+  c.choose(freeChoice(find(id),hg,'start'));
+  const world=host();
+  c.attach(world);
+  c.update(.02);
+  c.kubaCampaign().phase='explore';
+  assert.ok(c.saveFreeOpening());
+  const key=c.freeBagKey();
+  const bag=new Bag(withCargoKits(withTrunkFinds(c.freeBagStorage())),key);
+  world.world.stores={bag};
+  bag.payEquipment=c.payEquipment;
+  setMoney(2500);
+  assert.equal(buyStrap(bag,wallet),true);
+  assert.equal(balance(),2251);
+  const saved=find(id).state;
+  assert.equal(saved.money,2251);
+  assert.equal(saved.stats.spent,249);
+  assert.equal(saved.freeCharacter.bag[STRAP_ID],1);
+  const put=localStorage.setItem;
+  localStorage.setItem=(k,v)=>{
+    if(k===created.freeOwner) throw Error('quota');
+    put(k,v);
+  };
+  assert.equal(buyStrap(bag,wallet),false);
+  localStorage.setItem=put;
+  assert.equal(strapCount(bag),1);
+  assert.equal(balance(),2251);
+  const next=await import('../js/career.js?strap-reload');
+  next.choose(freeChoice(find(id),hg,'resume'));
+  setMoney(2500);
+  next.attach(host());
+  next.update(.02);
+  assert.equal(balance(),2251);
+  assert.equal(strapCount(new Bag(next.freeBagStorage(),key)),1);
+});
+
+test('two legacy games and a third character keep distinct checkpoints and bags across reloads',async t=>{
+  simulation(t);
+  legacy();
+  nameBoth();
+  const oldKeys=[welcomeKey(),FREE_SAVE_KEY,'atc-bag-free',welcomeKey()+'-bag',SAVE_KEY,'atc-name'];
+  const original=oldKeys.map(k=>localStorage.getItem(k));
+  const created=add('Štěpán Tábor',false);
+  assert.equal(created.freeOpening,'start');
+  const id=created.freeId;
+  assert.equal(find(id).state.freeCharacter.initial,true);
+  const c=await import('../js/career.js?roster-create');
+  c.choose(freeChoice(find(id),hg,'start'));
+  assert.equal(c.freeOpening(),'start');
+  assert.equal(c.freeBagKey(),created.freeOwner+'-bag');
+  assert.equal(c.kubaCampaign().phase,'film');
+  c.attach(host());
+  c.update(.02);
+  const bag=withTrunkFinds(c.freeBagStorage());
+  const key=c.freeBagKey();
+  assert.equal(bag.getItem(key),null);
+  bag.finds.add('octavia|p:127');
+  bag.setItem(key,'{"rohlik":2}');
+  bag.setItem(key,'{"rohlik":1,"tiedKits":1}');
+  c.kubaCampaign().phase='explore';
+  assert.ok(c.saveFreeOpening());
+  assert.equal(c.saveFreeOpening(),false);
+  setMoney(4192);
+  Object.assign(c.kubaCampaign(),{phase:'kuba',kuba:{called:138,picked:true}});
+  c.update(.9);
+  assert.ok(c.saveWelcome());
+  assert.ok(c.autosave('mission'));
+  assert.equal(find(id).state.freeCharacter.initial,undefined);
+  assert.equal(find(id).state.played,1);
+  assert.equal(find(id).state.freeCharacter.bag.rohlik,1);
+  assert.equal(find(id).state.freeCharacter.bag.tiedKits,1);
+  assert.deepEqual(find(id).state.freeCharacter.bag.trunkFinds,['octavia|p:127']);
+  assert.deepEqual(oldKeys.map(k=>localStorage.getItem(k)),original);
+  const choices=[
+    ['ordinary',8754,-95668,612,'1-f01-f01','voda',2],
+    ['welcome',3756,21,815,'1-m01-m01','chleb',5],
+    [id,4192,75,1,hg,'rohlik',1],
+  ];
+  for (const pass of [1,2]) {
+    const career=await import('../js/career.js?roster-'+pass);
+    for (const [key,money,x,played,look,item,count] of choices.reverse()) {
+      const p=find(key);
+      assert.equal(freeProfiles().profiles.length,3);
+      career.choose(freeChoice(p,p.code,'resume'));
+      assert.equal(career.startPoint().x,x);
+      assert.equal(career.debug.state.money,money);
+      assert.equal(career.debug.state.played,played);
+      career.attach(host());
+      career.update(.02);
+      assert.equal(balance(),money);
+      assert.equal(career.debug.garage.car?.kind, p.state.car?.kind);
+      assert.equal(loadMyLook(),look);
+      assert.equal(JSON.parse(career.freeBagStorage().getItem(career.freeBagKey()))[item],count);
+      if (key!=='ordinary') assert.ok(career.kubaCampaign().kuba.picked);
+      assert.equal(career.live().choice.freeName,p.name);
+    }
+  }
+  assert.deepEqual(oldKeys.map(k=>localStorage.getItem(k)),original);
+  const stale=freeChoice(find(id),hg,'restart');
+  const selected=soloStore(freeSlot(id));
+  selected.save({...selected.peek().state,money:5600},Date.now()+2000);
+  assert.equal(c.ownsChoice(stale),false);
+  assert.equal(c.autosave('mission'),false);
+  assert.throws(()=>bag.setItem(key,'{}'));
+  assert.equal(find(id).state.money,5600);
+});
+
+test('same names, pending writes, explicit guest copy and a remote-only login use the correct owner',async()=>{
+  const guest=add('Zuzana Černá');
+  localStorage.setItem(guest.freeOwner+'-bag','{"voda":3,"atcBagAt":253}');
+  const remote={};
+  const calls=[];
+  const send=async(_,row)=>{
+    assert.equal(row.uid,'A');
+    assert.ok(validSaveSlot(row.slot));
+    calls.push(row);
+    remote[row.slot]={revision:row.revision,state:parse(JSON.stringify(row.state)).state};
+  };
+  useSaves(accountSaves({uid:'A',saves:{}},async()=>{throw Error('offline');},()=>{}));
+  assert.equal(freeProfiles().profiles.length,0);
+  const first=add('Zuzana Černá');
+  const second=add('Zuzana Černá',false);
+  assert.equal(new Set([first.freeId,second.freeId,guest.freeId]).size,3);
+  assert.equal(freeProfiles().profiles.length,2);
+  const frozen=find(first.freeId);
+  await tick();
+  useSaves(accountSaves({uid:'B',saves:{}},assert.fail,assert.fail));
+  assert.equal(freeProfiles().profiles.length,0);
+  assert.equal(freeChoice(frozen,hg,'start'),null);
+  assert.equal(createFreeCharacter('X',hg,true,'A:'),null);
+  useSaves(accountSaves({uid:'A',saves:{}},send,assert.fail));
+  assert.equal(freeProfiles().profiles.length,2);
+  await tick();
+  assert.equal(calls.length,2);
+  assert.equal(guestCopies().length,1);
+  assert.equal(guestCopies()[0].copy(),true);
+  assert.equal(guestCopies().length,0);
+  await tick();
+  useSaves(null);
+  assert.deepEqual(freeProfiles().profiles.map(p=>p.id),[guest.freeId]);
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:storage()});
+  useSaves(accountSaves({uid:'A',saves:remote},send,assert.fail));
+  assert.equal(freeProfiles().profiles.length,3);
+  assert.equal(find(first.freeId).realistic,true);
+  assert.equal(find(second.freeId).realistic,false);
+  assert.equal(find(guest.freeId).state.freeCharacter.bag.voda,3);
+  assert.equal(calls.length,3);
+});
+
+test('race settlement and finish target the selected ID once, even with identical balances and timestamps',()=>{
+  legacy();
+  const a=add('Petra'), b=add('Petr');
+  for (const choice of [a,b]) {
+    const s=soloStore(freeSlot(choice.freeId));
+    s.save({...s.peek().state,pos:{x:21,z:-112,h:1},money:3114,
+      welcome:welcomeState({phase:'station',kuba:{outcome:'delivered',paid:true}})},125);
+  }
+  const targets=[a.freeOwner,FREE_SAVE_KEY,welcomeKey()];
+  const before=targets.map(k=>localStorage.getItem(k));
+  const bet={organizerBet:{mission:true,stake:3114}};
+  assert.equal(startVisit({...b,uid:null,freeOwner:a.freeOwner},()=>true,bet),false);
+  assert.ok(startVisit({...b,uid:null},()=>true,bet));
+  assert.equal(settleOrganizerBet('win').balance,6228);
+  assert.equal(settleOrganizerBet('win').balance,6228);
+  assert.ok(returnToWelcome(true));
+  const choice=resumeVisit();
+  assert.equal(choice.freeId,b.freeId);
+  assert.equal(choice.freeOwner,b.freeOwner);
+  assert.equal(resumeVisit(),null);
+  const saved=find(b.freeId);
+  assert.equal(saved.name,'Petr');
+  assert.equal(saved.state.money,6228);
+  assert.equal(saved.state.welcome.next.won,true);
+  assert.equal(saved.state.pos.x,FINISH.x);
+  assert.deepEqual(targets.map(k=>localStorage.getItem(k)),before);
+});
+
+test('different regional addresses, replay and stale ownership never redirect a write to another character',async t=>{
+  simulation(t);
+  const a=add('Lukáš'), b=add('Alena');
+  for(const [choice,x] of [[a,101],[b,302]]) {
+    const store=soloStore(choice.freeOwner);
+    store.save({...store.peek().state,pos:{x,z:-94000,h:1,rg:'mahe'}},222);
+  }
+  const p=find(b.freeId);
+  assert.equal(p.place,'Mahé');
+  const cross=freeChoice(p,hg,'resume');
+  assert.equal(cross.resumePos.x,302);
+  assert.equal(cross.resumeRegion,'mahe');
+  const c=await import('../js/career.js?roster-region');
+  const original=localStorage.getItem(p.key);
+  c.choose(freeChoice(p,hg,'replay'));
+  assert.equal(c.freeOpening(),'replay');
+  c.debug.store.save(blank());
+  assert.equal(localStorage.getItem(p.key),original);
+  _setRegionForTest('mahe');
+  c.choose(cross);
+  assert.equal(c.startPoint().x,302);
+  assert.equal(c.live().choice.freeId,b.freeId);
+  assert.equal(c.ownsChoice({...cross,freeId:a.freeId}),false);
+  assert.equal(c.ownsChoice({...cross,freeId:'../foo'}),false);
+  useSaves({uid:'someone-else'});
+  assert.equal(c.ownsChoice(cross),false);
+  assert.throws(()=>c.freeBagStorage().setItem(c.freeBagKey(),'{}'));
+  useSaves(null);
+  _setRegionForTest('be-liege');
+  assert.equal(freeProfiles().profiles.length,0);
+  const slot=regionKey(p.key);
+  assert.ok(validSaveSlot(slot));
+  browserStore(slot).save({...p.state,pos:{x:123,z:-144000,h:1,rg:'be-liege'}});
+  assert.equal(find(b.freeId).state.pos.x,123);
+  _setRegionForTest('cz');
+  assert.equal(find(b.freeId).state.pos.x,302);
+  assert.equal(localStorage.getItem(p.key),original);
+});
+
+test('invalid addresses, unreadable old games, blocked storage and stale naming stay isolated',()=>{
+  for(const key of ['atc-save-free-welcome','atc-save-free-p-1','atc-save-free-p-'+'a'.repeat(32)+':pending',
+    'A:atc-save-free','atc-save-p-'+'b'.repeat(32)]) assert.equal(validSaveSlot(key),false);
+  assert.equal(characterName('  Iva   Nová  '),'Iva Nová');
+  legacy();
+  const p=find('ordinary');
+  browserStore(FREE_SAVE_KEY).save({...p.state,money:12345},777);
+  assert.equal(nameFreeProfile(p,'Alena'),null);
+  assert.equal(find('ordinary').state.money,12345);
+  localStorage.setItem(FREE_SAVE_KEY,'{"v":99}');
+  localStorage.setItem(welcomeKey(),'{bad');
+  const extra=add('Ivana');
+  assert.ok(find(extra.freeId));
+  assert.equal(freeProfiles().blocked,true);
+  assert.equal(localStorage.getItem(FREE_SAVE_KEY),'{"v":99}');
+  assert.equal(localStorage.getItem(welcomeKey()),'{bad');
+  localStorage.setItem=()=>{throw Error('quota');};
+  assert.equal(add('Martin'),null);
+  assert.equal(freeProfiles().profiles.length,1);
+});

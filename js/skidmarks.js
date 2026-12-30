@@ -32,6 +32,7 @@ import { GroundContact, wheelPoint, smooth } from './ground-contact.js';
 import { looseSoil, earth, rubber, imprintBlend, imprintMap } from './tyre-imprint.js';
 import { offroadWheels } from './offroad-contact.js';
 import { TyreDebris } from './tyre-debris.js';
+import { TyreSmoke, rubberContact } from './tyre-smoke.js';
 import { YZ } from './motocross/spec.js';
 
 const QUADS = 2400;           // ring size: 4 wheels × 600 segments each
@@ -118,6 +119,7 @@ export class SkidMarks {
     this._loose = new Uint8Array(4);
     this._patch = new GroundContact();
     this.debris = new TyreDebris(scene);
+    this.smoke = new TyreSmoke(scene);
     this._point = {};
     this._t = 0;                    // our own seconds, so a paused tab does
                                     // not age forty seconds of rubber at once
@@ -162,6 +164,7 @@ export class SkidMarks {
     if (!this.snow && climate.snow > .05 && (car || bike)) this.snow = new SnowTyres(this.mesh.parent);
     const cover = this.snow?.update(dt, car, world, climate.snow, car ? null : bike, contacts) ?? 0;
     this.debris.step(dt,vehicle,world,contacts,this.snow?.mask ?? 0);
+    this.smoke.step(dt,car,contacts,this.debris.paths,climate,world);
     this._rubber(contacts.length ? vehicle : car, world, dt, contacts);
     return cover;
   }
@@ -194,6 +197,23 @@ export class SkidMarks {
       const p = contacts[i] ?? this._point;
       if (!path) wheelPoint(p,car,i,rx,rz);
       const {x,z} = p;
+      // Stamp one tyre-sized patch per spinning rear wheel. With no
+      // displacement there is no ribbon direction, and no new strip to add.
+      if (i>=2 && car._drift?.burn && path && rubberContact(p) && !path.soil) {
+        if (!this._live[i] && car._drift.spin > 5) {
+          const dx = rz * .18, dz = -rx * .18;
+          this._wx[i] = x-dx; this._wz[i] = z-dz;
+          this._wy[i] = p.y + (p.id == null ? .035 : .014);
+          this._live[i] = true; this._edge[i] = false; this._loose[i] = 0;
+          this._length[i] = 0; this._alpha[i] = .75;
+          const e = i * 3, ax = rx*this._width, az = rz*this._width;
+          this._el[e] = x-dx-ax; this._el[e+1] = this._wy[i]; this._el[e+2] = z-dz-az;
+          this._er[e] = x-dx+ax; this._er[e+1] = this._wy[i]; this._er[e+2] = z-dz+az;
+          this._quad(e,x+dx-ax,this._wy[i],z+dz-az,x+dx+ax,this._wy[i],z+dz+az,.75,false,.36);
+          this._wx[i] = x; this._wz[i] = z;
+        }
+        continue;
+      }
       const dx = x - this._wx[i], dz = z - this._wz[i];
       const d2 = dx*dx + dz*dz;
       if (this._live[i] && d2 < SEG*SEG) continue;
@@ -328,6 +348,7 @@ export class SkidMarks {
 
   dispose() {
     this.debris.dispose();
+    this.smoke.dispose();
     this.snow?.dispose();
     this.mesh.parent?.remove(this.mesh);
     this._geo.dispose();

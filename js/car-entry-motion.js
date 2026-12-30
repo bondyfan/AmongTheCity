@@ -48,7 +48,7 @@ export function startMotion(p,b) {
   return { j, scale, d, car:b.veh, seat:b.seat, leaving:b.tx!=null, links,
     // A shorter arm has to bring the door along earlier in the sit.
     lead:MathUtils.clamp((.486-(arm.upper+arm.fore)*scale)*1.6,0,.115),
-    lift:MathUtils.clamp(SIT_DROP/scale-j.legL.position.y,-.122,.05),
+    lift:b.seatLift ?? MathUtils.clamp(SIT_DROP/scale-j.legL.position.y,-.122,.05),
     x:0,y:0,z:0,yaw:0, initial:b.veh._door?.seat===b.seat ? b.veh._door.k : 0 };
 }
 

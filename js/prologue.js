@@ -156,6 +156,7 @@ export function createPrologue({ chapter, scene, world, player, map, trip, train
   // One deck for the world's support and collision: the roof while he is on
   // it, the train otherwise.
   const deck = {
+    inside: coachDeck.inside,
     carrying: (x, z) => roofCtl.carrying(x, z) || coachDeck.carrying(x, z),
     support: (x, z, limit) => (roofCtl.carrying(x, z) ? roofCtl.support() : coachDeck.support(x, z, limit)),
     collide: (pos, r, opts) => roofCtl.collide(pos, r, opts) || coachDeck.collide(pos, r, opts),

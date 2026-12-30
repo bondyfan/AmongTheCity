@@ -1,5 +1,7 @@
 import { BufferAttribute, BufferGeometry } from '../../libs/three.module.js';
 import { crowdKey } from './walker-lod.js';
+import { applyHGFigure } from '../characters/hg-figure.js';
+import { appendShorts, readShorts } from './shorts.js';
 
 // HGA2 carries only the new sports surface. Reuse head, hair and shoe
 // vertices from the live HG geometry, including the near expression rig.
@@ -57,8 +59,10 @@ function fitHead(a, count, kit) {
   }
 }
 
-export function fitSurface(base, part, kit) {
-  const {keep,n,prefix,index,distant}=part;
+export function fitSurface(base, part, kit, hem) {
+  const {keep,prefix,index,distant}=part;
+  if (hem && (hem.key!==part.key || distant.length || !kit?.hem)) hem=null;
+  const n=part.n+(hem?.n??0);
   const count=base.attributes.position.count;
   const srcIndex=base.index.array;
   if (part.key!==crowdKey(srcIndex,count) || keep[keep.length-1]>=count) return base;
@@ -66,7 +70,8 @@ export function fitSurface(base, part, kit) {
   // original instead of transferring it again with every outfit.
   const remap=new Int32Array(count).fill(-1);
   for (let i=0;i<keep.length;i++) remap[keep[i]]=i;
-  const merged=new Uint16Array(prefix+index.length);
+  const Index=n>65535 ? Uint32Array : Uint16Array;
+  const merged=new Index(prefix+index.length+(hem?.index.length??0));
   let end=0;
   for (let i=0;i<srcIndex.length;i+=3) {
     const a=remap[srcIndex[i]], b=remap[srcIndex[i+1]], c=remap[srcIndex[i+2]];
@@ -88,36 +93,49 @@ export function fitSurface(base, part, kit) {
     g.setAttribute(name,new BufferAttribute(out,size,attr.normalized));
   }
   if (kit) fitHead(g.attributes,keep.length,kit);
+  applyHGFigure(g,kit?.figure,keep.length);
+  if (hem) {
+    g.attributes.feature.array.fill(-11,keep.length,part.n);
+    appendShorts(g.attributes,part.n,hem);
+    for (let i=0;i<hem.index.length;i++) merged[prefix+index.length+i]=part.n+hem.index[i];
+    g.userData.hgHem=true;
+  }
   g.setIndex(new BufferAttribute(merged,1));
   g.userData.activewear=true;
   if (distant.length) g.userData.crowdIndex={index:distant,count:n};
   base.addEventListener('dispose',function release() {
     base.removeEventListener('dispose',release);
     fitted.delete(base);
+    raised.delete(base);
     g.dispose();
   });
   return g;
 }
 
-const banks=new Map(), fitted=new WeakMap();
-async function load(url) {
+const banks=new Map(), fitted=new WeakMap(), raised=new WeakMap();
+async function load(url,decode) {
   const res=await fetch(url,{signal:AbortSignal.timeout?.(15000)});
   if (!res.ok) throw Error('HTTP '+res.status);
   const stream=res.body.pipeThrough(new DecompressionStream('gzip'));
-  banks.set(url,readActivewear(await new Response(stream).arrayBuffer()));
+  banks.set(url,decode(await new Response(stream).arrayBuffer()));
+}
+
+function request(url,decode,level) {
+  if (!banks.has(url)) {
+    banks.set(url,null);
+    load(url,decode).catch(err=>console.warn('[people] keeping original clothes:',err.message));
+  }
+  return banks.get(url)?.[level];
 }
 
 export function fittedGeometry(base,level,kit) {
-  const {url}=kit;
-  if (!url) return base;
-  if (fitted.has(base)) return fitted.get(base);
-  if (!banks.has(url)) {
-    banks.set(url,null);
-    load(url).catch(err=>console.warn('[people] keeping original clothes:',err.message));
-  }
-  const part=banks.get(url)?.[level];
+  if (!kit.url) return base;
+  const hem=kit.hem && level<2 ? request(kit.hem,readShorts,level) : null;
+  const cache=hem ? raised : fitted;
+  if (cache.has(base)) return cache.get(base);
+  const part=request(kit.url,readActivewear,level);
   if (!part) return base;
-  const result=fitSurface(base,part,kit);
-  fitted.set(base,result);
+  const result=fitSurface(base,part,kit,hem);
+  cache.set(base,result);
   return result;
 }

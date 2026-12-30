@@ -88,7 +88,20 @@ export class CarVoices {
       f[b + F_BRAKE] = player.brake ?? 0;
       f[b + F_COBBLE] = player.cobble ?? 0;
       if (p.dt) {
-        drivetrainStep(p.dt, Math.abs(player.speed), player.throttle, dt, player.slip, player.driftPower);
+        if (p.dt.drift && player.drivetrain) p.dt = player.drivetrain;
+        else drivetrainStep(p.dt, Math.abs(player.speed), player.throttle, dt, player.slip, player.driftPower);
+        // Header word 1 is a single onset, never the decaying light level.
+        // An offline drive can replay measured onsets, including zero.
+        if (p.dt.afterfire) {
+          f[1] = player.afterfirePulse ?? p.dt.afterfire.pulse;
+          if (f[1] > 0) {
+            // Only traffic uses radial speed. In slot zero send the reason
+            // for the ignition without changing the saved pulse or layout.
+            const cause = player.afterfireCause ?? (player.afterfirePulse == null
+              ? p.dt.afterfire.cause : p.dt.shiftT > 0 ? 'shift' : player.throttle === 0 ? 'lift' : 'cut');
+            f[b + F_VR] = cause === 'shift' ? 1 : cause === 'lift' ? 2 : 0;
+          }
+        }
         // Brief fast idle after the first firing. The pedal takes over as
         // soon as it asks for more, in the very same voice and gear.
         if (player.flare) {

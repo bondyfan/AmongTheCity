@@ -237,8 +237,8 @@ export function updateBlink(car) {
   const l = on && b < 0, r = on && b > 0;
   const { lod, indicator } = car.mesh.userData;
   if (on && indicator) {
-    const lamp = (l ? L.L : L.R)[0];
-    lamp.geometry = lod.far_ ? indicator.far : indicator.near;
+    const side = l ? 'L' : 'R', key = lod.far_ ? 'far' : 'near';
+    L[side][0].geometry = indicator[side]?.[key]?.geometry ?? indicator[key];
   }
   if (L.L[0].visible !== l) for (const o of L.L) o.visible = l;
   if (L.R[0].visible !== r) for (const o of L.R) o.visible = r;

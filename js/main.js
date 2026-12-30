@@ -4,6 +4,7 @@ import { settledSurvey } from './loading/progress.js';
 import { releaseWallScratch } from './partywalls.js';
 import { roadProgress } from './road-demand.js';
 import { MOBILE } from './mobile.js';
+import { carPuzzleOrientation, needsLandscape } from './mobile-screen.js';
 import { FirstFrame, mobileStart, paintBeforeWork, yieldToBrowser } from './loading/mobile-start.js';
 import { installTouch, touchHint } from './touch.js';
 import { enterHouse, visiting, visitFrame, visitMessage } from './varin/visit.js';
@@ -32,6 +33,7 @@ import { region, regionHref, regionKey, unproject, mapUrl, setCarryHook, regionI
 import { manifestUrl, legacyFallback, needsLegacyAt, arrivalChoice, regionStartPoint } from './regionboot.js';
 import { updateWater } from './water/surface.js';
 import { WaterPlay } from './boating/play.js';
+import { CrowdGround } from './crowd-ground.js';
 import { Sea } from './mahe/sea.js';                                      // an island's ocean (js/regions.js `sea`)
 import { loadCity, chunkKey, venueAt } from './geo.js';
 import { StationPassages } from './station-passages.js';
@@ -134,6 +136,8 @@ import { policeReturn, standOutside } from './police-station/release.js';
 import { underStationCanopy } from './police-station/site.js';
 import { StationParking } from './police-station/parking.js';
 import { straighten } from './garage.js';
+import { TestDrive, streamCircuit } from './test-drive/session.js';
+import './test-drive/style.css';
 import { indexPumps, pumpAt as pumpAtForecourt } from './pumps.js';
 import * as statusbar from './statusbar.js';
 import { PRICE, pumpBrand, pumpPrice, kc2, kc } from './prices.js';
@@ -235,8 +239,7 @@ import { PlayerBikes } from './playerbike.js';
 import { Cyclists } from './cyclists.js';
 import { inKerbStall } from './kerbparking.js';
 import { parkSpots } from './parkspot.js';
-import { parkingLevel, settleParking } from './parking-level.js';
-import { FreeCar } from './freecar.js';
+import { FreeCar, LOAN_CAR } from './freecar.js';
 import { createWelcome, prepareWelcome } from './welcome/flow.js';
 import { memoryHost } from './welcome/memories/index.js';
 import { fatherLook, restoreLoan } from './welcome/memories/world.js';
@@ -244,8 +247,8 @@ import './welcome/kuba/speech.css';
 import { speakClip } from './welcome/kuba/speech.js';
 import { welcomeKey, hasWelcomeRace, returnToWelcome, settleOrganizerBet, startVisit } from './welcome/return.js';
 import { account as gameAccount, onAccountChange, accountNotice } from './account.js';
+import { activityRegistry, createPremiumRuntime, profileKeyFor, travelBlocked } from './premium/runtime.js';
 import { soloKey } from './account-saves.js';
-import { FREE_SAVE_KEY } from './savegame.js';
 import { admission, updateHaircut } from './multiplayer.js';
 import { isDevMode, onDevModeChange } from './devaccess.js';
 import { installDayVote } from './dayvote.js';
@@ -380,6 +383,7 @@ const game = {
 
 let world = null, player = null, vehicles = null, traffic = null, sky = null, minimap = null;
 let pickupVisit=null;
+let premiumRuntime = null, premiumOwner = null, premiumVisit = null;
 let hunting=null;
 const huntCars=[];
 let journey = null, meeting = null, vasekCar = null;
@@ -598,13 +602,14 @@ let roadWorks = null;
 let freeCar = null;
 let welcome = null, welcomeModules = null;
 let raceChoice = null, raceSession = null, raceArrival = null;
+let trial = null;
 let cityReveal = null, beginCityReveal = null, raceLeaving = false;
 let stopInvites, stopEntry;
 
 function offerDuels() {
   const owner=gameAccount()?.uid;
   const available=()=>owner && gameAccount()?.uid===owner && game.mode==='play' &&
-    !raceChoice && !raceArrival && !raceSession && !graphicsLost && graphics.active==='webgpu' &&
+    !raceChoice && !raceArrival && !raceSession && !game.car?.testDrive && !graphicsLost && graphics.active==='webgpu' &&
     regionId()==='cz' && career.dressingReady() && !$id('enter-overlay') && !fistsTaken() &&
     !player.ragdoll && !player.held && !player.vault && !player.boarding && !player.exiting &&
     !game.heli && !game.jet && !player.bike && !trains?.riding && !waterPlay.active &&
@@ -629,6 +634,47 @@ function clearRaceControls() {
   input.takeDrag();
   input.takeWheel();
   document.exitPointerLock?.();
+}
+
+function tryCar(kind,color,look,valid) {
+  trial ??= new TestDrive({
+    scene,world,game,player,vehicles,repair:straighten,toast:policeToast,
+    restartEngine:car=>carStart(car.kind),
+    ready:()=>graphics.active==='webgpu' && !graphicsLost && !trial.car && walkingNow() &&
+      !raceChoice && !journey && !heist && !meeting && !wanted.stars() && !hunting?.handsBusy &&
+      !theftActivity?.busy && !travelBlocked(welcome?.campaign()) && !visiting() &&
+      career.debug.garage.available(),
+    camera(heading) {
+      camInit=false; camYaw=heading; camPitch=.23; fpView=false; camDist=CAM_DIST_MIN;
+      hintT=0;
+      clearRaceControls();
+    },
+    enter(car) {
+      $id('speedo').classList.remove('hidden');
+      if (takeWheel(car)) carStart(car.kind);
+      radio.enter(car);
+      showCarName(car);
+    },
+    leave(car) {
+      fpCabin(null);
+      ignitionKey.cancel();
+      releaseWheel(car);
+      player.setInCar(null);
+      game.car=null;
+      fpView=false;
+      hideCarName();
+      $id('speedo').classList.add('hidden');
+      radio.stop(true);
+      carStop();
+    },
+    discard(car) {
+      driverless.active.delete(car);
+      const i=parked.indexOf(car);
+      if (i>=0) parked.splice(i,1);
+      if (vehicles.cars.has(car)) vehicles.remove(car);
+    },
+  });
+  return trial.start(kind,color,look,valid);
 }
 
 function lockFinish() {
@@ -691,6 +737,7 @@ function launchRace(choice) {
     // The station save and return ticket are now durable. Switch every
     // subsequent career write, including automatic ones, to a disposable slot.
     raceChoice = choice;
+    stopPremium();
     stopInvites?.();
     if (choice.live) stopEntry=watchEntry(choice.live,cancelArrival);
     if (net) leaveDuelRoom();
@@ -1186,6 +1233,8 @@ function updateCamera(dt) {
   const travelling = player.bike || waterPlay?.active || trains?.riding;
   const venue = world.clubs;
   const work = theftActivity?.focus;
+  const transit = player.transitRide;
+  const passage = transit?.walk;
   const eyeOnFoot = !work && canUseFootView() && !venue?.dancing && (!!venue?.ride || footView.update(!travelling && indoorSpace(world, player)));
   if (!eyeOnFoot) travelView.reset();
   if (footCombat?.armed && handsFree()) {
@@ -1405,7 +1454,7 @@ function updateCamera(dt) {
   const moving = game.car ? Math.abs(game.car.speed) > 1.5
     : riddenHeli() ? true : player.speed > 0.5;
   const lookIdle = performance.now() * 0.001 - _lastLookT > 1.6;
-  if (moving && !player.cover && !game.car?.gunAim && !waterPlay?.swim && !input.mouse.right && lookIdle) {
+  if (moving && !passage && !player.cover && !game.car?.gunAim && !waterPlay?.swim && !input.mouse.right && lookIdle) {
     let d = wantYaw - camYaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
     const follow = bikes?.motorized ? 8.5 : 4.4;
@@ -1423,6 +1472,25 @@ function updateCamera(dt) {
   // Frame the hand and door from the kerb without changing the saved orbit.
   // Keep the normal geometry and ceiling checks for a car in a garage.
   let boomYaw = camYaw, elevation = player.ragdoll?.fatal ? .52 : camPitch;
+  if (passage) {
+    // Frame the step from the pavement, keeping the threshold and both
+    // feet in shot as the player turns. The bus can face any direction.
+    const h=transit.at.heading;
+    const yaw=h+Math.PI/2+(passage.z>1 ? .36 : -.36);
+    camYaw=boomYaw=yaw;
+    const side=passage.edge-passage.x;
+    const along=passage.z-passage.along;
+    const k=.48*(1-THREE.MathUtils.smoothstep(Math.abs(along),.5,2.1));
+    tx+=(Math.cos(h)*side+Math.sin(h)*along)*k;
+    tz+=(Math.cos(h)*along-Math.sin(h)*side)*k;
+    ty=transit.at.y+1.24;
+    dist=3.45+Math.min(1.3,Math.abs(side)*.66);
+    height=.18;
+    elevation=.14;
+    fov=51;
+  } else if (transit?.vehicle.ai?.fixed) {
+    dist=Math.max(dist,7.6);
+  }
   if (work) {
     const w = work.blend * work.blend * (3 - 2*work.blend);
     const angle = work.yaw - camYaw;
@@ -1449,14 +1517,18 @@ function updateCamera(dt) {
   // (a car is only ever under a store's roof in a showroom, and is looked at from inside it too)
   const inShop = !flying && !!world.stores?.covered(tx, tz);
   const inTerminal = !flying && !game.car && !!world.airport?.covered(tx, tz);
-  const parking = !flying && world.interiors?.palac?.garageView(tx,tz,game.car?.y ?? player.y);
+  const parking = !flying && world.interiors?.palac?.garageCamera(tx,tz,game.car?.y ?? player.y);
   const indoors = parking || enclosed || inShop || inTerminal || (!flying && !game.car && (!!world.interiors?.modelAt(tx, tz) || !!world.stationPassages?.covered(tx, tz)));
+  const indoorBlend = parking || (indoors ? 1 : 0);
   if (venue?.dancing) dist = venue.danceView(player, camYaw);
-  else if (indoors) dist = Math.min(dist, parking && game.car ? 6.4 : enclosed ? 0.85 : 3.4);
+  else if (indoors) {
+    const limit = parking && game.car ? 6.4 : enclosed ? .85 : 3.4;
+    dist = THREE.MathUtils.lerp(dist, Math.min(dist, limit), indoorBlend);
+  }
   const flat = Math.cos(pitch) * dist;
-  let px = tx + Math.sin(camYaw) * flat;
-  let pz = tz + Math.cos(camYaw) * flat;
-  let py = ty + height * (indoors ? 0.25 : 1) * hk + Math.sin(pitch) * dist;
+  let px = tx + Math.sin(boomYaw) * flat;
+  let pz = tz + Math.cos(boomYaw) * flat;
+  let py = ty + height * (1 - .75*indoorBlend) * hk + Math.sin(pitch) * dist;
   // The wall behind a compartment seat can be just 35 cm from the cushion.
   // Keep the near plane beyond it without changing where the player looks.
   if (trains?.seated && trains.riding?.family) {
@@ -1464,7 +1536,7 @@ function updateCamera(dt) {
     py = ty + (py-ty)*.58;
     pz = tz + (pz-tz)*.58;
   }
-  if (parking) py = world.interiors.palac.cameraY(px,pz,py,game.car?.y ?? player.y);
+  if (parking) py = world.interiors.palac.cameraY(px,pz,py,game.car?.y ?? player.y,parking);
   if (home?.inside) py = underEntrance(home.house, px, py, pz);
   // under a station canopy the lens stays under it too (js/station-passages.js lid)
   if (indoors && !enclosed) {
@@ -1536,16 +1608,18 @@ function updateCamera(dt) {
   // other half of the zoom-pop. The camera pays a hitch back over the next
   // few frames instead of all at once.
   camSmooth.lerp(want, Math.min(1, Math.min(dt, 0.045) * (bikes?.motorized ? 13 : 9)));
-  if (parking) camSmooth.y = world.interiors.palac.cameraY(camSmooth.x,camSmooth.z,camSmooth.y,game.car?.y ?? player.y);
+  if (parking===1) camSmooth.y = world.interiors.palac.cameraY(camSmooth.x,camSmooth.z,camSmooth.y,game.car?.y ?? player.y);
   if (home?.inside) camSmooth.y = underEntrance(home.house, camSmooth.x, camSmooth.y, camSmooth.z);
   if (!flying && !indoors) camSmooth.y = underBridgeY(world, tx, ty, tz, camSmooth);
   if (!flying && !indoors && world.brezuvky?.clipCamera(tx,ty,tz,camSmooth)) fpHideSelf(true);
   if (walkingFrame && clipShopWindow(tx,ty,tz,camSmooth)) fpHideSelf(true);
   camera.position.copy(camSmooth);
+  const closeToDoor = walkingFrame && venue?.clipEntrance(tx,ty,tz,camera.position);
+  if (closeToDoor) fpHideSelf(true);
   if (walkingFrame) underHospitalCanopy(camera.position, player);
   if (walkingFrame) underStationCanopy(camera.position, player);
   if (waterPlay?.active) waterPlay.waters.camera(camera.position,tx,ty,tz,waterPlay.level,!!waterPlay.ride);
-  if (miruLight.value && player.grounded && moving && !game.car && !riddenHeli() && !game.jet && !input.mouse.right) {
+  if (!closeToDoor && miruLight.value && player.grounded && moving && !game.car && !riddenHeli() && !game.jet && !input.mouse.right) {
     const k = .016 * miruLight.value * Math.min(1, player.speed / 3);
     const sway = k * Math.sin(player.walkT);
     camera.position.x += Math.cos(camYaw)*sway;
@@ -2227,6 +2301,7 @@ input.onKey('KeyE', () => {
   if (raceSession) { raceSession.menu(); return; }
   if (welcome && (welcome.filming || document.body.dataset.panelOpen || anyPanelOpen())) return;
   if (phone?.isOpen || dealer?.open || antiStrike?.open) return;
+  if (trial?.active()) { trial.finish(); return; }
   if (player?.transitRide) { player.transitRide.use(); return; }
   if (player.cover && handsFree()) leaveCover(player,input);
   if (handsFree() && antiStrike?.use()) return;
@@ -2359,6 +2434,7 @@ input.onKey('KeyE', () => {
       },
     });
   } else {
+    if (handsFree() && cityLife?.busDoor?.use()) return;
     const car = nearestEnterableCar();
     if (meeting && car === meeting.car && !meeting.ready) { ui_hint('Nejdřív promluv s Vaškem'); return; }
     if (!car) { career.use(); return; }   // nothing to board: maybe a food counter
@@ -2805,10 +2881,7 @@ queueMicrotask(() => { if (window.__atc) window.__atc.seatAnchor = worldSeatAnch
 // the machine's own velocity, so a fast pass throws them ahead of you.
 function fireCannon() {
   if (!game.car?.gunAim || !driverReady() || game.car.seats?.[0]!==player) return;
-  if (cannon?.fire(game.car)) {
-    police?.orders.fired();
-    crimeLaw?.report('strelba',game.car.x,game.car.z);
-  }
+  if (cannon?.fire(game.car)) police?.orders.fired();
 }
 input.onKey('KeyV', () => {
   if (game.car?.gunAim) return fireCannon();
@@ -2930,7 +3003,10 @@ for (let digit=1; digit<=8; digit++) {
   input.onKey('Digit' + digit, select);
   input.onKey('Numpad' + digit, select);
 }
-input.onKey('KeyR', () => { if (handsFree()) footCombat?.reload(); });
+input.onKey('KeyR', () => {
+  if (trial?.active() && !fistsBusy() && !phone?.isOpen && game.mode==='play') trial.restart();
+  else if (handsFree()) footCombat?.reload();
+});
 // The driver selects a station. A passenger can mute or adjust their own mix.
 const radio = new CarRadio(() => audioGraph(true), regionId() === 'mahe');
 const mixPassenger = passengerAudio({ start: carStart, stop: carStop, coast: carEngineStop, crank: playStarter, drive: carDrive, radio });
@@ -2998,6 +3074,8 @@ function updateStars() {
     _starsShown = n;
     el.classList.toggle('hidden', n <= 0);
     const kids = el.children;
+    if (n===6 && kids.length===5) el.append(kids[0].cloneNode());
+    if (n!==6 && kids.length===6) kids[5].remove();
     for (let i = 0; i < kids.length; i++) {
       kids[i].classList.toggle('on', i < n);
       kids[i].classList.toggle('off', i >= n);
@@ -3033,7 +3111,7 @@ function updateStars() {
 function pumpAt(x, z) { return pumpAtForecourt(world?.city, x, z); }
 
 function turnIgnition(car) {
-  const edge = toggleIgnition(car, performance.now());
+  const edge = toggleIgnition(car, performance.now(), radio);
   if (!edge) return;
   if (edge === 'stop') carEngineStop();
   else {
@@ -3627,11 +3705,13 @@ async function initNavigation(city) {
 }
 
 function updateNavigation(dt) {
+  const drivingTest = trial?.active();
   if (placeFinder) {
-    placeFinder.update(player.pos.x, player.pos.z);
+    if (!drivingTest) placeFinder.update(player.pos.x, player.pos.z);
     const el = $id('place-hud');
     if (el) {
-      const town = placeFinder.town ?? '', street = placeFinder.street ?? '';
+      const town = drivingTest ? 'Autodrom Brno' : placeFinder.town ?? '';
+      const street = drivingTest ? '' : placeFinder.street ?? '';
       if (town || street) {
         el.classList.remove('hidden');
         const t = el.querySelector('.pl-town'), st = el.querySelector('.pl-street');
@@ -3639,6 +3719,11 @@ function updateNavigation(dt) {
         if (st.textContent !== street) st.textContent = street;
       } else el.classList.add('hidden');
     }
+  }
+  if (drivingTest) {
+    $id('nav-hud')?.classList.add('hidden');
+    _tripTxt = '';
+    return;
   }
   if (!navigation) return;
   if (MOBILE && !revealWorld && !welcome?.filming) navigation.warmGraph();
@@ -3806,6 +3891,7 @@ function updateHud(dt) {
     const waterHint = waterPlay?.active || handsFree() ? waterPlay?.hint() : '';
     const padHint = spaceflight && handsFree() && spaceflight.hint();
     const hunt=huntOffer();
+    const bus=handsFree() && cityLife?.busDoor?.offer();
     if (_hintHold > 0) { _hintHold -= 0.2; }
     else if (player.driverAction?.passenger && player.driverAction.raise > 0) {
       // The weapon HUD already has the seat controls. Clear the sight line.
@@ -3817,6 +3903,15 @@ function updateHud(dt) {
     }
     else if (hunt) huntHint(hint,hunt,MOBILE,huntAlternate);
     else if (hunting?.held) hint.classList.add('hidden');
+    else if (player.transitRide) {
+      hint.classList.toggle('hidden',!!player.transitRide.walk);
+      if (!player.transitRide.walk) hint.innerHTML='<kbd>E</kbd> vystoupit · Mobil → MHD';
+    }
+    else if (bus) {
+      hint.innerHTML=bus.left>=2 ? '<kbd>E</kbd> nastoupit · ' : 'Konec nástupu · ';
+      hint.append('Linka '+bus.line.ref);
+      hint.classList.remove('hidden');
+    }
     else if (dealer?.near && handsFree()) {
       hint.innerHTML = '<kbd>E</kbd> Roman · Otevřít kufr';
       hint.classList.remove('hidden');
@@ -3908,7 +4003,7 @@ function updateHud(dt) {
     // player.inCar, not game.car: the passenger is seated too, and E now takes
     // him out. Every "nastoupit" hint above is guarded the same way — from a
     // seat, the pos they measure against is the vehicle's, not a pedestrian's.
-    else if (raceSession && game.car) {
+    else if ((raceSession && game.car) || trial?.active()) {
       hint.classList.add('hidden');
     } else if (game.car || player.inCar) {
       // At a pump the hint earns its second line: the price is what makes the
@@ -4339,7 +4434,7 @@ async function boot(graphicsReady, memoryLoan) {
   // (?devmode&signs=plain: the chains' names in type instead of their drawn marks, to compare)
   if (isDevMode() && /[?&]signs=plain(&|$)/.test(location.search)) SIGN_STYLE.logos = 'plain';
   setStoreCity(city);
-
+  stopPremium();
   streetDispatch?.stop(true);
   streetDispatch = null;
   world?.incidents?.dispose();
@@ -4362,6 +4457,7 @@ async function boot(graphicsReady, memoryLoan) {
   // the chain stores: glass, doors, fittings, people and shopping near the player
   world.stores = new StoreWorld(scene, world, {
     wallet, vitals, wanted, toast: policeToast,
+    payEquipment: career.payEquipment,
     storage: career.memoryPart() || career.freeOpening() === 'replay' ? null : career.freeBagStorage() ?? globalThis.localStorage ?? null,
     bagKey: raceChoice ? 'atc-bag-race' : career.isFreePlay() ? career.freeBagKey()
       : regionKey(career.multiplayerKey() ? career.multiplayerKey() + '-bag' : soloKey('atc-bag')),
@@ -4564,7 +4660,8 @@ async function boot(graphicsReady, memoryLoan) {
   city.evictHolds?.push((out) => { if (net) for (const r of net.remotes.values()) if (r.state) out.push(r.x, r.z); });
 
   await yieldToBrowser();
-  peds = new Pedestrians(scene, city, world.footing ?? world.terrain);   // feet on the pavement, not under it
+  const crowdGround = new CrowdGround(world, waterPlay.waters);
+  peds = new Pedestrians(scene, city, crowdGround);
   carjack = new Carjack({ scene, world });
   cityLife = wireCityLife({ city, traffic, peds, vehicles, world, parked });
   const raceBuses = raceChoice && prepareBuses(cityLife.buses);
@@ -4572,7 +4669,7 @@ async function boot(graphicsReady, memoryLoan) {
   if (raceChoice) peds.max = 0; // ambient crossers depend on the viewer
   cityLife.trams?.draw?.glow.attach(lightPools);   // tram lamps seen from afar at night (js/tramglow.js)
   // riders on the cycleways: they read the crowd's indexes and the traffic's lights
-  cyclists = new Cyclists(scene, city, world.footing ?? world.terrain, { peds, traffic, parked,
+  cyclists = new Cyclists(scene, city, crowdGround, { peds, traffic, parked,
     playerCar: () => game.car, walker: () => (game.car || game.heli || game.jet ? null : player.pos) });
   cyclists.max = raceChoice ? 0 : getSettings().peds ?? 34;
   // (their riding line is drawn at the right-hand kerb; Mahé keeps left and its
@@ -4650,7 +4747,7 @@ async function boot(graphicsReady, memoryLoan) {
   };
   if (regionId()==='cz') {
     world.forest = new ForestFloor(scene, world);
-    world.smallWildlife = new SmallWildlife(scene,world,grass,MOBILE);
+    world.smallWildlife = new SmallWildlife(scene,world,grass,MOBILE,()=>placeFinder?.places);
     world.wildlife = new Wildlife(scene,world,{
       send:row=>{ if (net) CityNetWS.sendEvent({type:'hunt',kind:'wildlife',row}); },
       crash(car,{pane,severity},own,name) {
@@ -4794,9 +4891,10 @@ async function boot(graphicsReady, memoryLoan) {
   // ceiling that means minutes, not the gate.
   let warmSteps = 0, checkingRoads = false;
   const batchSize = MOBILE ? 2 : 6;
-  const transitBodies = !MOBILE && !net && !raceChoice && regionId() === 'cz'
+  const transitBodies = !net && !raceChoice && regionId() === 'cz'
     && (career.freeOpening() || career.welcome()?.phase === 'film')
     ? ['bus', 'trolleybus'] : null;
+  let prepareLoan = MOBILE && !net && !raceChoice && career.isFreePlay() && !arrival()?.carry?.flight;
   loading.step('scene');
   loading.phase('Načítám terén');
   // ...and the warm-up waits for them (4 s at most). Started at once, it took
@@ -4834,8 +4932,12 @@ async function boot(graphicsReady, memoryLoan) {
         const backend = graphics.backend;
         backend?.draws.seats.warm(renderer, backend.textures, player._cit, traffic);
         // Use spare time in existing loading slices without advancing traffic.
-        if (backend && transitBodies?.length && performance.now() < until)
-          warmTransitBody(transitBodies.shift());
+        if (backend && performance.now() < until) {
+          if (prepareLoan) {
+            prepareLoan = false;
+            warmCabin(LOAN_CAR);
+          } else if (transitBodies?.length) warmTransitBody(transitBodies.shift());
+        }
         const { built, total } = world.bootProgress(player.pos);
         loading.step('chunks', built, total);
         if (!rasters.some(r => r._pending?.size)) loading.step('terrain');
@@ -4881,6 +4983,7 @@ async function boot(graphicsReady, memoryLoan) {
   footCombat = new FootCombat({ scene, world, combat, traffic, cars: rocket => _blastList(!rocket,rocket),
     report: (...args) => crimeLaw?.report(...args) });
   footCombat.onShot = () => police?.orders.fired();
+  weapons.reportShotDamage = origin => footCombat.reportShotDamage(origin);
   traffic.driverReactions = new DriverReactions({traffic, player, peds, combat, chatter, carjack, parked,
     room:()=>roomCars, ready:()=>walkingNow() && !player.bike && !raceSession && !footCombat.armed,
     sound:(what,c)=>sfxAt(CAR_SFX[what][0],.72,c.x,c.z,45)});
@@ -5177,7 +5280,7 @@ async function boot(graphicsReady, memoryLoan) {
       },
       orientation(open) {
         document.body.classList.toggle('car-puzzle',open);
-
+        carPuzzleOrientation(open);
       },
       resetInput() {
         ignitionKey.cancel();
@@ -5248,6 +5351,12 @@ function reveal() {
 // clock, traffic, automated tests; same reason the Woods co-op runs a worker
 // clock for hidden partners).
 const clock = new THREE.Clock();
+if (MOBILE) document.addEventListener('atc:orientation', () => {
+  clearRaceControls();
+  input.takeZoomHome();
+  ignitionKey.cancel();
+  clock.getDelta();
+});
 // the interval steps in whenever rAF is not running — hidden tab, or any
 // future stall of the rAF chain (belt and braces: a dead loop was once a
 // silent black screen)
@@ -5290,6 +5399,9 @@ function tick(src) {
   try {
     ignitionKey.check();
     const elapsed = clock.getDelta();
+    // Keep the frame chain alive. Only a connected city needs to keep
+    // exchanging state while the controls are unavailable.
+    if (needsLandscape && !net) return;
     if (policeRadio.active || (police && wanted.stars())) {
       const s = getSettings();
       const audible = s.volume > 0 && s.chatVoice !== false && !document.hidden && !graphicsLost &&
@@ -5376,7 +5488,7 @@ function tick(src) {
     while (remaining > 0) {
       const dt = Math.min(remaining, 0.05);
       remaining -= dt;
-      stepGame(dt, fromInterval || document.hidden ? 0 : Math.min(elapsed, .5), deferUploads);
+      stepGame(dt, fromInterval || document.hidden || needsLandscape ? 0 : Math.min(elapsed, .5), deferUploads);
     }
     playerHit?.update(Math.min(elapsed,.05), camera);
     // Timer ticks simulate the city but skip the film's camera pass.
@@ -5413,7 +5525,7 @@ function tick(src) {
     if (game.mode === 'play' && !fromInterval && !document.hidden)
       waterPlay?.pond.marsh.update(waterPlay, wetlands, graphics.active === 'webgpu' ? camera : null, gs, climate, sky, elapsed);
     if (game.mode === 'play' && !fromInterval && !document.hidden && graphics.active === 'webgpu') {
-
+      if (premiumRuntime && !graphicsLost) premiumRuntime.step(Math.min(elapsed, .05));
       const night=sky?.nightK ?? 0;
       marshAnimals?.update(camera.position,climate,night,elapsed,player?.pos,game.car,peds.cars,waterPlay);
       world.smallWildlife?.update(elapsed,{x:player.pos.x,y:player.y,z:player.pos.z},game.car,peds.cars,gs,climate,night);
@@ -5519,6 +5631,11 @@ function tick(src) {
       const ready = !drawn ? !graphics.backend : mobileStart
         ? mobileStart.canReveal(graphics,welcome?.filming,loading.phase) : firstFrame.ready(graphics);
       if (ready) reveal();
+    }
+    if (drawn && !revealWorld && !premiumRuntime && !welcome?.filming &&
+        !raceChoice && !document.hidden && !fromInterval && graphics.active === 'webgpu' &&
+        (net || career.isFreePlay()) && career.freeOpening() !== 'replay') {
+      startPremium();
     }
     if (sampling && drawn) quality.frame(src);
     if (shopping()) drawShop(!!drawn);
@@ -5626,6 +5743,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   const lead = leadFocus(arrest?.transfer?.focus ?? raceSession?.spectatorFocus ?? focus);
   world.interiors.advanceDamage(dt);
   world.update(dt, lead, { onFoot: !game.car && !riddenHeli() && !game.jet });
+  streamCircuit(scene,world,focus);
   const gpuTrees = !!(graphics.inWorld && graphics.backend);
   if (!gpuTrees) trees?.update(camera, dt, sky?.nightK ?? 0, sky?.lightDir);
   farSkyline?.update(camera, sky?.edgeFar ?? scene.fog?.far);
@@ -5742,9 +5860,11 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
     // the wind, the slide and the surface under the wheels. It is handed the
     // car as it is, in metres per second; nothing here divides by a top speed.
     if (!raceSession?.finished) carDrive(dt, game.car, game.car.driveLoad, ctl.gas, game.car._drift ? game.car._hbPrev : ctl.brake, world.city);
-    if (!raceSession?.locked && !waterPlay.driveIn(game.car) && !game.car.armourKind && shouldEject(game.car)) ejectDriver(game.car);
+    if (!trial?.active() && !raceSession?.locked && !waterPlay.driveIn(game.car) && !game.car.armourKind && shouldEject(game.car)) ejectDriver(game.car);
   } else if (player.bike) {
     bikes.move(dt, input);
+  } else if (trial?.settling(dt)) {
+    walkingFrame=false;
   } else if (shopping()) {
     shopFrame(dt);
     walkingFrame = !shopping();
@@ -5778,6 +5898,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
     world.stores?.update(dt, { x: f.x, z: f.z, player, car: game.car, nightK: sky?.nightK ?? 0,
       onFoot: walking });
   }
+  trial?.update(dt);
   staminaHud(player, !player.bike && !game.car && !player.inCar && !waterPlay.ride);
   // WHERE THE EARS ARE. Positioned one-shots (horns, crashes, debris, screams)
   // attenuate against this, and it must be set every frame from something that
@@ -5798,7 +5919,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   if (graphics.inWorld && graphics.active==='webgpu' && !graphicsLost && !document.hidden)
     lawnSpray.update(world,ears,climate,tod()*1440,worldT(),getSettings().volume>0);
   footsteps.update(dt, player, world, climate, listeningRoom, _earDir,
-    onFoot && walkingFrame && !waterPlay.active && !vitals.down() && !world.clubs?.dancing && !world.clubs?.ride && getSettings().volume > 0);
+    (onFoot || !!player.transitRide?.walk) && walkingFrame && !waterPlay.active && !vitals.down() && !world.clubs?.dancing && !world.clubs?.ride && getSettings().volume > 0);
   if (riddenHeli() || game.jet || journey?.aboard || flightNow()?.aboard) soundscapes.stop();
   else soundscapes.update(world,ears,onFoot ? player.y : ears.y ?? player.y,_earDir,getSettings(),climate,tod()*24,onFoot,shopping(),waterPlay.pond);
   if (radio.car) {
@@ -6100,7 +6221,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   const drivingCar = game.car && player.inCar === game.car && game.car.seats?.[0] === player &&
     !parkClaimedByPeer(game.car) ? game.car : null;
   crimeLaw?.update(dt, drivingCar, police);  // calls that are due go through first
-  if (!relaxed) wanted.update(dt, _wntCtx);
+  if (!relaxed || wanted.stars()===6) wanted.update(dt, _wntCtx);
   _polCtx.x = _eyes.x; _polCtx.z = _eyes.z; _polCtx.car = game.car;
   _polCtx.onFoot = _vitCtx.onFoot; _polCtx.y = game.car ? NaN : player.y;
   // A delayed witness may escalate the pursuit during the arrest animation.
@@ -6112,7 +6233,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   _polCtx.lying = !!player.ragdoll || !!arrest;
   _polCtx.detained = !!arrest;
   if (!arrest?.back) police?.update(dt, _polCtx);
-  roadLaw?.update(dt, game.mode === 'play' ? game.car : null);
+  roadLaw?.update(dt, game.mode === 'play' && !trial?.active() ? game.car : null);
   ambulance?.recover(police?.officers.out, carjack?.out);
   ambulance?.update(dt, _polCtx);
   roomAid?.tick(dt);
@@ -6419,8 +6540,7 @@ function installEventHandler() {
   // The damage a peer's CAR does to a wall (F20). vehicles.js emits through a
   // sink rather than importing the net layer, so single player and the tests
   // keep working with no netcity in the build at all; the sink is a rate-
-  // limited token bucket at the source, because every event we send becomes a
-  // demolition on every other machine in the room.
+  // limited token bucket shared by facade scuffs and structural hits.
   setVehicleEventSink((type, data) => queueEvent(type, data));
   // A late joiner inherits the wreckage. Only the authority answers, so twenty
   // people in the room do not all reply to one arrival with a 15 KB snapshot.
@@ -6440,6 +6560,10 @@ function installEventHandler() {
 function onNetEvent(ev) {
   if (!ev || typeof ev !== 'object') return;
   switch (ev.type) {
+    // A transient paint/plaster mark has no blast radius or snapshot entry.
+    case 'vscuff':
+      world?.scuffFacade?.(ev);
+      break;
     // A peer rammed a wall. NOT weapons.detonate: a car hitting a shopfront is
     // not a rocket — no shake, no fireball, no scattered burning debris, just
     // the same hole in the same wall. applyHit is the one door for that, and it
@@ -6535,7 +6659,10 @@ async function start(choice, playLoadingMusic, connectSettings) {
     .then(() => loading.step('graphics'));
   onDevModeChange(enabled => { if (enabled) initDev(); });
   if (isDevMode()) initDev();
-  onAccountChange(() => { if (accountNotice() && game.mode === 'play') ui?.toast(accountNotice(), 'error'); });
+  onAccountChange(() => {
+    if ((gameAccount()?.uid ?? null) !== premiumOwner) stopPremium();
+    if (accountNotice() && game.mode === 'play') ui?.toast(accountNotice(), 'error');
+  });
   // Begin from the local clock. Multiplayer replaces
   // this with the server epoch; single player is phased to 06:00 below.
   setEpoch(null);
@@ -6619,7 +6746,8 @@ async function start(choice, playLoadingMusic, connectSettings) {
       loading.step('graphics');
     }
   }
-  ui.setSelf({ name: choice.name || getPlayerName(), uid: localUid() });
+  const soloName = choice.mode === 'single' && choice.freeroam && choice.freeName;
+  ui.setSelf({ name: soloName || choice.name || getPlayerName(), uid: localUid() });
   raceChoice = choice.race ?? null;
   if (raceChoice?.live) {
     if (!validMatch(raceChoice.live)) return cancelArrival();
@@ -6628,9 +6756,11 @@ async function start(choice, playLoadingMusic, connectSettings) {
   career.choose(choice);
   // Keep Nastavení > Kampaně reachable even during the hospital call.
   if (choice.memory) $id('atc-gear').style.visibility = 'visible';
+  premiumOwner = gameAccount()?.uid ?? null;
   if (career.welcome()) welcomeModules = prepareWelcome(career.welcome().phase);
   else if (career.freeOpening() || career.freeMeet()) {
-    welcomeModules = prepareWelcome(career.kubaCampaign()?.phase ?? 'film', career.freeOpening() ?? 'meet');
+    const discovery = choice.freeId && choice.realistic && career.freeOpening() !== 'replay';
+    welcomeModules = prepareWelcome(career.kubaCampaign()?.phase ?? 'film', discovery ? null : career.freeOpening() ?? 'meet');
   }
   // what a crossing to another region carries (js/regions.js enterRegion)
   setCarryHook(() => ({ ...career.live(), name: getPlayerName() }));
@@ -6679,6 +6809,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { playerHit?.reset(); policeRadio.stop(); silencePoliceCue(); streetDispatch?.stop(); }
 });
 window.addEventListener('pagehide', event => {
+  if (!event.persisted) stopPremium();
   siren.stop();
   streetDispatch?.stop(true);
   if (raceChoice?.organizerBet && !raceLeaving) {
@@ -6809,8 +6940,8 @@ window.__atc = {
   // A/B of the ground's street-level detail: __atc.groundDetail.value = 0 / 1
   groundDetail: GROUND_DETAIL,
   get player() { return player; }, get world() { return world; },
-  get vehicles() { return vehicles; },
-  get parked() { return parked; }, get life() { return streetLife; },
+  get traffic() { return traffic; }, get vehicles() { return vehicles; },
+  get parked() { return parked; }, get peds() { return peds; }, get life() { return streetLife; },
   get bikes() { return bikes; },
   get waterPlay() { return waterPlay; },
   get cyclists() { return cyclists; },
@@ -6835,6 +6966,7 @@ window.__atc = {
 // attach time would hold the nulls forever.
 function careerHost() {
   return {
+    tryCar,
     game, input, scene, parked, parkedFleet, footCombat,
     hasCargo: car => !!hunting?.cargo(car),
     get loanCar() { return freeCar?.car; },
@@ -6853,6 +6985,68 @@ function careerHost() {
   };
 }
 window.__atc.career = career;
+
+function stopPremium() {
+  if (premiumVisit && pickupVisit === premiumVisit) {
+    pickupVisit = null;
+    premiumVisit.dispose();
+  }
+  premiumRuntime?.dispose();
+  premiumRuntime = null;
+}
+
+function startPremium() {
+  const samePlayer = () => (gameAccount()?.uid ?? null) === premiumOwner;
+  if (!samePlayer() || !career.welcomeReady()) return;
+  const key = profileKeyFor(career, regionId(), relaxed);
+  if (!key) return;
+  const here = world;
+  const current = () => samePlayer() && world === here && !raceChoice;
+  const activities = activityRegistry();
+  const host = Object.assign(careerHost(), {
+    camera, renderer, phone, phoneHome, showPhone, career, wallet, vitals, wanted,
+    city: world.city, cityLife, express, tickets, dealer, bikes, theftActivity, welcome, radio,
+    regionId, account: gameAccount, profileKey: () => current() ? key : null,
+    inInterior: () => !!pickupVisit,
+    missionActive: () => !!(journey || meeting || heist || welcome?.filming ||
+      travelBlocked(welcome?.campaign()) || activities.mission()),
+    registerActivity: activities.register,
+    isBusy: ({ except } = {}) => !current() || game.mode !== 'play' || graphicsLost ||
+      graphics.active !== 'webgpu' || fistsTaken() || !!(game.car?.testDrive || journey || meeting || heist ||
+        raceSession || antiStrike?.open || theftActivity?.busy || spaceflight?.active ||
+        visiting() || wanted.stars() || wanted.searching?.() || travelBlocked(welcome?.campaign(), except) ||
+        activities.busy(except)),
+    openInterior(visit) {
+      if (!visit?.scene || !visit.camera || typeof visit.step !== 'function' ||
+          typeof visit.dispose !== 'function' || pickupVisit || !graphics.inWorld ||
+          host.isBusy() || !walkingNow() || shopping() || hunting?.held) return false;
+      premiumVisit = pickupVisit = {
+        scene: visit.scene, camera: visit.camera,
+        step(dt, aspect) {
+          try { return visit.step(dt, aspect); }
+          catch (error) { console.warn('[premium] interior', error); return false; }
+        },
+        dispose() {
+          if (premiumVisit !== this) return;
+          premiumVisit = null;
+          try { visit.dispose(); }
+          catch (error) { console.warn('[premium] leave', error); }
+        },
+      };
+      return true;
+    },
+  });
+  Object.defineProperties(host, {
+    net: { enumerable: true, get: () => net },
+    police: { enumerable: true, get: () => police },
+    placement: { enumerable: true, get: () => placement },
+    waterPlay: { enumerable: true, get: () => waterPlay },
+    hunting: { enumerable: true, get: () => hunting },
+    graphicsApi: { enumerable: true, get: () => graphics.active },
+    gpuCanvas: { enumerable: true, get: () => graphics.inWorld && graphics.backend?.canvas },
+  });
+  premiumRuntime = createPremiumRuntime(host);
+}
 
 function mountWelcome() {
   const host = Object.assign(careerHost(), {

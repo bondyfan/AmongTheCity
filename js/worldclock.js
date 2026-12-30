@@ -62,6 +62,7 @@
 
 import { DAY_LENGTH, START_TOD, WORLD_EPOCH_MS, CLOCK } from './config.js';
 import { todShift } from './regions.js';
+import { roomRules } from './premium/rooms/environment.js';
 
 // A clock that cannot be moved by the OS. performance.now() is monotonic and
 // immune to wall-clock steps; Date.now() is neither. Node exposes it as a
@@ -251,9 +252,11 @@ export function devTimeMode() {
 }
 function elapsedMs() { return preview.paused ? 0 : mono() - preview.start; }
 export function climateTimeMs() {
+  if (roomRules && !_synced && _todOverride === null && raceTime === null) return roomRules.weatherEpoch + mono();
   return preview ? preview.climate + elapsedMs() : nowMs();
 }
 export function tod() {
+  if (roomRules && !_synced && _todOverride === null && raceTime === null) return roomRules.hour / 24;
   if (!preview) return automaticTod();
   const day = preview.day + elapsedMs() / (1000 * DAY_LENGTH);
   return day - Math.floor(day);

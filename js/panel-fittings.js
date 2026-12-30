@@ -109,7 +109,7 @@ export function entranceTrim(at, block, w, h, door, floor, labels) {
   portal(at, block, w, h, door, floor, labels);
 }
 
-export function fittings(p, fi, outside = false, lobby = null) {
+export function fittings(p, fi, outside = false, lobby = null, furnishedUnit = null) {
   const f = p.floors[fi],
     items = [],
     solid = [],
@@ -305,6 +305,7 @@ export function fittings(p, fi, outside = false, lobby = null) {
       at(side * .83, 1.198, .105 * side, .125, .155, .046, 0xf6e8cb, 'plastic');
       at(side * .83, 1.198, .13 * side, .073, .074, .018, black, 'plastic');
       at(0, .027, .47 * side, .94, .023, .58, 0x94613a, 'fabric');
+      if (d === furnishedUnit?.door) continue;
       if (d.num)
         furnish(
           f.units.find((unit) => unit.door === d),

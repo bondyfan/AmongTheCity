@@ -101,8 +101,8 @@ test('a wall absorbs the rolling car, airborne release at zero horizontal speed 
   assert.equal(c.speed,0);
 });
 
-test('the legacy trunk exception cannot open a moving Octavia after release',t=>{
-  for (const kind of ['octavia']) {
+test('the legacy trunk exception cannot open a moving Octavia or Ranger after release',t=>{
+  for (const kind of ['octavia','ranger']) {
     const {add,rolling,step,settle,parked}=garage(t);
     const c=add(9,0,kind), trunk=createHuntTrunk();
     c.unlocked=true;
@@ -119,7 +119,7 @@ test('the legacy trunk exception cannot open a moving Octavia after release',t=>
     player.exiting=null;
     assert.equal(atRear(),null);
     settle();
-    assert.equal(atRear()?.label,'Otevřít kufr');
+    assert.equal(atRear()?.label,kind==='ranger'?'Otevřít čelo korby':'Otevřít kufr');
   }
 });
 

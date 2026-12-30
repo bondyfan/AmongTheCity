@@ -28,6 +28,8 @@ import { readWardrobe } from './characters/clothes.js';
 //      overwrite what a newer one wrote.
 
 import { cleanBuildings } from './building-changes.js';
+import { parkingId } from './hunting/trunk-finds.js';
+import { validId, readFleet } from './premium/fleet/records.js';
 import { stops as storyStops } from './prologue-route.js';
 import { sanitizeLook } from './characters/appearance.js';
 import { readPurchases } from './armory.js';
@@ -140,9 +142,11 @@ function saneCar(c) {
   const p = sanePos(c);
   if (!p) return null;
   return {
+    ...(validId(c.id) ? {id:c.id} : {}),
     kind: str(c.kind, 24), color: fin(c.color, 0x8a9096) & 0xffffff,
     ...(Number.isInteger(c.look) ? { look: c.look & 255 } : {}),
     ...(c.retail === true ? { retail: true } : {}),
+    ...(c.parkOrigin && parkingId(c) === c.parkOrigin ? { parkOrigin: c.parkOrigin } : {}),
     x: p.x, z: p.z, h: p.h, ...(p.y !== undefined ? { y: p.y } : {}),
     fuel: c.fuel == null ? null : +pos(c.fuel, 500).toFixed(2),
     damage: +pos(c.damage, 1.2).toFixed(3),
@@ -167,6 +171,7 @@ export function sanitize(raw) {
   const tips = {};
   for (const [k, v] of Object.entries(obj(onb.tips))) if (v) tips[str(k, 32)] = 1;
   const buildings = cleanBuildings(s.buildings);
+  const car = saneCar(s.car), fleet = readFleet(s.fleet, car, saneCar);
   const wanted = obj(s.wanted), tix = obj(s.tickets);
   const name = characterName(s.freeCharacter?.name);
   const bag = name && readFreeBag(s.freeCharacter.bag);
@@ -199,15 +204,18 @@ export function sanitize(raw) {
       armour: pos(vit.armour, 100),
       energy: clamp(fin(vit.energy, 100), 0, 100),
     },
-    car: saneCar(s.car),
+    car, ...(fleet ? {fleet} : {}),
     stats, ach,
     onb: { step: pos(onb.step, 99) | 0, done: !!onb.done, tips },
     // 260 is wanted.js's own ceiling (HEAT_MAX): a hand-edited blob cannot bank more
     wanted: { heat: +pos(wanted.heat, 260).toFixed(1), crime: str(wanted.crime, 40),
+      ...(wanted.heat === 260 && wanted.testTheft === true ? { testTheft:true } : {}),
       ...(wanted.heat > 0 && pos(wanted.victims) >= 1 ? { victims: Math.floor(pos(wanted.victims, MAX_WANTED_VICTIMS)) } : {}) },
     owed: s.owed && typeof s.owed === 'object' && !Array.isArray(s.owed)
-      ? { stars: pos(s.owed.stars, 5) | 0 } : null,
+      ? { stars: pos(s.owed.stars, s.owed.stars === 6 ? 6 : 5) | 0 } : null,
     wardrobe: readWardrobe(s.wardrobe),
+    ...(s.ventures !== undefined && { ventures: activity(s.ventures) }),
+    ...(s.homes !== undefined && { homes: activity(s.homes) }),
     look: sanitizeLook(s.look),
     point: isPoint(s.point) ? s.point : '',
     guns: readPurchases(s.guns),

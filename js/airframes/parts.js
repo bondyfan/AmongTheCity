@@ -1,6 +1,7 @@
 // Fixed components share indexed buffers and vertex colours across the fleet.
 // Only moving assemblies need a pivot or a draw of their own.
 import * as T from 'three';
+import { deferSheet } from '../loading/mobile-sheet.js';
 
 export const tau = Math.PI * 2;
 export const sides = [-1, 1];
@@ -98,8 +99,12 @@ export function decal(w, h, draw, lit = false, width = 768) {
   canvas.height = Math.round((width * h) / w);
   const c = canvas.getContext('2d');
   if (!c) return new T.Group();
-  draw(c, canvas.width, canvas.height);
   const map = new T.CanvasTexture(canvas);
+  // The live flight display has no static recipe and keeps its canvas.
+  if (draw) {
+    const paint = ctx => draw(ctx, canvas.width, canvas.height);
+    if (!deferSheet(map, paint)) paint(c);
+  }
   map.colorSpace = T.SRGBColorSpace;
   map.anisotropy = 4;
   const Mat = lit ? T.MeshBasicMaterial : T.MeshLambertMaterial;

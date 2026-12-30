@@ -437,6 +437,7 @@ export class Police {
     });
     this.air = new PoliceAir({
       scene: this.scene, city, gunfire: this.gunfire, groundAt: this._groundAt, rnd: this.rnd,
+      search: this.search, traffic: this.traffic,
       los: this.officers.los, officers: this.officers,
     });
     this._ramGateAt = 0;          // the force-wide gap between two shunts
@@ -1343,7 +1344,7 @@ export class Police {
     // put on the street (or a full pool) keeps driving instead of standing
     const doors = u.cordon ? null : exitDoors(this,u,count);
     if (!this.officers.deploy(u, count, doors)) return;
-    setDriver(u.car,null);
+    if (!u.car.patrolCrew) setDriver(u.car,null);
     u.mode = 'parked'; u.sub = ''; u.parkedAt = this._t;
     endResponse(this.traffic,u.car);
     u.speed = 0;
@@ -1372,8 +1373,9 @@ export class Police {
       if (!u.dead) { u.dead = true; this._letGo(u); u.releaseAt = Infinity; }
       return;
     }
+    car.patrolCrew?.coverDriver();
     if (!O.allIn(u)) { u.parkedAt = this._t; return; }
-    if (car.mesh?.userData?.carState?.driver === null) setDriver(car,undefined);
+    if (!car.patrolCrew && car.mesh?.userData?.carState?.driver === null) setDriver(car,undefined);
     if (this._t - u.parkedAt < LEAVE_T) return;
     if (!rejoin(this, u)) { u.mode = 'free'; enterFree(u, this.P, this._t, this.tier); }
   }

@@ -171,6 +171,7 @@ try {
     finally { await page.keyboard.up('w'); }
     const ask=async()=>{
       if (touch) await byText('Oslovit').tap(); else await page.keyboard.press('e');
+      await press(byText('Časovka, žebříček a přátelé'));
       await page.locator('.db-personal').filter({hasText:'pojede s tebou'}).waitFor();
     };
     await ask();

@@ -11,6 +11,7 @@ const T = await import('three');
 const { makeCarMesh } = await import('../js/vehicles.js');
 const { makeGhostCars } = await import('../js/netvehicles.js');
 const { setCarState } = await import('../js/carmesh.js');
+const { moveRX7Lights } = await import('../js/rx7.js');
 const { LightPools } = await import('../js/lightpools.js');
 const { SceneDraws } = await import('../js/webgpu/scene.js');
 const { frameSize, nearby } = await import('../js/webgpu/lighting.js');
@@ -53,6 +54,31 @@ test('manual projectors and tails use local WebGPU data, independent of the crew
   toggleHeadlights(c,1);
   assert.equal(c.headlights,false);
   assert.equal(other.headlights,undefined);
+});
+
+test('RX-7 optics follow the driver switch on both the local car and the passenger proxy',t=>{
+  const c={kind:'rx7',ignition:'running',mesh:makeCarMesh(0x9d183a,'rx7').group};
+  const s=body(c), ghosts=makeGhostCars(new T.Scene()), draws=new SceneDraws();
+  t.after(()=>ghosts.dispose());
+  setCarState(c.mesh,true,true);
+  for (const [on,expected] of [[false,0],[true,2],[false,0],[undefined,1]]) {
+    if (on===undefined) releaseWheel(c);
+    else setHeadlights(c,on);
+    ghosts.sync('driver',{k:'car',kd:'rx7',x:0,z:0,h:0,st:0,sp:0,mix:carMix(c)});
+    for (let i=0;i<20;i++) {
+      moveRX7Lights(s,1/60);
+      ghosts.update(1/60);
+    }
+    const pod=s.rx7Lights, remote=body(ghosts.proxyOf('driver')).rx7Lights;
+    assert.equal(pod.rotation.x>0,on!==false);
+    assert.equal(remote.rotation.x,pod.rotation.x);
+    for (const m of [pod,remote,s.body,s.far]) {
+      draws.count=draws.boneCount=draws.lenses.count=draws.tails.length=0;
+      draws.instance(m,m.geometry,m.material,0,new T.Vector3(0,1,-7));
+      assert.equal(draws.instances[20],expected);
+      if (m===pod) assert.equal(draws.instances[21],1);
+    }
+  }
 });
 
 test('WebGPU road grid admits only selected daytime beams, preserves street and damaged lamp rules',()=>{
