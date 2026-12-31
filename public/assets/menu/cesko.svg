@@ -374,7 +374,8 @@
     <use href="#load-towns" color="#873615"/>
     <rect width="800" height="457" fill="url(#load-grid)"/>
   </g>
-  <g transform="translate(435 185)">
+  <style>#load-marker:target{display:none}</style>
+  <g id="load-marker" transform="translate(435 185)">
     <circle r="24" fill="#822b1390" stroke="#fff1d2" stroke-width="1.5"/>
     <circle r="11" fill="#17212c" stroke="#fff7df" stroke-width="4"/>
     <circle r="4" fill="#ff924a"/>

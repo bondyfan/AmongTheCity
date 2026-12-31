@@ -154,18 +154,23 @@ export class PlaceFinder {
     this.city = city;
     this.places = [];              // filled asynchronously; [] = street only
     this.clock = null;             // test seam: () => seconds. null = wall clock
+    this.clearLocation();
+    // Keep street deduplication stamps across transfers. The same road can
+    // appear in several of the nine cells consulted by one scan.
+    this._gen = 0;
+    loadPlaces().then(list => { this.places = list; });
+  }
+
+  // A transfer skips the intervening streets. Drop the old labels and the
+  // timers together so the first location after the transfer is immediate.
+  clearLocation() {
     // One channel per answer: `val` is what the outside world sees, `pend` the
     // candidate currently serving its HOLD, `at` when that candidate first
-    // appeared. Allocated here, mutated forever — update() allocates nothing.
+    // appeared. Reuse these channels throughout normal travel.
     this._s = { val: null, pend: NO_PEND, at: 0 };
     this._t = { val: null, pend: NO_PEND, at: 0 };
     this._streetDue = 0;
     this._townDue = 0;
-    // Generation stamp for the street scan's dedupe: geo.js files a feature in
-    // EVERY cell its bbox touches, so a long way turns up in several of our
-    // nine. Stamping it beats a Set — no allocation, no clearing, O(1).
-    this._gen = 0;
-    loadPlaces().then(list => { this.places = list; });
   }
 
   // Contract: the town, or null. Getters, so the sticky state has exactly one

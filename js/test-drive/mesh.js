@@ -1,13 +1,10 @@
 import * as THREE from 'three';
 
 export const WHITE=0xf5f2e9, RED=0xda253b, BLUE=0x1558bb, NAVY=0x142536, MINT=0x31dbbc;
-export function random(seed=12) {
-  return ()=>((seed=(1664525*seed+1013904223)>>>0)/4294967296);
-}
-
 // One draw per finish, with metres in local coordinates for float precision.
 export class Batch {
-  constructor(map,lit=true) {
+  constructor(map,lit=true,layer=null) {
+    this.layer=layer;
     this.map=map; this.lit=lit;
     this.xyz=[]; this.rgb=[]; this.index=[]; this.uv=[];
     this.color=new THREE.Color();
@@ -16,8 +13,12 @@ export class Batch {
     const n=this.xyz.length/3, rgb=this.color.setHex(hex);
     this.xyz.push(...a,...b,...c,...d);
     for(let i=0;i<4;i++)this.rgb.push(rgb.r,rgb.g,rgb.b);
-    this.index.push(n,n+1,n+2,n,n+2,n+3);
-    if(this.map)this.uv.push(u,v,s,v,s,t,u,t);
+    // The city's road material is single-sided. Mirror the inside kerb
+    // winding as well as its coordinates.
+    if(this.layer!=null && (b[2]-a[2])*(c[0]-a[0])<(b[0]-a[0])*(c[2]-a[2]))
+      this.index.push(n,n+2,n+1,n,n+3,n+2);
+    else this.index.push(n,n+1,n+2,n,n+2,n+3);
+    if(this.map || this.layer!=null)this.uv.push(u,v,s,v,s,t,u,t);
   }
   box(x,y,z,w,h,d,hex,rx=1,rz=0) {
     const p=(a,b,c)=>[x+rx*a*w/2-rz*c*d/2,y+b*h/2,z+rz*a*w/2+rx*c*d/2];
@@ -30,16 +31,17 @@ export class Batch {
     this.quad(e,c,i,j,hex);
     this.quad(a,f,g,b,hex);
   }
-  mount(group,name,shadow=false) {
+  mount(group,name,shadow=false,material=null) {
     if(!this.index.length)return;
     const geo=new THREE.BufferGeometry();
     geo.setIndex(this.index);
     geo.setAttribute('position',new THREE.Float32BufferAttribute(this.xyz,3));
     geo.setAttribute('color',new THREE.Float32BufferAttribute(this.rgb,3));
-    if(this.map)geo.setAttribute('uv',new THREE.Float32BufferAttribute(this.uv,2));
+    if(this.layer!=null)geo.setAttribute('surf',new THREE.BufferAttribute(new Float32Array(this.xyz.length/3).fill(this.layer),1));
+    if(this.uv.length)geo.setAttribute('uv',new THREE.Float32BufferAttribute(this.uv,2));
     geo.computeVertexNormals();
     const Mat=this.lit?THREE.MeshStandardMaterial:THREE.MeshBasicMaterial;
-    const m=new THREE.Mesh(geo,new Mat({vertexColors:true,map:this.map??null,side:THREE.DoubleSide}));
+    const m=new THREE.Mesh(geo,material??new Mat({vertexColors:true,map:this.map??null,side:THREE.DoubleSide}));
     m.name=name;
     m.receiveShadow=this.lit;
     m.castShadow=shadow;
@@ -53,40 +55,10 @@ function canvas(w,h) {
   c.width=w; c.height=h;
   return c.getContext('2d');
 }
-function texture(g,tile=false) {
+function texture(g) {
   const map=new THREE.CanvasTexture(g.canvas);
   map.colorSpace=THREE.SRGBColorSpace;
-  if(tile) map.wrapS=map.wrapT=THREE.RepeatWrapping;
   return map;
-}
-
-export function grain(road=false) {
-  const g=canvas(512,512),rand=random(), pixels=g.createImageData(512,512);
-  for(let i=0;i<pixels.data.length;i+=4) {
-    const x=(i/4%512)/512;
-    const wear=road?Math.max(0,1-Math.abs(x-.5)*3.2):0;
-    const n=218+70*(rand()-.5)-43*wear;
-    pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=n;
-    pixels.data[i+3]=255;
-  }
-  g.putImageData(pixels,0,0);
-  if(road) {
-    for(let i=0;i<130;i++) {
-      const x=256+(rand()-.5)*250,y=rand()*512;
-      g.fillStyle='rgba(20,22,25,.07)';
-      g.fillRect(x,y,rand()*3,rand()*120);
-    }
-    for(const x of [3,495]) {
-      g.fillStyle='rgba(235,231,224,.8)';
-      g.fillRect(x,0,1,512);
-    }
-  } else {
-    for(let i=0;i<4000;i++) {
-      g.fillStyle=rand()<.5?'rgba(75,93,26,.36)':'rgba(248,226,124,.3)';
-      g.fillRect(rand()*512,rand()*512,rand()*2,rand()*6);
-    }
-  }
-  return texture(g,true);
 }
 
 export function signs() {

@@ -32,6 +32,7 @@ import { toolbar, styles, mountControls, hallHit, reserveHall, drawHall } from '
 import { gestures } from './worldmap/gestures.js';
 import { HALL } from './anti-strike/hall-site.js';
 import { drawMark, MARK_COLOR } from './mapmarks.js';
+import { drawWaypointPin, WP_COLOR } from './minimapchrome.js';
 import { drawNavRoute } from './maproute.js';
 import { drawCircuit } from './test-drive/map.js';
 import { mapUrl, region } from './regions.js';
@@ -165,11 +166,7 @@ const PEER_INSET = 14;
 const SAFE_CSS_COLOR = /^#[0-9a-f]{3,8}$|^rgba?\([\d\s.,%/]+\)$|^hsla?\([\d\s.,%/]+\)$/i;
 
 const DASH = [7, 7];         // the waypoint thread — allocated once, never per frame
-// The flag yellow, shared verbatim with minimap.js: the HUD map and this one
-// paint the SAME waypoint, so a glance at either surface must read as one flag.
-// Deliberately not from COLORS — that palette describes the world (asphalt,
-// water, plaster) and chrome must never blend into it.
-const WP_COLOR = '#ffd21a';
+const PIN_RADIUS = 7;        // CSS pixels
 // Batched paths are the whole trick behind a fast region render — but the
 // batch has to be SMALL, and this number was three orders of magnitude too
 // big. Measured in the real browser on the real data, filling all 38 292
@@ -293,12 +290,13 @@ const CSS_TEXT = `
 .atc-map-hint { margin-left: auto; opacity: 0.62; }
 .atc-map-hint b { color: #cfe0ff; font-weight: bold; }
 ${styles}
-#atc-map .atc-map-trip {
-  position:absolute; top:9px; right:9px; height:36px; border-color:#64aaff;
+#atc-map .atc-map-trip, #atc-map .atc-map-cancel {
+  position:absolute; top:9px; right:101px; height:40px; border-color:#64aaff;
   background:#0b2548f5; color:#e4f2ff; box-shadow:0 2px 6px #0006;
   font-variant-numeric:tabular-nums;
 }
-#atc-map .atc-map-trip[hidden] { display:none; }
+#atc-map .atc-map-cancel { right:9px; width:86px; padding:0; color:${WP_COLOR}; }
+#atc-map .atc-map-trip[hidden], #atc-map .atc-map-cancel[hidden] { display:none; }
 #atc-map .atc-map-trip::before { content:'↗'; font-size:17px; color:#8dc8ff; }
 `;
 
@@ -800,12 +798,28 @@ export class WorldMap {
 
   // ------------------------------------------------------------- input ----
 
+  // The flag is drawn over places and peers. Give it the same priority for
+  // input, including its body above the ground point.
+  _waypointHit(sx,sy,touch) {
+    if (!this.waypoint) return false;
+    const k = this.k0 * this.zoom, d = this._dpr;
+    const dx = sx - this.cv.width/2 - (this.waypoint.x-this.cx)*k;
+    const dy = sy - this.cv.height/2 - (this.waypoint.z-this.cz)*k;
+    return Math.hypot(dx,Math.max(0,dy,-1.6*PIN_RADIUS*d-dy)) <= (touch ? 13 : 9)*d;
+  }
+
+  cancelWaypoint() {
+    this.setWaypoint(null);
+    this._inspect();
+  }
+
   _inspect(e) {
     if (!this.detail) return;
     let text = '';
     if (e) {
       const sx = this._evX(e), sy = this._evY(e);
-      text = hallHit(this,sx,sy) ? HALL.label+' · '+HALL.town+', '+HALL.street+' · Klikni pro navigaci'
+      text = this._waypointHit(sx,sy,false) ? 'Klikni pro zrušení cíle'
+        : hallHit(this,sx,sy) ? HALL.label+' · '+HALL.town+', '+HALL.street+' · Klikni pro navigaci'
         : this.poi?.detail(sx,sy) || this.land?.detail(this,sx,sy) || '';
     }
     if (text !== this.detail.textContent) this.detail.textContent = text;
@@ -815,7 +829,7 @@ export class WorldMap {
   _onDown(e) {
     this._inspect();
     e.stopPropagation();
-    if (e.button === 2) { this.setWaypoint(null); return; }
+    if (e.button === 2) { this.cancelWaypoint(); return; }
     if (e.button !== 0 || this._dragging) return;
     this._dragId = e.pointerId;
     e.preventDefault();
@@ -823,6 +837,7 @@ export class WorldMap {
     this._pxPerCss = this.cv.width / Math.max(1, r.width);
     this._dragX = e.clientX; this._dragY = e.clientY;
     this._dragMoved = 0;
+    this._tapSlop = (e.pointerType === 'touch' ? 9 : 5) * this._pxPerCss;
     this._dragging = true;
     this.cv.setPointerCapture?.(e.pointerId);
     this.cv.classList.add('atc-drag');
@@ -834,8 +849,11 @@ export class WorldMap {
     if (!k) return;
     const dx = (e.clientX - this._dragX) * this._pxPerCss;
     const dy = (e.clientY - this._dragY) * this._pxPerCss;
+    // Keep the original anchor until a real pan starts. Finger jitter must
+    // neither drift the view nor accumulate into a cancelled tap.
+    this._dragMoved = Math.max(this._dragMoved,Math.hypot(dx,dy));
+    if (this._dragMoved <= this._tapSlop) return;
     this._dragX = e.clientX; this._dragY = e.clientY;
-    this._dragMoved += Math.abs(dx) + Math.abs(dy);
     // grab-and-drag: the world under the cursor must follow it, so the centre
     // moves the OPPOSITE way, converted from canvas px back to metres.
     this.cx -= dx / k;
@@ -849,11 +867,12 @@ export class WorldMap {
     const moved = this._dragMoved;
     this._endDrag();
     e.stopPropagation();
-    if (moved > 5 * this._dpr) return;         // that was a pan, not a click
+    if (moved > this._tapSlop) return;
     const k = this.k0 * this.zoom;
     if (!k) return;
     const sx = this._evX(e), sy = this._evY(e);
     if (sx < 0 || sx > this.cv.width || sy < 0 || sy > this.cv.height) return;
+    if (this._waypointHit(sx,sy,e.pointerType === 'touch')) return this.cancelWaypoint();
     const hit = this._peerHit(sx, sy);
     this._inspect(e);
     if (!hit && hallHit(this,sx,sy) &&
@@ -868,9 +887,7 @@ export class WorldMap {
       return;
     }
     if (this.waypoint && (!hit || hit.uid === this.followUid)) {
-      this.setWaypoint(null);
-      this._inspect();
-      return;
+      return this.cancelWaypoint();
     }
     if (hit) {
       this.followUid = hit.uid;
@@ -1564,9 +1581,9 @@ export class WorldMap {
       boxes[4*n+2] = x+14*dpr; boxes[4*n+3] = y+14*dpr;
       n++;
     }
-    if (this.waypoint && !this.followUid && this.nav) {
-      boxes[4*n] = W-205*dpr; boxes[4*n+1] = 0;
-      boxes[4*n+2] = W; boxes[4*n+3] = 50*dpr;
+    if (this.waypoint) {
+      boxes[4*n] = W-(!this.followUid && this.nav ? 297 : 100)*dpr; boxes[4*n+1] = 0;
+      boxes[4*n+2] = W; boxes[4*n+3] = 54*dpr;
       n++;
     }
     // At street scale let the actual shop win over a neighbourhood's
@@ -1900,22 +1917,8 @@ export class WorldMap {
     if (wp) {
       const sx = W / 2 + (wp.x - this.cx) * k, sy = H / 2 + (wp.z - this.cz) * k;
       if (sx > -30 && sx < W + 30 && sy > -30 && sy < H + 30) {
-        const a = 6 * dpr;
-        g.beginPath();
-        g.moveTo(sx, sy);
-        g.lineTo(sx - a, sy - a * 1.5);
-        g.lineTo(sx, sy - a * 2.6);
-        g.lineTo(sx + a, sy - a * 1.5);
-        g.closePath();
-        g.fillStyle = WP_COLOR;
-        g.fill();
         g.lineWidth = 1.6 * dpr;
-        g.strokeStyle = 'rgba(20,16,4,0.9)';
-        g.stroke();
-        g.beginPath();
-        g.arc(sx, sy - a * 1.55, a * 0.32, 0, TAU);
-        g.fillStyle = 'rgba(20,16,4,0.9)';
-        g.fill();
+        drawWaypointPin(g, sx, sy, PIN_RADIUS * dpr);
       }
     }
 

@@ -3,17 +3,18 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { makeSite, inRing } from '../js/stores/site.js';
 import { chainById } from '../js/stores/chains.js';
-import { showLayout, SHOW_CARS, displayOrder } from '../js/stores/showlayout.js';
+import { showLayout, SHOW_CARS } from '../js/stores/showlayout.js';
 import { showBays, showPlaces } from '../js/stores/showplaces.js';
 import { PRICE } from '../js/prices.js';
 import { GrassMask } from '../js/grassmask.js';
 import { chunkKey } from '../js/geo.js';
 register(new URL('./three-alias.mjs',import.meta.url));
-const { displayModel } = await import('../js/stores/showdisplay.js');
+const { changeFloor, nearbyDisplay } = await import('../js/stores/showdisplay.js');
 const { ShowShop, resetShowrooms } = await import('../js/stores/showroom.js');
 const { forecourt } = await import('../js/stores/showlot.js');
 const { terraceCollision, terraceSite } = await import('../js/stores/showterrace.js');
 const { ShowSales } = await import('../js/stores/showsales.js');
+const { StoreWorld } = await import('../js/stores/world.js');
 const { FITTINGS } = await import('../js/stores/fixgeo.js');
 const { ceilAt } = await import('../js/stores/shellfx.js');
 const { trackDisplays } = await import('../js/stores/showlight.js');
@@ -34,7 +35,7 @@ test('showroom bays fit every car, furniture and cards even on raised, shallow f
     assert.equal(stands.length, points.length);
     assert.equal(stands.length,new Set(stands.map(s=>s.kind)).size);
     assert.equal(fixtures.filter(f=>f.t.startsWith('lounge')).length,1);
-    if(w===50) assert.equal(stands.length,models.length-2);
+    if(w===50) assert.equal(stands.length,models.length);
     for(const f of fixtures) {
       const g=FITTINGS[f.t]().build();
       g.computeBoundingBox();
@@ -79,58 +80,116 @@ function showroom(w=50,d=46) {
   return {host,place,shop,rec,cards,cars};
 }
 
-test('display action exchanges models between yard and floor without buying, duplicating or losing cars',()=>{
-  const {host,place,shop,rec,cards,cars}=showroom();
-  const lot=forecourt(host,place);
-  assert.equal(lot.shop.cars.length,2);
-  assert.equal(cars.parked.length,models.length);
-  for(const kind of models) {
-    const c=displayModel(host,place,lot.shop,kind,0x457312,32);
-    assert.equal(c.kind,kind);
-    assert.equal(c.color,0x457312);
-    assert.equal(c.look,32);
-    assert.ok(c.unlocked && !c.owned && !c._show.gone);
-    assert.equal(c._show.o,rec.f.o);
-    assert.ok(cards.some(st=>st.name===PRICE.showroom[kind].name));
+test('large rooms display all models in the hall with spacing adapted to both dimensions',()=>{
+  for (const [w,d] of [[50,46],[90,30],[38,125],[65,75]]) {
+    const {host,place,shop,rec,cars}=showroom(w,d);
+    const lot=forecourt(host,place);
+    assert.equal(lot.shop.cars.length,0);
     assert.deepEqual(cars.parked.map(c=>c.kind).sort(),[...models].sort());
-    for(const e of shop.cars) assert.equal(rec.full.layout.stands[e.st.slot].kind,e.car.kind);
+    assert.equal(shop.floors,1);
+    assert.equal(changeFloor(host,shop),false);
+    const {room,stands}=shop.layout;
+    for (const [axis,length] of [['a',room.D],['b',room.W]]) {
+      const centres=stands.map(st=>st[axis]);
+      assert.ok(Math.max(...centres)-Math.min(...centres) > length*.54,axis+' left empty');
+    }
+    rec.fx={mats:{floorMat:{userData:{contacts:[new Vector4()]}}}};
+    trackDisplays(rec,shop.cars);
+    const contacts=rec.fx.mats.floorMat.userData.contacts;
+    assert.equal(contacts.length,shop.cars.length);
+    assert.ok(contacts.every(c=>Math.hypot(c.x,c.y)<Math.max(w,d)));
+    lot.dispose();shop.dispose();
+    assert.equal(cars.parked.length,0);
   }
-  rec.fx={mats:{floorMat:{userData:{contacts:[new Vector4()]}}}};
-  trackDisplays(rec,shop.cars);
-  const contacts=rec.fx.mats.floorMat.userData.contacts;
-  assert.equal(contacts.length,shop.cars.length);
-  assert.ok(contacts.every(c=>Math.hypot(c.x,c.y)<100));
-  lot.dispose();shop.dispose();
-  assert.equal(cars.parked.length,0);
 });
 
-test('one-bay stand refuses an occupied model, a bystander, a peer, cargo and anything outside the catalogue',()=>{
-  const {host,place,shop,cars}=showroom(11,8);
-  assert.equal(shop.cars.length,1);
-  const e=shop.cars[0], c=e.car;
-  const change=(kind='fabia')=>displayModel(host,place,null,kind,0xff0000,0);
-  for(const kind of ['truck','semi','ranger','bus','trolleybus','train','van','constructor']) assert.equal(change(kind),undefined);
-  for(const key of ['owned','damage','speed']) {
-    c[key]=1;assert.equal(change(),undefined);c[key]=0;
+test('each physical placard and door identifies one model, never a distant or absent car',()=>{
+  const {host,place,shop,rec}=showroom();
+  const sales=new ShowSales(host,{}, {},()=>true);
+  sales.near=[place];
+  host.player.y=rec.base+rec.site.floor;
+  for (const e of shop.cars) {
+    const {st,car}=e;
+    const p=shop.layout.points.find(p=>p.slot===st.slot);
+    host.player.pos=p;
+    assert.equal(sales.target()?.entry,e);
+    assert.ok(sales.target().spec);
+    assert.equal(sales.current(),place);
+    assert.equal(sales.open({}),false);
+    host.player.pos={x:car.x-1.6*Math.cos(car.heading),z:car.z+1.6*Math.sin(car.heading)};
+    assert.equal(nearbyDisplay(shop,host.player.pos)?.entry,e);
+    host.player.y+=4;
+    assert.equal(sales.current(),null);
+    host.player.y-=4;
+    host.player.inCar=car;
+    assert.equal(sales.current(),null);
+    host.player.inCar=null;
+    car._show.gone=true;
+    assert.equal(sales.current(),null);
+    car._show.gone=false;
   }
-  cars.riding=()=>c;
-  assert.equal(change(),undefined);
-  cars.riding=()=>null;
-  host.hasCargo=()=>true;
-  assert.equal(change(),undefined);
-  host.hasCargo=()=>false;
-  host.world.stores.peers.set('peer',{x:c.x,z:c.z});
-  assert.equal(change(),undefined);
-  host.world.stores.peers.clear();
-  host.player.pos={x:c.x+1,z:c.z};
-  assert.equal(change(),undefined);
-  assert.deepEqual(cars.parked,[c]);
-  host.player.pos={x:c.x+3,z:c.z};
-  assert.equal(change().kind,'fabia');
+  host.player.pos=rec.site.door;
+  assert.equal(sales.current(),null);
+  assert.equal(sales.open(),false);
   shop.dispose();
 });
 
-test('every mapped marker opens the same unrestricted passenger catalogue on foot',()=>{
+test('small branches expose all models on foot, with matching cards and no replacement of occupied cars',()=>{
+  for (const [w,d] of [[11,8],[21,11],[21,20]]) {
+    const {host,place,shop,rec,cars,cards}=showroom(w,d);
+    const sales=new ShowSales(host,{}, {},()=>true);
+    sales.near=[place];
+    const {room,staff}=shop.layout;
+    const [x,z]=room.at(staff[0].a-1.96,staff[0].b);
+    host.player.pos={x,z};
+    host.player.y=rec.base+rec.site.floor;
+    assert.ok(sales.target()?.desk);
+    assert.equal(sales.current(),null);
+    assert.ok(shop.floors>1);
+    const c=shop.cars[0].car;
+    for (const key of ['owned','damage','speed']) {
+      c[key]=1;assert.equal(changeFloor(host,shop),false);c[key]=0;
+    }
+    cars.riding=()=>c;
+    assert.equal(changeFloor(host,shop),false);
+    cars.riding=()=>null;
+    host.hasCargo=()=>true;
+    assert.equal(changeFloor(host,shop),false);
+    host.hasCargo=()=>false;
+    host.world.stores.peers.set('peer',{x:c.x,z:c.z});
+    assert.equal(changeFloor(host,shop),false);
+    host.world.stores.peers.clear();
+    host.traffic={people:[{x:c.x,z:c.z}]};
+    assert.equal(changeFloor(host,shop),false);
+    host.traffic.people=[];
+    host.player.pos={x:c.x,z:c.z};
+    assert.equal(changeFloor(host,shop),false);
+    assert.equal(cards.length,0);
+    host.player.pos={x,z};
+    const seen=new Set(), first=cars.parked.map(c=>c.kind);
+    for(let i=0;i<shop.floors;i++) {
+      assert.equal(shop.floor,i);
+      assert.equal(new Set(cars.parked.map(c=>c.kind)).size,first.length);
+      for(const {car,st} of shop.cars) {
+        seen.add(car.kind);
+        assert.equal(shop.layout.stands[st.slot].kind,car.kind);
+        const point=shop.layout.points.find(p=>p.slot===st.slot);
+        assert.equal(shop.specName(point.x,point.z),PRICE.showroom[car.kind].name);
+        assert.equal(car._show.o,rec.f.o);
+      }
+      // E (the touch action) and B both work from the same reception point.
+      const world={panel:{isOpen:false},sales};
+      assert.equal(i%2 ? sales.open() : StoreWorld.prototype.use.call(world,{onFoot:true}),true);
+    }
+    assert.equal(shop.floor,0);
+    assert.deepEqual(cars.parked.map(c=>c.kind),first);
+    assert.equal(cards.length,shop.floors*first.length);
+    assert.deepEqual([...seen].sort(),[...models].sort());
+    shop.dispose();
+  }
+});
+
+test('markers without physical cars never open a shop',()=>{
   const {host,shop}=showroom();
   host.world.stores.at=()=>null;
   const sales=new ShowSales(host,{}, {},()=>true);
@@ -138,9 +197,8 @@ test('every mapped marker opens the same unrestricted passenger catalogue on foo
     sales.near=[p];
     host.player.pos={x:p.x,z:p.z};
     host.player.y=0;
-    assert.equal(sales.current(),p);
-    const order=displayOrder(p.key??Math.abs(Math.round(p.x*71+p.z*23)));
-    assert.deepEqual(order.sort(),[...models].sort());
+    assert.equal(sales.current(),null);
+    assert.equal(sales.open(),false);
     assert.ok(showBays(p).some(b=>b.sign));
   }
   shop.dispose();
@@ -174,12 +232,15 @@ test('a customer at the marker can change the only car in the four tightest fore
     if (p.front!=null || p.lot.length!==4 || Math.hypot(p.lot[1],p.lot[2])>=33) continue;
     host.player.pos={x:p.x,z:p.z};
     const lot=forecourt(host,p);
-    for (const kind of models) {
-      assert.equal(displayModel(host,p,lot.shop,kind,0x444444,0)?.kind,kind);
+    const seen=new Set();
+    for (let i=0;i<models.length;i++) {
+      assert.equal(changeFloor(host,lot.shop),true);
       assert.equal(lot.shop.cars.length,1);
+      seen.add(lot.shop.cars[0].car.kind);
     }
+    assert.deepEqual([...seen].sort(),[...models].sort());
     host.player.pos=lot.bays[0];
-    assert.equal(displayModel(host,p,lot.shop,'tesla',0xffffff,0),undefined);
+    assert.equal(changeFloor(host,lot.shop),false);
     lot.dispose();
     checked++;
   }

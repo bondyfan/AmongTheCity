@@ -11,22 +11,39 @@ export const inBounds = (x,z) => atSite(x,z,2);
 // Surveyed junction with the seven-metre-wide through road north of the gate.
 export const junction = x => -429.885 - (x-GATE)*10.6/26;
 export const exitLane = (x,z) => z < -244 && Math.abs(x-GATE)<7 && z>=junction(x);
-export const clearForCircuit = (x,z) => atSite(x,z,3) ||
-  (Math.abs(x-SITE.x-GATE)<13 && z-SITE.z< -310 && z-SITE.z> -435);
+// Keep the road, run-off and buildings clear. Infield trees still belong
+// to the same chunks as the trees on the other side of the through road.
+let footprint;
+const near={};
+export function clearForCircuit(x,z,pad=4) {
+  const a=x-SITE.x,b=z-SITE.z;
+  if(Math.abs(a-GATE)<7+pad && b< -232 && b>junction(a)-pad)return true;
+  if(!atSite(x,z,pad))return false;
+  if(a>-292-pad && a<126+pad && b> -235-pad && b< -193+pad ||
+    Math.abs(a+117)<71+pad && Math.abs(b+276)<11+pad ||
+    Math.abs(a+39)<42.5+pad && Math.abs(b-288)<11+pad)return true;
+  (footprint??=makeCourse()).project(a,b,near);
+  const curb=Math.abs(near.turn)>.003;
+  const edge=curb ? near.turn*near.side<0 ? 12 : 3 : 1;
+  return near.distance<=WIDTH+edge+pad;
+}
+export function approachExit(x,z) {
+  return Math.abs(x-SITE.x)>LIMIT.x-24 || Math.abs(z-SITE.z)>LIMIT.z-24 ||
+    z-SITE.z< -255 && Math.abs(x-SITE.x-GATE)<12;
+}
 const sq = n => n*n;
 const clamp = t => Math.max(0,Math.min(1,t));
 function ease(t) { t=clamp(t); return t*t*(3-2*t); }
 
-// Rising east ridge, shallow hollow by the Esses and a nearly flat pit lane.
-// Fade the landscaped verge back into the surveyed field beyond the fence.
-export function grade(x,z,terrain) {
-  const pit = ease((z+194)/180);
-  const rise = ease((x-10)/460);
-  const y = 193.4 + rise*8.6 + pit*(2.5*Math.sin(.014*x+.007*z)-.8) +
-    2.3*ease((-x-220)/155) + 2.1*ease((z-60)/170);
-  const fade = Math.max(ease((Math.abs(x)-468)/57),ease((Math.abs(z)-296)/60),
-    ease((-z-253)/145)*ease((32-Math.abs(x-GATE))/23));
-  return terrain && fade ? y + fade*(terrain.heightAt(SITE.x+x,SITE.z+z)+.035-y) : y;
+// Earthworks shared by the survey reader and the chunk workers. Blend
+// back to the untouched field before the motorway and the northern road.
+export function grade(x,z,ground=187) {
+  const pit=ease((z+194)/180), rise=ease((x-10)/460);
+  const y=187.2+rise*8.6+pit*(2.5*Math.sin(.014*x+.007*z)-1.6)+
+    2.3*ease((-x-220)/155)-.8*ease((z-60)/170);
+  const fade=Math.max(ease((Math.abs(x)-463)/54),ease((Math.abs(z)-296)/60),
+    ease((-z-253)/145)*ease((38-Math.abs(x-GATE))/27));
+  return y+fade*(ground-y);
 }
 
 // Cubic control points chosen for tangent continuity. A long first braking zone,

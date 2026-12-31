@@ -28,6 +28,7 @@ import { extendEdge, fetchGrid, pruneGrids } from './mapgrid.js';
 import { STAMPS, STAMP_REGIONS, regionHeight } from './terrainstamps.js';
 import { riverbedInto } from './riverbed.js';
 import { dataUrl, region } from './regions.js';
+import { SITE as circuit, atSite, grade as circuitGrade } from './test-drive/course.js';
 import { summit } from './kuneticka/terrain.js';
 import { hobbyHighPoint } from './stores/hobby/ground.js';
 
@@ -153,6 +154,7 @@ export class Terrain {
     const h = this._gridAt(x, z);
     // (one compare per city for the whole world outside the stamps' boxes)
     if (!this.stamps) return h;
+    if (atSite(x,z,40) && region().czech) return circuitGrade(x-circuit.x,z-circuit.z,h);
     for (let i = 0; i < REGION_N; i++) {
       const b = REGIONS[i].box;
       if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue;
@@ -164,6 +166,10 @@ export class Terrain {
   /** How far the stamps move the ground at (x, z): negative where they dig. 0 almost everywhere. */
   stampDelta(x, z) {
     if (!this.stamps) return 0;
+    if (atSite(x,z,40) && region().czech) {
+      const h = this._gridAt(x,z);
+      return circuitGrade(x-circuit.x,z-circuit.z,h) - h;
+    }
     for (let i = 0; i < REGION_N; i++) {
       const b = REGIONS[i].box;
       if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue;

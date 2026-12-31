@@ -203,14 +203,26 @@ export function enterRegion(id, spawn, carry = {}, env = globalThis) {
   if (!pose) throw new Error('unknown spawn ' + spawn + ' in region ' + id);
   let live = null;
   try { live = _carryHook ? _carryHook() : null; } catch (e) { console.warn('[regions] carry hook failed', e); }
+  if (carry.testDrive) {
+    if (!live?.choice || !env.sessionStorage) throw Error('Nelze předat zkušební jízdu.');
+    // A separate region has its own wallet and fleet. The return checkpoint
+    // restores those unsaved changes without writing across profile slots.
+    if (carry.testDrive.returning || region().separateSave) live = { choice:live.choice, name:live.name };
+  }
   const handover = {
     v: 1, from: regionId(), to: id, spawn: typeof spawn === 'string' ? spawn : null,
     pose, carry: live ? { ...carry, live } : carry, t: Date.now(),
   };
-  try { env.sessionStorage?.setItem(ARRIVAL_KEY, JSON.stringify(handover)); } catch { /* private mode */ }
+  try {
+    const text = JSON.stringify(handover);
+    env.sessionStorage?.setItem(ARRIVAL_KEY, text);
+    if (carry.testDrive && env.sessionStorage.getItem(ARRIVAL_KEY)!==text) throw Error('Přesun se neuložil.');
+  } catch (error) {
+    if (carry.testDrive) throw error;
+  }
   if (env.location) {
     // A repro coordinate belongs to the old frame, even on a later refresh.
-    env.location.assign(regionHref(id, env.location.href, !!carry.devPlace || !!carry.flight));
+    env.location.assign(regionHref(id, env.location.href, !!carry.devPlace || !!carry.flight || !!carry.testDrive));
   }
   return handover;
 }

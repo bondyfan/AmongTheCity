@@ -21,6 +21,7 @@
 // flag because the same raster then carries the difference between a mown verge
 // and an unmown meadow, which is most of what stops a field looking like a lawn.
 
+import { atSite, clearForCircuit } from './test-drive/course.js';
 import { clearHallPlants } from './anti-strike/hall-site.js';
 import { dealerSites, showBays } from './stores/showplaces.js';
 import { stampPolygon } from './polygon-grid.js';
@@ -430,6 +431,16 @@ export class GrassMask {
             if (this.yards) (m.yard ??= new Uint8Array(N*N))[j*N+i]=2;
             else m[j*N+i]=0;
           }
+        }
+      }
+    }
+    if (czech && atSite(x0+CHUNK/2,z0+CHUNK/2,CHUNK/2+120)) {
+      for (let j=0;j<N;j++) {
+        if (j%8===0) yield;
+        for (let i=0;i<N;i++) {
+          const x=x0+(i+.5)*RES,z=z0+(j+.5)*RES;
+          if (clearForCircuit(x,z,.85)) m[j*N+i]=0;
+          else if (atSite(x,z) && m[j*N+i]) m[j*N+i]=MOWN;
         }
       }
     }

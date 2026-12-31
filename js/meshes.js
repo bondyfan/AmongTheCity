@@ -2,6 +2,7 @@ import { courtPlanting, gardenPlanting, lawnWear } from './pardubice-court.js';
 import { markFruit, plantOrchards } from './orchards/plant.js';
 import { atPlatforms, gradeStationYard, stationSleeper } from './pardubice-railway.js';
 import { dealerBayAt, dealerSites } from './stores/showplaces.js';
+import { circuitTrees } from './test-drive/planting.js';
 import { atSite as nearCircuit, clearForCircuit } from './test-drive/course.js';
 import { balconyEdges, homeRun, sectionOf, withRun } from './households.js';
 import { veranda } from './mahe/veranda.js';
@@ -6028,7 +6029,12 @@ function lampSpots(cell, key, x0, z0, x1, z1, terrain, city, raw = false) {
   // around the old town and Palackého, base under the asphalt).
   // (And the pad may be a neighbouring cell's: see lampGround.)
   const { roads: near, pads } = lampGround(city, cell, key, raw);
-  const onPad = (x, z) => { const j = inPads(pads, x, z); return !!j && cornerLift(j, x, z) < 0; };
+  const onPad = (x, z) => {
+    // The test track entrance joins a surveyed road between two nodes.
+    if (CZECH_YARD && clearForCircuit(x,z,.85)) return true;
+    const j = inPads(pads, x, z);
+    return !!j && cornerLift(j, x, z) < 0;
+  };
   // A COLUMN DOES NOT STAND IN A TRAM'S TRACK. A carriageway is tested above
   // and a track is not one: where the kerb offset of a street, or a surveyed
   // node, fell on the rails in its middle (Seifertova, Sokolovská, nábřeží
@@ -6938,6 +6944,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       trees.push(mappedTree(t));
     if (innerGarden) gardenPlanting(trees);
     if (innerGarden && cell.green.some(f=>f._courtLawn)) courtPlanting(trees);
+    if (CZECH_YARD) circuitTrees(trees,x0,z0,x1,z1);
     if (CZECH_YARD) hotelTrees(trees,x0,z0,x1,z1);
     if (CZECH_YARD) groves(trees,x0,z0,x1,z1,forestSeed,rnd);
     const mapped = trees.length;

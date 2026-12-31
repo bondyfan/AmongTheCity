@@ -179,6 +179,7 @@ export function forecourt(h,p) {
   const mesh=bays.length ? paint(bays,world,p,pads,terrace) : null;
   if (mesh) h.scene.add(mesh);
   const shop = new DisplayCars(stands,world.stores.d);
+  if (p.front==null) shop.setStock(kinds.reverse());
   // The wheel contact spans exactly the asphalt strips in the mesh.
   function deck(x,z) {
     if (Math.abs(x-p.x)>51 || Math.abs(z-p.z)>51) return null;

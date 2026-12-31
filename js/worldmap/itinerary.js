@@ -38,9 +38,17 @@ export function mountRoute(m) {
   button.hidden = true;
   button.title = 'Zobrazit cestu od aktuální polohy až k cíli';
   button.onclick = () => fitRoute(m);
-  m.body.append(button);
+  const cancel = document.createElement('button');
+  cancel.className = 'atc-map-cancel';
+  cancel.hidden = true;
+  cancel.title = 'Zrušit cíl';
+  cancel.textContent = 'Zrušit cíl';
+  cancel.onclick = () => m.cancelWaypoint();
+  m.body.append(button,cancel);
   let distance, status;
   return () => {
+    const hideCancel = !m.waypoint;
+    if (cancel.hidden !== hideCancel) cancel.hidden = hideCancel;
     const next = routeStatus(m.nav,m.followUid ? null : m.waypoint);
     const d = next === 'Celá trasa' ? Math.round(m.nav.remainingM ?? -1) : -1;
     if (status === next && distance === d) return;

@@ -422,7 +422,7 @@ export function searchId() { return _searchId; }
 export function victims() { return _victims; }
 
 // The dealer's tracker reports the car without inventing witnesses or injuries.
-// In a world with police switched off, recall the car and briefly show the
+// In a world with police switched off, briefly show the
 // alert. Do not retain it in a checkpoint or turn on police in that world.
 export function testDriveTheft() {
   _testTheft = true;

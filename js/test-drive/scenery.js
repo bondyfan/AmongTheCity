@@ -1,46 +1,14 @@
-import { Batch, signs, random, WHITE, RED, BLUE, NAVY, MINT } from './mesh.js';
-import { FINISH, GATE, LIMIT } from './course.js';
+import { Batch, signs, WHITE, RED, BLUE, NAVY, MINT } from './mesh.js';
+import { GATE } from './course.js';
 import { roof, stand, tower } from './site.js';
 
 const steel=0x9caab5, concrete=0xa3a5a7;
 const accents=[RED,BLUE,WHITE,BLUE];
 
-// Broken lines of Lombardy poplars shelter the two straights. Keep gaps
-// between groups for views of the fields and the approach from the north.
-function shelterbelt(batch,y) {
-  const rand=random(134);
-  const leaves=[0x4c782f,0x598238,0x3f672d,0x537033,0x628642];
-  const tree=(x,z)=>{
-    const b=y(x,z)-.7,h=8+rand()*11,r=1.6+rand()*2.2;
-    batch.box(x,b+h*.23,z,.51,h*.5,.51,0x624b3c);
-    const lean=rand()*1.8-1;
-    const profile=[[.21,.34],[.39,1],[.71,.73],[1,.06]];
-    const col=leaves[Math.floor(rand()*leaves.length)];
-    function ring(i) {
-      const angle=Math.PI*i/3;
-      return profile.map(([a,rad])=>[x+Math.cos(angle)*r*rad+lean*a,b+h*a,z+Math.sin(angle)*r*rad]);
-    }
-    let prev=ring(0);
-    for(let i=1;i<=6;i++) {
-      const next=ring(i);
-      for(let j=0;j<3;j++)batch.quad(prev[j],prev[j+1],next[j+1],next[j],col);
-      prev=next;
-    }
-  };
-  for(const sign of [-1,1]) {
-    for(let z=-313;z<313;z+=7+rand()*3)if(rand()>.15)tree(sign*(498+rand()*12),z);
-    for(let x=-482;x<482;x+=7+rand()*3) {
-      if(sign<0 && Math.abs(x-GATE)<34 || rand()<.19)continue;
-      tree(x,sign*(328+rand()*14));
-    }
-  }
-}
-
 export function scenery(group,plan) {
   const {height:y,course}=plan;
   const props=new Batch(),lit=new Batch(null,false),boards=signs(),sign=boards.put;
   const box=props.box.bind(props),lamp=lit.box.bind(lit);
-  const rand=random();
   function pits({x,z,w,d}) {
     const b=y(x,z);
     box(x,b+2,z,w,5.5,d,NAVY);
@@ -82,10 +50,7 @@ export function scenery(group,plan) {
         if(n%7===0)continue;
         const col=accents[(Math.floor(n/7)+Math.floor(i/4))%4];
         box(px,base+1.4+i*.68,z0,2.85,.85,1.1,col);
-        if(rand()<.6) {
-          box(px+.55,base+2+i*.68,z0+.35*side,.55,.69,.45,[0x192139,0xe68c34,0x58668f,0x523331][n%4]);
-          box(px+.55,base+2.5+i*.68,z0+.35*side,.35,.36,.33,0xbf9375);
-        }
+        box(px,base+1.93+i*.68,z0-.46*side,2.85,.56,.14,col);
       }
     }
     for(let xx=-w/2+1;xx<w/2;xx+=11) {
@@ -134,13 +99,8 @@ export function scenery(group,plan) {
   bridge(course.length*2/3,6);
   frame(-222,-229.5,220,1,0,true);
   frame(-212.5,-255,205,1,0,true);
-  for(const z of [-230.01,-254.49])for(let i=0;i<14;i++)sign(i%3,-205+i*14,193.55,z,13.8,.9,0,z<-245?1:-1);
-  frame(-LIMIT.x,LIMIT.z,LIMIT.x*2,1,0,true);
-  frame(-LIMIT.x,-LIMIT.z,LIMIT.x+GATE-8,1,0,true);
-  frame(GATE+8,-LIMIT.z,LIMIT.x-GATE-8,1,0,true);
+  for(const z of [-230.01,-254.49])for(let i=0;i<14;i++)sign(i%3,-205+i*14,y(-205+i*14,z)+.15,z,13.8,.9,0,z<-245?1:-1);
   for(const side of [-1,1]) {
-    frame(LIMIT.x*side,-LIMIT.z,LIMIT.z*2,0,1,true);
-    frame(GATE+8*side,-LIMIT.z,70,0,1,false);
     box(GATE+side*8,y(GATE,-319)+2.5,-319,1,7,1,RED);
   }
   box(GATE,y(GATE,-319)+6,-319,17,2,1,RED);
@@ -190,7 +150,6 @@ export function scenery(group,plan) {
       for(let i=-2;i<=2;i++)lamp(p.x+i*nz+.28*nx,b+12.5,p.z-i*nx+.28*nz,.74,1.47,.14,0xfff5df,nz,-nx);
     }
   }
-  shelterbelt(props,y);
   props.mount(group,'Brno • boxy a tribuny',true);
   boards.batch.mount(group,'Brno • značení');
   lit.mount(group,'Brno • osvětlení');

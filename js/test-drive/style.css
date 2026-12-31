@@ -48,3 +48,13 @@ body[data-panel-open] .td-hud { visibility:hidden; }
   .td-actions button { min-height:32px; }
   .td-actions kbd { display:none; }
 }
+
+.td-transfer { pointer-events:auto; z-index:10000; }
+.td-transfer .load-country::before,
+.td-transfer .load-country::after { left:var(--td-x); top:var(--td-z); }
+.td-transfer .load-country:not(.td-abroad)::before {
+  content:""; position:absolute; z-index:1; transform:translate(-50%,-50%);
+  width:6%; aspect-ratio:1; border-radius:50%; border:1px solid #fff1d2;
+  background:radial-gradient(circle,#ff924a 11%,#17212c 13% 26%,#fff7df 28% 38%,#822b1390 40%);
+}
+.td-transfer .td-abroad::after { display:none; }

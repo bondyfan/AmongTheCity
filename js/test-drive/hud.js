@@ -1,5 +1,5 @@
 import { el } from '../panel.js';
-import { SITE, GATE, duration } from './course.js';
+import { SITE, GATE, approachExit, duration } from './course.js';
 
 const svgNS='http://www.w3.org/2000/svg';
 function element(tag,attrs) {
@@ -43,7 +43,7 @@ export function driveHud(clock,finish,restart) {
     const s=clock.sample.s ?? 0;
     const turn=course.bends.find(b=>b.s>s) ?? course.bends[0];
     const metres=Math.round(((turn.s-s+course.length)%course.length)/10)*10;
-    const fleeing=z<-255 && Math.abs(x-GATE)<10;
+    const fleeing=approachExit(car.x,car.z);
     const warn=fleeing || clock.back>16 || car.damage>=1 || (!clock.valid && !!clock.lap);
     guide.classList.toggle('warn',warn);
     guide.textContent=fleeing ? 'Výjezd z areálu · 6 hvězd!' :

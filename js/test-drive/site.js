@@ -1,4 +1,5 @@
-import { SITE, LIMIT, GATE, WIDTH, FINISH, grade, exitLane, makeCourse } from './course.js';
+import { LAYER_Y } from '../config.js';
+import { SITE, GATE, WIDTH, FINISH, grade, exitLane, makeCourse, atSite } from './course.js';
 
 export const roof = { x:-126, z:-203, w:152, d:19 };
 export const stand = { x:-117, z:-276, w:142, d:22 };
@@ -6,14 +7,10 @@ export const tower = { x:-29, z:-204, w:15, d:17 };
 
 export function sitePlan(terrain) {
   const course=makeCourse(), walls=[], rails=[], sample={};
-  const height=(x,z)=>grade(x,z,terrain);
+  const height=(x,z)=>(terrain ? terrain.heightAt(SITE.x+x,SITE.z+z) : grade(x,z))+LAYER_Y.road;
   const wall=(x,z,w,d,h=2)=>walls.push({x,z,rx:w/2,rz:d/2,h});
-  wall(0,LIMIT.z,LIMIT.x*2,1);
-  wall((GATE-8-LIMIT.x)/2,-LIMIT.z,LIMIT.x+GATE-8,1);
-  wall((GATE+8+LIMIT.x)/2,-LIMIT.z,LIMIT.x-GATE-8,1);
   for(const side of [-1,1]) {
-    wall(LIMIT.x*side,0,1,LIMIT.z*2);
-    wall(GATE+8*side,-284,1,70);
+    wall(GATE+8*side,-319,1,1,7);
     wall(FINISH.x,-242+side*11,1.3,1.3,8);
   }
   for(const {x,z,w,d} of [roof,stand,tower])wall(x,z,w,d,12);
@@ -27,18 +24,21 @@ export function sitePlan(terrain) {
     }
   }
   function covers(x,z) {
-    return Math.abs(x-SITE.x)<525 && Math.abs(z-SITE.z)<356 ||
-      exitLane(x-SITE.x,z-SITE.z);
+    return atSite(x,z,3) || exitLane(x-SITE.x,z-SITE.z);
   }
   function contact(x,z,track,out) {
     const a=x-SITE.x,b=z-SITE.z;
     course.project(a,b,sample);
     const pit=a>-292 && a<126 && b>=-242 && b<=-192;
     const lane=exitLane(a,b);
-    out.y=height(a,b)+(lane && b< -320 ? .09 : 0);
+    const shoulder=sample.distance-WIDTH;
+    const gravel=shoulder>5 && shoulder<=12 && sample.side*sample.turn<-.003;
+    const runoff=Math.abs(sample.turn)>.003 && shoulder<=(sample.side*sample.turn<0?5:3);
+    const lift=lane || pit || shoulder<=1 ? 0 : gravel ? -.065 : runoff ? -.02 : LAYER_Y.green-LAYER_Y.road;
+    out.y=height(a,b)+lift;
     out.road=sample.distance<=WIDTH+1 || lane || pit;
     if(track) Object.assign(track,{x,z,y:out.y,span:null,station:0,loose:out.road?0:1,
-      gravel:sample.distance<=WIDTH+12 && sample.side*sample.turn<-.003});
+      gravel});
     return out;
   }
   function collide(pos,r,opts) {

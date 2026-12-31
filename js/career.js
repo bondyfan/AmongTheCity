@@ -46,7 +46,7 @@ import * as wanted from './wanted.js';
 import { PRICE, kc } from './prices.js';
 import { automaticTod, setSoloTime } from './worldclock.js';
 import { soloKey, soloStore } from './account-saves.js';
-import { browserStore, blank, SAVE_KEY, makeStore, welcomeState } from './savegame.js';
+import { browserStore, blank, SAVE_KEY, makeStore, welcomeState, sanitize } from './savegame.js';
 import { freeSlot, validFreeId } from './free-slots.js';
 import { characterBag } from './free-bag.js';
 import { welcomeStore, welcomeKey } from './welcome/return.js';
@@ -193,6 +193,11 @@ export function choose(choice) {
     (welcomeOwner ? choice.welcomeOwner === welcomeOwner : choice.freeOwner === freeGuard?.owner);
   if (res.reason !== 'empty' && !restart && !res.state.freeCharacter?.initial) freeIntro = null;
   state = restart ? { ...blank(), freeCharacter:res.state.freeCharacter } : res.state;
+  const trip = arrival()?.carry?.testDrive;
+  if (trip?.returning && trip.origin?.region===regionId() &&
+      trip.checkpoint?.owner===driveOwner() && trip.checkpoint.revision===state.savedAt) {
+    state = sanitize(trip.checkpoint.data);
+  }
   if (freeGuard?.id && !state.freeCharacter && arrival() && choice.freeName)
     state.freeCharacter = { name:choice.freeName, realistic:!relaxed };
   bagStorage = null;
@@ -644,7 +649,11 @@ function apply() {
   // you left beats the last save (the ticket is paid), but it is NOT written,
   // saves stay autosave-only. The flight's landing hour too, alone only.
   const came = arrival();
-  if (came?.carry?.live) applyLive(came.carry.live);
+  // A test drive between independent saves, or back to the original
+  // checkpoint, carries only the player choice. Restoring missing items
+  // would empty the inventory that was just loaded above.
+  const live = came?.carry?.live;
+  if (live && (!came.carry.testDrive || Number.isFinite(live.money))) applyLive(live);
   const landTod = came?.carry?.flight?.tod;
   if (solo && Number.isFinite(landTod)) setSoloTime(((landTod % 1) + 1) % 1);
   if (loadNote === 'corrupt')
@@ -691,6 +700,18 @@ function applyLive(l) {
 }
 
 // ---- saving -------------------------------------------------------------------
+
+function driveOwner() {
+  return regionKey(multiplayerKey() || welcomeOwner || freeGuard?.owner || soloKey(SAVE_KEY));
+}
+
+// Cross-region test drives round-trip the current state in the one-shot
+// handover. Never commit a save or overwrite a later edit from a second tab.
+export function testDriveCheckpoint() {
+  if (!checkpointCurrent()) throw Error('Uložená hra se změnila.');
+  return { owner:driveOwner(), revision:store.peek().state.savedAt,
+    data:{ ...snapshot(), savedAt:Date.now() } };
+}
 
 function snapshot() {
   const car = garage.snapshot();
@@ -864,7 +885,7 @@ function checkpointCurrent() {
 // `held`: a story still running holds the write back. The end of part one
 // passes only partOneRunning() (false by then): part two is not running.
 function write(point, held, changes, quiet = false) {
-  if (memory || !isPoint(point) || !applied || !h || vitals.down() || held) return false;
+  if (memory || !isPoint(point) || !applied || !h || vitals.down() || held || h.game.car?.testDrive==='loan') return false;
   if (!checkpointCurrent()) { tellUnsaved(); return false; }
   // where you stand NOW: a mission's end may have just put you somewhere
   // (part one stands you at Vašek's door), and update() has not seen it yet
@@ -1002,6 +1023,12 @@ function openCar() {
   const p = h.player;
   const car = garage.carAt(p.pos.x, p.pos.z);
   if (car?.story) return;
+  // The street panel reaches farther than a showroom stand. On foot only
+  // the dealer above can offer a display car, including at the entrance.
+  if (!h.game.car && car?._show && !car._show.gone && !car.owned) {
+    toast('Přijď k vystavenému autu nebo jeho cenovce', { icon:'🚗' });
+    return;
+  }
   if (!car && garage.count) { carPanel.showFleet(); return; }
   if (!car) { toast('Postav se k zaparkovanému autu', { icon: '🚗', sub: relaxed ? 'B · převzít nebo opravit auto zdarma' : 'B: koupit auto nebo opravit svoje' }); return; }
   if (h.inspectCar?.(car)) return;

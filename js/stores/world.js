@@ -435,6 +435,7 @@ export class StoreWorld {
   hint() { return this._hint; }
   /** E. True when a store took it. */
   use(env) {
+    if (env.onFoot && !this.panel.isOpen && this.sales?.useControl?.()) return true;
     const rec = this.here;
     if (!rec?.full || this.panel.isOpen) return false;
     if (!env.onFoot && !rec.full.shop.driveHint) return false;

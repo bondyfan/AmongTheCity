@@ -152,6 +152,24 @@ export function drawPeers(g, T, R, peers, px, pz, a, font, waypoint = null, dpr 
   g.restore();
 }
 
+// Share the round pin between both maps. Story objectives use diamonds and
+// remain visible after the player cancels navigation.
+export function drawWaypointPin(g, x, y, r) {
+  const cy = y - r * 1.6;
+  g.beginPath();
+  g.moveTo(x, y);
+  g.arc(x, cy, r, TAU * .395, TAU * 1.105);
+  g.closePath();
+  g.fillStyle = WP_COLOR;
+  g.strokeStyle = 'rgba(38,30,4,0.9)';
+  g.fill();
+  g.stroke();
+  g.beginPath();
+  g.arc(x, cy, r * .4, 0, TAU);
+  g.fillStyle = 'rgba(38,30,4,0.9)';
+  g.fill();
+}
+
 /** Keep the bearing visible as the destination enters the disc. */
 export function drawWaypoint(g, T, R, wp, px, pz, a) {
   toDisc(T, wp.x - px, wp.z - pz, _o);
@@ -162,21 +180,7 @@ export function drawWaypoint(g, T, R, wp, px, pz, a) {
   const north = d > 0 && (_o.x * T.s - _o.y * T.c) > d * .97;
   const rim = R - a * (north ? 2.65 : 1.05);
   if (d < rim - a * 1.2) {
-    const s = a * 0.72, x = T.cx + _o.x, y = T.cy + _o.y;
-    g.beginPath();
-    g.moveTo(x, y - s);
-    g.lineTo(x + s * 0.72, y);
-    g.lineTo(x, y + s);
-    g.lineTo(x - s * 0.72, y);
-    g.closePath();
-    g.fillStyle = WP_COLOR;
-    g.strokeStyle = 'rgba(38,30,4,0.9)';
-    g.fill();
-    g.stroke();
-    g.beginPath();
-    g.arc(x, y, Math.max(1, s * 0.26), 0, TAU);
-    g.fillStyle = 'rgba(38,30,4,0.9)';
-    g.fill();
+    drawWaypointPin(g, T.cx + _o.x, T.cy + _o.y + a * .72, a * .55);
   }
   if (d > 0) {
     rimChevron(g, T, _o.x, _o.y, rim, a * 0.95, WP_COLOR, 'rgba(38,30,4,0.9)');

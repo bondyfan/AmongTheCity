@@ -83,7 +83,7 @@ export const headingOf = (dx, dz) => Math.atan2(-dx, -dz);
  */
 export function showLayout(site) {
   const room = roomOf(site), { bd } = room;
-  const plan = planGallery(room,site.chain.show.slots,kinds.length);
+  const plan = planGallery(room,kinds.length);
   const out = headingOf(site.nx,site.nz);
   const order = displayOrder(site.key);
   const place = ({a,b,...rest}) => {

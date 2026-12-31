@@ -221,6 +221,7 @@ import { surfaceLift } from './roadpose.js';
 import { setDriver } from './cardoor.js';
 import { PatrolRecognition, PASS_RANGE, VEHICLE_RANGE, PURSUIT_RANGE, roadView, clearFootprints } from './patrol-recognition.js';
 import { PatrolSearch } from './patrol-search.js';
+import { roomRules } from './premium/rooms/environment.js';
 import { crewPresent, crewWatching, onFoot as officerOnFoot } from './police-presence.js';
 
 // ---- how many, and when --------------------------------------------------
@@ -496,7 +497,7 @@ export class Police {
 
     // How many cars this heat level is worth, and how they behave: the tier.
     const down = !!this.vitals?.down?.();
-    const stars = down ? 0 : this._stars();
+    const stars = down || roomRules?.police === false ? 0 : this._stars();
     const tier = tierFor(stars);
     this.tier = tier;
     const want = tier ? tier.units : 0;
@@ -518,8 +519,10 @@ export class Police {
     recognition.scan(this);
     this._sight(px, pz);
     const groundSight = this.sees;
+    // The dealer reports coordinates, never a line of sight for aiming.
+    const tracked = stars === 6 && pcar?.testDrive === 'stolen';
     if (want && recognition.newSearch) this.search.reset();
-    if (want && (recognition.newSearch || groundSight)) this._observe(P);
+    if (want && (recognition.newSearch || groundSight || tracked)) this._observe(P);
     const lead = groundSight && pcar ? Math.min(LEAD_MAX, P.speed * LEAD_T) : 0;
     const tx = lead ? px + P.fx*lead : this._lastX;
     const tz = lead ? pz + P.fz*lead : this._lastZ;
@@ -566,6 +569,7 @@ export class Police {
     cc.lying = !!ctx.lying;        // thrown to the ground: he is not going anywhere
     cc.detained = !!ctx.detained;
     cc.seen = groundSight;
+    cc.tracked = tracked;
     cc.fix = this.search.fix;
     if (tier && recognition.newSearch) {
       if (this.orders.order || this.orders.driver) this.orders.reset();
@@ -588,7 +592,7 @@ export class Police {
       // second leads you twice as far, the third and later aim well AHEAD and
       // to one side, so the greedy router brings them in from in front.
       let ax = tx, az = tz;
-      u.search = this.search.route(u,groundSight);
+      u.search = this.search.route(u,groundSight || tracked);
       if (u.release && u.edge) {
         ax = u.edge.b.x+100*u.edge.ldx; az = u.edge.b.z+100*u.edge.ldz;
       } else if (u.search) {

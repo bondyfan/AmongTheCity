@@ -15,8 +15,9 @@ import { venueActor } from '../npc-impact.js';
 // once (showlayout.js watchDisplay, called by js/stores/world.js every frame).
 
 import { relaxed } from '../playrules.js';
+import { MOBILE } from '../mobile.js';
 import { registerInterior } from './world.js';
-import { showLayout, SHOW_CARS } from './showlayout.js';
+import { showLayout, SHOW_CARS, displayOrder } from './showlayout.js';
 import { isOpen } from './chains.js';
 import { hashK } from './site.js';
 import { FINISH, packLook } from '../carlook.js';
@@ -41,6 +42,12 @@ export class DisplayCars {
     this.d = d;
     this.cars = [];
     for (const st of stands) this._park(st,st.outline ?? outline);
+  }
+
+  setStock(stock) {
+    this.stock=stock;
+    this.floor=0;
+    this.floors=this.cars.length ? Math.ceil(stock.length/this.cars.length) : 0;
   }
 
   /** Stand a display car on its stand, unless it was taken earlier this session. */
@@ -111,6 +118,7 @@ export class DisplayCars {
 export class ShowShop extends DisplayCars {
   constructor(rec,layout,d) {
     super(layout.stands,d,rec.f.o);
+    this.setStock(displayOrder(rec.site.key));
     this.rec=rec;
     this.layout=layout;
     this.driveHint=true;
@@ -134,7 +142,8 @@ export class ShowShop extends DisplayCars {
 
   specName(x,z) {
     const sp = this._nearSpec(x,z);
-    return sp && this.layout.stands[sp.slot].name;
+    const entry=sp && this.cars.find(e=>e.st.slot===sp.slot);
+    return entry && this._onStand(entry) && !entry.car._show.gone ? entry.st.name : null;
   }
 
   hint(x, z, env) {
@@ -143,7 +152,7 @@ export class ShowShop extends DisplayCars {
       return relaxed ? 'Vystavený vůz · B převzít zdarma' : 'Vystavený vůz · B koupit za ' + this._price(drv) + ' · když s ním odjedeš, jde po tobě policie';
     if (!env?.onFoot) return '';
     const name = this.specName(x,z);
-    if (name) return 'E · nabídka vozů · ' + name;
+    if (name) return name + ' · E koupit nebo vyzkoušet';
     const e = this._nearCar(x, z);
     if (e) return 'E nasednout · ' + (e.car.owned ? '' : relaxed ? 'B převzít zdarma · ' : 'B koupit za ' + this._price(e.car) + ' · ') + e.st.name;
     return '';
@@ -154,9 +163,10 @@ export class ShowShop extends DisplayCars {
   use(x, z, env) {
     if (!env?.onFoot) return false;
     const sp = this._nearSpec(x, z);
-    if (!sp) return false;
+    if (!sp || !this.specName(x,z)) return false;
     const st = this.layout.stands[sp.slot];
-    if (this.d.sales?.()?.open(st.kind)) return true;
+    const sales = this.d.sales?.();
+    if (sales) return sales.open(this.cars.find(e=>e.st===st));
     this.d.toast(st.name, { icon: '🚗', sub: relaxed ? 'zdarma' : kc(showroomOffer(st.kind)?.price ?? 0) });
     return true;
   }
@@ -166,7 +176,9 @@ export class ShowShop extends DisplayCars {
     const open = isOpen(this.rec.chain, this.d.hour());
     if (inside && !this.greeted && open) {
       this.greeted = true;
-      this.d.toast('Autosalon', { icon: '🚗', sub: 'B · všechny vozy a barvy. Do vystavených aut můžeš nasednout.' });
+      const more=this.floors>1 ? ' Další podlaží u recepce.' : '';
+      const key=MOBILE ? 'Další → Auto' : 'B';
+      this.d.toast('Autosalon', { icon:'🚗', sub:'Přijď k autu a stiskni '+key+' pro koupi nebo zkušební jízdu.'+more });
     }
     // ---- the adviser behind the desk ----
     const st = this.layout.staff[0];

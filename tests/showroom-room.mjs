@@ -22,11 +22,20 @@ export async function showroomRoom(a,b,out) {
   }));
   assert.ok(displays[0].length);
   assert.deepEqual(...displays);
-  await a.evaluate(()=>__atc.wallet.setMoney(1_000_000));
+  await a.evaluate(()=>{
+    const A=__atc;
+    A.wallet.setMoney(1_000_000);
+    const {layout}=A.world.stores.list.find(r=>r.key===2957877839).full;
+    const {slot}=layout.stands.find(st=>st.kind==='short4x4');
+    const {x,z}=layout.points.find(p=>p.slot===slot);
+    Object.assign(A.player.pos,{x,z});
+    A.player.y=A.world.walkY(x,z);
+  });
+  await a.waitForFunction(()=>__atc.world.stores.sales.target()?.entry?.car.kind==='short4x4');
   await a.keyboard.press('b');
-  await a.locator('[data-model=short4x4]').click();
+  await a.locator('.show-detail[data-kind=short4x4]').waitFor();
   await a.locator('[aria-label="Zelená"]').click();
-  await a.screenshot({path:join(out,'room-catalog.jpg')});
+  await a.screenshot({path:join(out,'room-car.jpg')});
   await a.locator('.show-buy').click();
   await a.waitForFunction(()=>__atc.career.debug.garage.car);
   const own=await a.evaluate(()=>{
@@ -43,7 +52,7 @@ export async function showroomRoom(a,b,out) {
   const other=await b.evaluate(()=>{
     const A=__atc, r=[...A.net.remotes.values()][0];
     const c=A.ghosts.proxies().find(c=>c.kind==='short4x4');
-    return [A.wallet.money(),A.career.debug.garage.car,!!document.querySelector('.show-panel'),
+    return [A.wallet.money(),A.career.debug.garage.car,!!document.querySelector('.show-dock'),
       r.state.veh.cl&0xffffff, r.state.veh.cl>>>24, c?.kind,
       Object.keys({...r.state,...r.state.veh}).filter(k=>/inventory|wallet|money|price|owned|purchase/i.test(k))];
   });

@@ -1,3 +1,4 @@
+import { SITE, GATE, atSite, LIMIT } from '../../test-drive/course.js';
 import { stampPolygon } from '../../polygon-grid.js';
 import { region } from '../../regions.js';
 import { TYPES } from './calendar.js';
@@ -154,6 +155,15 @@ export function raster(grid,n,step,x,z,list,cell) {
         stampPolygon(grid,n,step,x,z,f.o,f.i,0);
     for(const group of [cell.roads,cell.rails,cell.brooks])
       for(const line of group??[]) excludeRoad(grid,n,step,x,z,line);
+  }
+  // The agricultural survey predates the autodrome. Clear both the
+  // detailed plant rows and their distant colour mask on the same plot.
+  if(atSite(x+span/2,z+span/2,span/2+120) && region().czech) {
+    for(let j=0;j<n;j++)for(let i=0;i<n;i++) {
+      const a=x+(i+.5)*step-SITE.x,b=z+(j+.5)*step-SITE.z;
+      if(Math.abs(a)<LIMIT.x+step && Math.abs(b)<LIMIT.z+step ||
+        Math.abs(a-GATE)<10+step && b> -435-step && b< -230)grid[j*n+i]=0;
+    }
   }
   return grid.some(Boolean);
 }

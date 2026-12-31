@@ -12,6 +12,22 @@ import { WorldMap } from '../js/worldmap.js';
 import { restoreButchers } from '../js/stores/butcher/catalog.js';
 import { restoreCemeteries } from '../js/cemetery/catalog.js';
 import { pointInPolygon } from '../js/geo.js';
+import { PlaceFinder } from '../js/place.js';
+
+test('a test drive clears the dealer location before the first street outside Brno circuit', () => {
+  const finder = Object.create(PlaceFinder.prototype);
+  finder.clearLocation();
+  finder.places = [{}];
+  finder.clock = () => 10;
+  finder._scanTown = x => x < 5000 ? 'Cihelna' : 'Brno';
+  finder._scanStreet = x => x < 5000 ? 'Hradecká' : null;
+  finder.update(1172,-2862);
+  assert.deepEqual([finder.town,finder.street],['Cihelna','Hradecká']);
+  finder.clearLocation();
+  assert.deepEqual([finder.town,finder.street],[null,null]);
+  finder.update(64710,103890);
+  assert.deepEqual([finder.town,finder.street],['Brno',null]);
+});
 
 const read = file => readFileSync('public/data/regions/cz/'+file);
 const tile = key => decodeMap(gunzipSync(read('tiles/'+key+'.atc')));

@@ -52,7 +52,7 @@ export class PoliceAir {
     }
     this.cooldown -= dt;
     this.lost += dt;
-    if (ctx.seen) this._fix(ctx);
+    if (ctx.seen || ctx.tracked) this._fix(ctx);
     this.sees = false;
     for (const u of this.units) {
       const x=u.x,y=u.y,z=u.z;

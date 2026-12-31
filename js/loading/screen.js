@@ -23,6 +23,7 @@ function mount() {
 
 function paint(n) {
   visible = n;
+  loading.onProgress?.(n);
   if (chart.getAttribute('aria-valuenow') === String(n)) return;
   chart.setAttribute('aria-valuenow', n);
   chart.style.setProperty('--loaded', n / 100);
