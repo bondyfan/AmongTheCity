@@ -1,4 +1,4 @@
-import { relaxed } from './playrules.js';
+import { relaxed, soloPoliceOff } from './playrules.js';
 import { roomRules } from './premium/rooms/environment.js';
 import { RadioReports } from './police-radio/reports.js';
 
@@ -430,13 +430,13 @@ export function testDriveTheft() {
   _heat = HEAT_MAX;
   _heardAt = _now + SEEN_HOLD;
   relevel('testDriveTheft');
-  return !relaxed && roomRules?.police !== false;
+  return !relaxed && !soloPoliceOff && roomRules?.police !== false;
 }
 
 // A refused stop is a floor, not another collision or a charge in the
 // current incident. Preserve its peak so an actual new offence still counts.
 export function ignoreStopOrder() {
-  if (relaxed || _stars !== 1) return false;
+  if (relaxed || soloPoliceOff || _stars !== 1) return false;
   _heat = STAR_AT[2];
   _crime = 'neuposlechnutí výzvy';
   relevel('neuposlechnuti', 'police');
@@ -446,13 +446,13 @@ export function ignoreStopOrder() {
 // A reload recreates all actors. Carry the count, never live scene objects.
 // Old saves have no reliable casualty history and cannot infer it from heat.
 export function snapshot() {
-  if (_testTheft && (relaxed || roomRules?.police === false)) return { heat:0, crime:'', victims:0 };
+  if (_testTheft && (relaxed || soloPoliceOff || roomRules?.police === false)) return { heat:0, crime:'', victims:0 };
   return { heat:_heat, crime:_crime, victims:_victims, ...(_testTheft ? { testTheft:true } : {}) };
 }
 
 export function restore(record) {
   clear();
-  if (relaxed || !Number.isFinite(record?.heat) || record.heat <= 0) return;
+  if (relaxed || soloPoliceOff || !Number.isFinite(record?.heat) || record.heat <= 0) return;
   _heat = Math.min(HEAT_MAX, record.heat);
   _testTheft = _heat === HEAT_MAX && record.testTheft === true && roomRules?.police !== false;
   _crime = typeof record.crime === 'string' ? record.crime : '';
@@ -536,7 +536,7 @@ function collisionCharge(collision, amount, newVictim) {
  * Returns the additional charge, zero for a duplicate.
  */
 export function add(n, crime, victim = null, source = 'direct', occurredAt = _now, collision = null) {
-  if (relaxed || (roomRules?.police === false && !_stars)) return 0;
+  if (relaxed || soloPoliceOff || (roomRules?.police === false && !_stars)) return 0;
   resolve(n, crime);
   let amt = _rAmt;
   const noun = _rNoun;
@@ -592,7 +592,7 @@ export function update(dt, ctx) {
   _now += step;
   const c = ctx || _noCtx;
   if (_testTheft) {
-    if (relaxed || roomRules?.police === false) {
+    if (relaxed || soloPoliceOff || roomRules?.police === false) {
       if (_now >= _heardAt + 4) clear();
       return;
     }

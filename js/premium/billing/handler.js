@@ -6,7 +6,7 @@ import { reconcileEvent, verifiedEvent } from './webhook.js';
 const reply = (status, data = {}) => Response.json(data, {
   status, headers: { 'cache-control': 'private, no-store' },
 });
-const account = /^\/account\/(login|profile|save|character|logout|join|delete|desktop)$/;
+const account = /^\/account\/(login|profile|save|character|logout|join|delete|desktop|feedback)$/;
 const premium = /^\/account\/premium\/(status|checkout|portal)$/;
 
 async function read(request, limit) {

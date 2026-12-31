@@ -32,6 +32,10 @@ limits, lanes, PING/PONG, leaving, deadlines). The hosts are thin transports:
   and the Vite middleware exchange a Secure, HttpOnly cookie for the Worker's
   bearer credential. A profile check renews the 90-day session. A new login
   replaces it. The private Dev flag is renewed separately, never exposed to peers.
+  At Google sign-in the Worker checks the verified email against the original
+  `DEV_ACCOUNT_EMAIL` secret and the optional comma-separated
+  `ADDITIONAL_DEV_ACCOUNT_EMAILS` secret. Each entry must match the full
+  address, ignoring case. Sign out and sign in again to pick up a new grant.
   Migration v2 adds a separate SQLite PlayerProfile object
   per hashed Google subject. Nickname and avatar are shared across worlds.
   Login and profile return the account's latest position per world. Join
@@ -46,6 +50,11 @@ limits, lanes, PING/PONG, leaving, deadlines). The hosts are thin transports:
   revision, unique new revision and the checkpoint state (null for reset).
   Conflicting writes return 409. A failed transfer stays queued locally.
   Guest saves remain separate. Deleting the account also deletes solo saves.
+- `POST /account/feedback` lets signed-in accounts list ideas and bugs and
+  set or remove one vote per post. SocialHub ranks posts by votes, newest
+  first on ties. Creating a post requires verified Premium and is limited
+  to one new post per minute and five per rolling 24 hours per account.
+  Deleting the account removes its posts and votes.
 - `POST /account/join` requires the chosen world and saved character version.
   It issues a single-use ticket for `/ws?world=relaxed` or `/ws?world=realistic`
   with subprotocols `atc-v2` and the ticket. Redeem within 30 seconds.
@@ -346,6 +355,14 @@ switched off in `wrangler.toml`: with hibernation every inbound message is an
 invocation, and logs bill per event.
 
 ## Deploy (the integrator, with the owner's yes)
+
+Release the feedback route on the account Worker with the matching web
+proxy and client. Free voting and the verified owner's Premium switch work
+independently of billing. Before enabling posts for paying subscribers,
+connect `PREMIUM_ACCOUNTS` on this Worker to the same subscription ledger
+used by the game and check both active and expired memberships. The current
+[billing integration](../js/premium/billing/README.md) only verifies test
+subscriptions. The local Vite ledger does not supply a Worker binding.
 
 `worker/` has no package.json, so a bare `npx wrangler` would fetch the
 newest wrangler from npm. Use the pinned version that was tested (4.163.0,

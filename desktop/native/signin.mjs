@@ -12,7 +12,7 @@ function rpc(action,secret,body,signal){
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+secret},body});
 }
 export async function nativeAccount(path,init){
-  if(!/^\/account\/(profile|join|save|character|logout|delete)$/.test(path)||init?.method!=='POST')
+  if(!/^\/account\/(profile|join|save|character|logout|delete|feedback)$/.test(path)||init?.method!=='POST')
     return Response.json({},{status:403});
   const action=path.slice(9);
   if(!session)return Response.json({},{status:action==='profile'?200:401});

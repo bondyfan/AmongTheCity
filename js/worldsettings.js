@@ -1,21 +1,18 @@
-// ---- How full the world is: traffic, the crowd and the police ----
-// Three numbers that are not the player's (Frank, 20 Nov 2026): outside
-// ?devmode the game runs on normal traffic, a busy crowd and the normal
-// number of patrols, and the three choices "nesmí to tam být vůbec jako
-// v možnostech nastavení". They are shared state as well: in co-op every
-// client derives the same fleet, the same walkers and the same patrols from
-// these numbers (js/traffic.js), so one player on other values would be
-// standing in a different city from the rest of the room.
-//
-// Behind ?devmode they are tools on the dev tab of the settings panel, and a
-// co-op session locks them to the fixed values again (js/settings.js
-// shareWorld). What a developer once chose is kept in storage for the next
-// ?devmode session, and the classic game neither reads it nor writes over it.
-//
-// Pure: js/settings.js builds the rows and does the storage.
-
+// Shared worlds use the fixed simulation budget. Solo Premium can change
+// traffic, climate and police activity. Pedestrian and patrol counts remain
+// separate Dev options, stored independently of the player's preferences.
 export const WORLD = Object.freeze({ traffic: 120, peds: 60, police: 0.70 });
 export const WORLD_KEYS = Object.freeze(Object.keys(WORLD));
+
+export const AUTO_CLIMATE = Object.freeze({ season: 'auto', weather: 'auto' });
+export const WORLD_DEFAULTS = Object.freeze({ ...WORLD, ...AUTO_CLIMATE, policeOff: false });
+
+export const CLIMATE_ROWS = Object.freeze([
+  ['season', 'Roční období', [['auto', 'Podle data'], ['spring', 'Jaro'], ['summer', 'Léto'],
+    ['autumn', 'Podzim'], ['winter', 'Zima']]],
+  ['weather', 'Počasí', [['auto', 'Proměnlivé'], ['clear', 'Jasno'], ['rain', 'Déšť'],
+    ['fog', 'Mlha'], ['snow', 'Sníh']]],
+]);
 
 // [key, label, [value, text] rungs]: the labels and rungs the panel always had
 export const WORLD_ROWS = Object.freeze([
@@ -39,15 +36,12 @@ export function storedWorld(saved) {
   return out;
 }
 
-/** What the game runs on: a developer's stored choice when `free` (?devmode,
- *  not in co-op), the fixed values otherwise, whatever was stored. */
+/** Dev layer only. Solo overrides, when allowed, go on top. */
 export function worldValues(saved, free) {
   return { ...WORLD, ...(free ? storedWorld(saved) : {}) };
 }
 
-/** The blob to store. A free session stores what it runs on; a locked one
- *  (the classic game, co-op) stores the developer's earlier choice untouched
- *  and never writes its fixed values in its place. */
+/** Never let a regular save overwrite the Dev counts with the solo or room budget. */
 export function forStorage(S, kept, free) {
   if (free) return S;
   const out = { ...S };
@@ -56,4 +50,20 @@ export function forStorage(S, kept, free) {
     else delete out[k];
   }
   return out;
+}
+
+// Whitelist both the keys and the values. A saved preference cannot grant
+// access, turn off patrols for other players, or set a custom traffic cap.
+export function storedClimate(saved) {
+  const values = { ...AUTO_CLIMATE };
+  for (const [key, , options] of CLIMATE_ROWS) {
+    if (options.some(([value]) => value === saved?.[key])) values[key] = saved[key];
+  }
+  if (values.weather === 'snow') values.season = 'winter';
+  return values;
+}
+
+export function storedSolo(saved) {
+  return { ...storedClimate(saved), traffic: storedWorld(saved).traffic ?? WORLD.traffic,
+    policeOff: saved?.policeOff === true };
 }

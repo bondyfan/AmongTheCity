@@ -9,7 +9,7 @@ const modes = {
   shared: 'Společná hra', script: 'Podle scénáře',
 };
 
-export function makeDevDay(el, rows, shared, apply, propose, currentSeason) {
+export function makeDevDay(el, climate, shared, apply, propose, currentSeason, enabled) {
   const section = el('section');
   section.id = 'atc-dev-day';
   section.addEventListener('keydown', e => e.stopPropagation());
@@ -26,7 +26,7 @@ export function makeDevDay(el, rows, shared, apply, propose, currentSeason) {
     select.setAttribute('aria-label', name);
     for (let i = 0; i < count; i++) select.appendChild(el('option', '', pad(i)));
     select.addEventListener('change', () => {
-      if (!shared()) setDevTime(Number(hours.value), Number(minutes.value));
+      if (enabled() && !shared()) setDevTime(Number(hours.value), Number(minutes.value));
       refresh();
     });
     return select;
@@ -38,7 +38,7 @@ export function makeDevDay(el, rows, shared, apply, propose, currentSeason) {
     const b = el('button', 'atc-set-act', label);
     b.type = 'button';
     b.addEventListener('click', () => {
-      if (shared()) return;
+      if (!enabled() || shared()) return;
       action();
       refresh();
     });
@@ -50,7 +50,7 @@ export function makeDevDay(el, rows, shared, apply, propose, currentSeason) {
   });
   const auto = button('Čas podle hry', () => { resetDevTime(); apply(false); });
   const sendTime = el('button', 'atc-set-act', 'Navrhnout čas');
-  sendTime.onclick = () => propose('time', Number(hours.value) * 60 + Number(minutes.value));
+  sendTime.onclick = () => enabled() && shared() && propose('time', Number(hours.value) * 60 + Number(minutes.value));
   controls.append(fields, pause, auto, sendTime);
 
   const seasons = el('div', 'atc-opt day-controls');
@@ -62,16 +62,14 @@ export function makeDevDay(el, rows, shared, apply, propose, currentSeason) {
     season.append(option);
   }
   const sendSeason = el('button', 'atc-set-act', 'Navrhnout období');
-  sendSeason.onclick = () => propose('season', season.value);
+  sendSeason.onclick = () => enabled() && shared() && propose('season', season.value);
   seasons.append(season, sendSeason);
 
-  const grid = el('div', 'atc-set-grid');
-  grid.append(...rows);
   const footer = el('div', 'day-footer');
   const note = el('p', 'atc-set-note');
   const reset = button('Vše automaticky', () => { resetDevTime(); apply(true); });
   footer.append(note, reset);
-  section.append(heading, controls, seasons, grid, footer);
+  section.append(heading, controls, seasons, climate, footer);
 
   let lastSeason;
   function refresh() {
@@ -96,7 +94,7 @@ export function makeDevDay(el, rows, shared, apply, propose, currentSeason) {
     status.textContent = modes[mode];
     pause.textContent = mode === 'paused' ? 'Spustit čas' : 'Zastavit čas';
     hours.disabled = minutes.disabled = pause.disabled = mode === 'script';
-    pause.hidden = auto.hidden = reset.hidden = grid.hidden = multi;
+    pause.hidden = auto.hidden = reset.hidden = climate.hidden = multi;
     sendTime.hidden = seasons.hidden = !multi;
     auto.disabled = pause.disabled || mode === 'auto';
     reset.disabled = mode === 'shared';

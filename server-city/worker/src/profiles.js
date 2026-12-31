@@ -10,7 +10,9 @@ import { validLook, decodeLook } from '../../../js/characters/appearance.js';
 import { sanitizeName } from '../../../js/nickname.js';
 import { parse, SAVE_VERSION } from '../../../js/savegame.js';
 import { validSaveSlot, freeSlot, freeSlotId, characterNameKey } from '../../../js/free-slots.js';
-import { sessionSeconds } from '../../account-proxy.js';
+import { accountBodyLimit, sessionSeconds } from '../../account-proxy.js';
+import { verifiedPremium } from '../../../js/premium/billing/entitlement.js';
+import { feedbackCommand } from './feedback.js';
 import { authorizeCharacterLook } from '../../../js/premium/creator/authorize.js';
 import { checkpoint } from './checkpoints.js';
 
@@ -164,6 +166,19 @@ export class PlayerProfile extends DurableObject {
       return this.ownProfile(p);
     }
     if (data.uid !== undefined && data.uid !== p.uid) return fail(409);
+    if (action === 'feedback') {
+      if (data.uid !== p.uid) return fail(409);
+      const command = feedbackCommand(data);
+      if (!command) return fail(422);
+      if (command.op === 'create') {
+        // The tab may opt out of an existing owner grant. It cannot grant one.
+        const allowed = p.autoDev === true ? data.adminEnabled === true : await verifiedPremium(this.env, p.uid);
+        const current = this.load();
+        if (current?.session !== session || current.until <= Date.now()) return fail(401);
+        if (!allowed) return { status:403, error:'premium_required' };
+      }
+      return this.env.SOCIAL.getByName('friends').feedback(p.uid, command);
+    }
     if (action === 'desktop') {
       if (data.uid !== p.uid || typeof data.challenge !== 'string' || !/^[a-f0-9]{64}$/.test(data.challenge))
         return fail(422);
@@ -291,14 +306,16 @@ export async function account(req, env, action) {
         !/^[^@\s]+@(?:gmail|googlemail)\.com$/i.test(payload.email)) return fail(403);
     const id = await hash('among-the-city:google:' + payload.sub);
     const secret = random();
-    const autoDev = !!env.DEV_ACCOUNT_EMAIL && payload.email.toLowerCase() === env.DEV_ACCOUNT_EMAIL.toLowerCase();
+    const email = payload.email.toLowerCase();
+    const autoDev = [env.DEV_ACCOUNT_EMAIL, ...(env.ADDITIONAL_DEV_ACCOUNT_EMAILS || '').split(',')]
+      .some(address => address?.trim().toLowerCase() === email);
     const res = await profile(env, id).signIn(await hash(secret), autoDev, payload.email);
     return { ...res, session: id + '.' + secret };
   }
   const m = keyRE.exec(token);
   if (!m) return fail(401);
   const len = Number(req.headers.get('content-length'));
-  if (!Number.isInteger(len) || len <= 0 || len > (action === 'save' ? 1048576 : 1024)) return fail(400);
+  if (!Number.isInteger(len) || len <= 0 || len > accountBodyLimit(action)) return fail(400);
   const data = await req.json().catch(() => null);
   if (!data || typeof data !== 'object') return fail(400);
   const secret = random();

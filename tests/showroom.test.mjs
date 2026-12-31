@@ -301,6 +301,12 @@ test('the display cars are the game\'s own parked cars, and a stand does not ref
   const roadster = parked[0];
   assert.match(shop.hint(roadster.x + 2, roadster.z, { onFoot: true }), /^E nasednout · B koupit za 8.000.000.Kč · Tesla Roadster$/);
   assert.match(shop.hint(roadster.x, roadster.z, { onFoot: false, car: roadster }), /policie/);
+  const rules = await import('../js/playrules.js');
+  rules.setPlayRules({ mode:'single', freeroam:true });
+  try {
+    rules.setSoloPoliceOff(true);
+    assert.match(shop.hint(roadster.x, roadster.z, { car:roadster }), /^Vystavený vůz · B koupit za 8.000.000.Kč$/);
+  } finally { rules.setPlayRules(null); }
   const spec = layout.points.find((p) => p.kind === 'spec');
   assert.equal(shop.use(spec.x, spec.z, { onFoot: true }), true, 'E at a card does nothing');
   assert.equal(shop.use(roadster.x + 2.5, roadster.z + 2.5, { onFoot: true }), false, 'the showroom took E away from the car door');

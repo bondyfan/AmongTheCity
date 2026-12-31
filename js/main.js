@@ -14,7 +14,8 @@ import { parkedKinds } from './traffic-models.js';
 import { localCars } from './mahe/fleet.js';
 import { updateStreetDetail } from './street-detail.js';
 import { installStreetFade } from './settings-street.js';
-import { relaxed } from './playrules.js';
+import { relaxed, setSoloPoliceOff, soloPoliceOff } from './playrules.js';
+import { roomRules } from './premium/rooms/environment.js';
 import { updateCover } from './street-cover.js';
 import { updatePrecipitation } from './precipitation.js';
 // ---- Among The City: boot + game loop + camera + HUD ----
@@ -162,7 +163,7 @@ import { crewPresent, seesIncident } from './police-presence.js';
 import { residentVisit } from './resident-watch.js';
 import { CrimeLaw } from './crimelaw.js';
 import { createLawHud } from './lawhud.js';
-import { toast as policeToast } from './toasts.js';
+import { dismissToasts, toast as policeToast } from './toasts.js';
 import { Ambulance } from './ambulance.js';
 import { ChatBubbles } from './chatbubbles.js';
 import { PostFX, gradeFor } from './postfx.js';
@@ -768,11 +769,12 @@ function launchRace(choice) {
     if (choice.live) stopEntry=watchEntry(choice.live,cancelArrival);
     if (net) leaveDuelRoom();
     career.choose({mode:'single',start:'pardubice',freeroam:true,realistic:false,race:choice});
+    shareWorld();
     resetRaceInventory(world.stores,footCombat,player,!!choice.organizerBet);
     clearRaceControls();
     radio.stop(true);
     crimeLaw?.clear();
-    crimeLaw = null;
+    crimeLaw = witnessService = null;
     world.incidents?.dispose();
     streetDispatch?.stop(true);
     streetDispatch = null;
@@ -956,6 +958,7 @@ function resetPoliceSpeech(detained = false) {
   silencePoliceCue();
   heist?.stopRadio();
 }
+const lawToast = (text, opts) => policeToast(text, { ...opts, group: 'police' });
 const _polCtx = { x: 0, z: 0, car: null, onFoot: true, y: NaN };
 let _stationT = 0;
 let footCombat = null, walkingFrame = false;
@@ -971,6 +974,7 @@ let ambulance = null;    // and the one that comes for the body — js/ambulance
 let roadLaw = null;      // the limit of your road and the police who watch it: js/roadlaw.js
 let lawHud = null;       // the limit disc and the model line on the HUD: js/lawhud.js
 let crimeLaw = null;     // who saw it, who rings it in, and when: js/crimelaw.js
+let witnessService = null; // keep the same vitals subscription when police return
 let chatter = null;      // who says what, and when — js/chatter.js
 let chatBubbles = null;  // …and the sprite it is drawn in — js/chatbubbles.js
 let postfx = null;   // bloom + god rays — what makes lamps and headlights GLOW
@@ -4340,7 +4344,44 @@ function refreshFoliage(previous) {
   }
 }
 
+function applyPolicing(s) {
+  const changed = setSoloPoliceOff(!net && !roomRules && s.policeOff);
+  if (traffic) traffic.patrolP = relaxed || soloPoliceOff || roomRules?.police === false ? 0 : (s.police ?? .70);
+  if (!changed || relaxed) return;
+  // All crime callbacks resolve the live service at the time of the event.
+  // End pending calls too, so no old offence returns with the first patrol.
+  witnessService?.clear();
+  crimeLaw = soloPoliceOff ? null : witnessService;
+  wanted.clear();
+  resetPoliceSpeech();
+  if (!soloPoliceOff) return;
+  if (arrest && !arrest.moved) {
+    dropArrest();
+    if (player.ragdoll) player.ragdoll.stay = false;
+  }
+  streetDispatch?.pursuit?.clear(true);
+  streetDispatch?.silence();
+  police?.reset();
+  dismissToasts('police');
+  traffic?.clearAmbient({ patrolsOnly:true });
+  world?.stationParking?.clearPatrols();
+  _stationT = 0;
+}
+
 function applySettings(s, key) {
+  if (!key || key === 'policeOff' || key === 'police') applyPolicing(s);
+  if (key === 'policeOff' || key === 'police') return;
+  if (traffic && (!key || key === 'traffic')) {
+    traffic.maxCars = s.traffic;
+    if (s.traffic === 0 && !net && !roomRules && !raceChoice) {
+      streetDispatch?.pursuit?.clear(true);
+      streetDispatch?.silence();
+      traffic.clearAmbient();
+    }
+  }
+  if (key === 'traffic') return;
+  if (!key && world && player) refreshClimate();
+  if (!world && !key) return; // picking a shared world before the first tile
   if (key === 'resScale') { resizeDisplay(); return; }
   if (!streetQuality(s)) for (const local of localDetails) local.dispose();
   if (key === 'season' || key === 'weather') { refreshClimate(); return; }
@@ -4354,8 +4395,6 @@ function applySettings(s, key) {
   }
   const music = $id('loading-music');
   if (music) music.volume = s.volume ?? 0.8;
-  if (traffic) traffic.maxCars = s.traffic;
-  if (traffic) traffic.patrolP = relaxed ? 0 : (s.police ?? 0.70);
   if (peds) peds.max = raceChoice ? 0 : s.peds ?? 34;
   if (cyclists) cyclists.max = raceChoice ? 0 : s.peds ?? 34;   // the crowd slider thins the riders with the walkers
   // Turning the crowd's voice off must silence what is ALREADY in the air, not
@@ -4615,7 +4654,7 @@ async function boot(graphicsReady, memoryLoan) {
     if (green) for (const row of green.sts) top = Math.max(top, row[2]);
     return top;
   };
-  if (relaxed) traffic.patrolP = 0;
+  applyPolicing(getSettings());
   roadWorks = new RoadWorks(scene, world);   // the D11's roadworks zones, drawn (js/mwworks.js)
   // world.collide() pushes anything on foot out of these. Every hull in the
   // world: NPC traffic, parked, lot cars, and the player's own abandoned car.
@@ -5111,7 +5150,7 @@ async function boot(graphicsReady, memoryLoan) {
   });
   if (!relaxed) police = new Police({ traffic, vehicles, wanted, city: world, scene, cars: () => _blastList(true),
     say: (text, cue) => {
-      const remove = policeToast(text, { icon: '🚓', kind: 'warn', ms: 3000, urgent: true });
+      const remove = lawToast(text, { icon: '🚓', kind: 'warn', ms: 3000, urgent: true });
       const stop = policeCue(cue, .95);
       return (replacing = false) => {
         if (!replacing && stop && stop === stopPoliceCue) silencePoliceCue();
@@ -5139,22 +5178,22 @@ async function boot(graphicsReady, memoryLoan) {
     hospital: region().hospitals?.[0] ?? HOSPITAL, hospitals: region().hospitals ?? HOSPITALS });
   if (!raceChoice) world.incidents = createIncidents({
     scene, world, traffic, vehicles, peds, police, wanted, ambulance, player, camera, climate,
-    get relaxed() { return relaxed; },
+    get relaxed() { return relaxed || soloPoliceOff; },
   });
   // Speeding past the police and running a red under their noses: one star
   // (Frank, 21 Nov 2026). It reads the traffic's edges and lights and writes
   // only your own heat.
-  roadLaw = new RoadLaw({ traffic, police, wanted, toast: policeToast });
+  roadLaw = new RoadLaw({ traffic, police, wanted, toast: lawToast });
   lawHud = createLawHud(document);
   // …and every other crime: who saw it, who can phone (Frank, 25 Nov 2026,
   // "aby to fungovalo jako v GTAčku"). Witnesses are the pedestrians drawn
   // near the player and the drivers of cars around; a car's driver can still
   // phone while it has one (ai), anybody else while they are alive.
   const isCar = (w) => w && w.len !== undefined && w.wid !== undefined && typeof w.heading === 'number';
-  if (!relaxed) crimeLaw = new CrimeLaw({
+  if (!relaxed) witnessService = new CrimeLaw({
     wanted,
     vitals,                 // SEJMUT hangs up every pending call (the hospital settles the stars)
-    toast: policeToast,
+    toast: lawToast,
     policeAt: (x, z, r, y) => policeNear(x, z, r, traffic, police, y),
     alive: (w) => !!w && !w.dead && (!isCar(w) || crewPresent(w,w.ai)),
     witnesses: (x, z, r, victim, y) => {
@@ -5170,6 +5209,7 @@ async function boot(graphicsReady, memoryLoan) {
       return out;
     },
   });
+  crimeLaw = soloPoliceOff ? null : witnessService;
   // The thrown-out driver run down by the car he was thrown out of: a crime
   // like any other, and if he is dead his own call never goes through.
   if (carjack) carjack.onRunOver = (r, killed) => crimeLaw?.vehicleCasualty(r, killed, game.car, r.y);
@@ -5482,7 +5522,7 @@ function tick(src) {
     // Keep the frame chain alive. Only a connected city needs to keep
     // exchanging state while the controls are unavailable.
     if (needsLandscape && !net) return;
-    if (policeRadio.active || (police && wanted.stars())) {
+    if (!soloPoliceOff && (policeRadio.active || (police && wanted.stars()))) {
       const s = getSettings();
       const audible = s.volume > 0 && s.chatVoice !== false && !document.hidden && !graphicsLost &&
         game.mode === 'play' && !relaxed && !storyOver && !vitals.down() && !hospitalExit && !pickupVisit &&
@@ -6077,7 +6117,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
       traffic.street = peds.street = streetRoom;
       if (cyclists) cyclists.street = streetRoom;
     }
-    if (!relaxed && (_stationT -= dt) <= 0) {
+    if (!relaxed && !soloPoliceOff && (_stationT -= dt) <= 0) {
       _stationT = .5;
       world.stationParking.update(player.pos.x,player.pos.z,hospitalExit?.police && hospitalExit.outside,roomCars?.moved);
     }
@@ -6329,7 +6369,8 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   }
   _polCtx.lying = !!player.ragdoll || !!arrest;
   _polCtx.detained = !!arrest;
-  if (!arrest?.back) police?.update(dt, _polCtx);
+  if (soloPoliceOff) police?.gunfire.update(dt); // the player's tank shares this effects pool
+  else if (!arrest?.back) police?.update(dt, _polCtx);
   roadLaw?.update(dt, game.mode === 'play' && !trial?.active() ? game.car : null);
   ambulance?.recover(police?.officers.out, carjack?.out);
   ambulance?.update(dt, _polCtx);
@@ -6867,7 +6908,8 @@ async function start(choice, playLoadingMusic, connectSettings) {
   }
   // what a crossing to another region carries (js/regions.js enterRegion)
   setCarryHook(() => ({ ...career.live(), name: getPlayerName() }));
-  if (net) shareWorld();     // co-op: traffic, crowd and police are everybody's (js/worldsettings.js)
+  if (net || raceChoice) shareWorld(); // co-op and races have their own world rules
+  applyPolicing(getSettings());
   const chapter = career.activeStory();
   const opening = chapter && chapter !== 'done';
   const openingHour = opening ? storyHours.street / 24 : 6 / 24;

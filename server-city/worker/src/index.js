@@ -135,10 +135,10 @@ export default {
         players: worlds.reduce((n, w) => n + (w.players || 0), 0) }));
     }
 
-    const route = /^\/account\/(login|profile|save|character|logout|join|delete|desktop|exchange)$/.exec(url.pathname);
+    const route = /^\/account\/(login|profile|save|character|logout|join|delete|desktop|exchange|feedback)$/.exec(url.pathname);
     if (route) {
       if (request.method !== 'POST') return reply('{}', 405);
-      if (!allowUpgrade(env, 'account:' + ip)) return reply('{}', 429);
+      if (!allowUpgrade(env, (route[1] === 'feedback' ? 'feedback:' : 'account:') + ip)) return reply('{}', 429);
       const { status, ...data } = await account(request, env, route[1]);
       return reply(JSON.stringify(data), status);
     }

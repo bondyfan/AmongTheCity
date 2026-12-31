@@ -14,7 +14,7 @@ import { venueActor } from '../npc-impact.js';
 // DRIVING ONE AWAY is theft the moment it leaves the premises: two stars at
 // once (showlayout.js watchDisplay, called by js/stores/world.js every frame).
 
-import { relaxed } from '../playrules.js';
+import { relaxed, soloPoliceOff } from '../playrules.js';
 import { MOBILE } from '../mobile.js';
 import { registerInterior } from './world.js';
 import { showLayout, SHOW_CARS, displayOrder } from './showlayout.js';
@@ -148,8 +148,11 @@ export class ShowShop extends DisplayCars {
 
   hint(x, z, env) {
     const drv = env?.car;
-    if (drv?._show && !drv._show.gone && !drv.owned)
-      return relaxed ? 'Vystavený vůz · B převzít zdarma' : 'Vystavený vůz · B koupit za ' + this._price(drv) + ' · když s ním odjedeš, jde po tobě policie';
+    if (drv?._show && !drv._show.gone && !drv.owned) {
+      if (relaxed) return 'Vystavený vůz · B převzít zdarma';
+      return 'Vystavený vůz · B koupit za ' + this._price(drv) +
+        (soloPoliceOff ? '' : ' · když s ním odjedeš, jde po tobě policie');
+    }
     if (!env?.onFoot) return '';
     const name = this.specName(x,z);
     if (name) return name + ' · E koupit nebo vyzkoušet';

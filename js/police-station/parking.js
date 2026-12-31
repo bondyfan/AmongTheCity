@@ -131,6 +131,15 @@ export class StationParking {
     site.car=null;
   }
 
+  // Keep the map index for when policing resumes, including streamed tiles.
+  clearPatrols() {
+    for (const site of this.live.values()) {
+      const {car}=site;
+      if (this.parked.includes(car) && !car.owned && !car.unlocked && !car.theftAccess &&
+          !car.seats?.some(Boolean) && !car.gone && !car.sinking && !car.rocketWreck) this.remove(site);
+    }
+  }
+
   reset() {
     for (const site of this.live.values()) {
       if (this.parked.includes(site.car) && !site.car.owned && !site.car.unlocked) this.remove(site);

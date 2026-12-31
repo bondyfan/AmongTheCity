@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FREE_BAG_KEY, setPlayRules, relaxed } from '../js/playrules.js';
+import { FREE_BAG_KEY, setPlayRules, relaxed, charge, setSoloPoliceOff, soloPoliceOff } from '../js/playrules.js';
 import { FreeCar, loanSpot } from '../js/freecar.js';
 import { isLocked } from '../js/carlocks.js';
 import { frac } from '../js/fuel.js';
@@ -18,6 +18,37 @@ test.afterEach(() => {
   setPlayRules(null);
   wallet.reset();
   wanted.reset();
+});
+
+test('solo police switch preserves prices and blocks heat from new crimes and saves', () => {
+  setPlayRules(free);
+  assert.equal(setSoloPoliceOff(true), true);
+  assert.equal(setSoloPoliceOff(true), false);
+  assert.equal(relaxed, false);
+  assert.equal(charge(350), 350);
+  const display = { x:70, z:70, _show:{ o:[[0,0],[1,0],[1,1],[0,1]] } };
+  assert.equal(watchDisplay(display, { wanted, toast:assert.fail }), false);
+  assert.equal(display._show.gone, true);
+  wanted.restore({ heat: 170, crime: 'test' });
+  assert.equal(wanted.add(80, 'kradez'), 0);
+  assert.equal(wanted.stars(), 0);
+  assert.equal(wanted.testDriveTheft(), false);
+  assert.equal(wanted.stars(), 6);
+  assert.equal(wanted.snapshot().heat, 0);
+  for (let i=0; i<600; i++) wanted.update(.02);
+  assert.equal(wanted.stars(), 0);
+  assert.equal(setSoloPoliceOff(false), true);
+  assert.ok(wanted.add(80, 'kradez') > 0);
+});
+
+test('online play and races ignore the solo police switch', () => {
+  for (const choice of [{mode:'server'}, {...free,race:{}}]) {
+    setPlayRules(free);
+    setSoloPoliceOff(true);
+    setPlayRules(choice);
+    assert.equal(soloPoliceOff, false);
+    assert.equal(setSoloPoliceOff(true), false);
+  }
 });
 
 test('solo free play defaults to realistic rules with one stable draw per parked car', () => {

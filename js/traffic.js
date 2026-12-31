@@ -2080,6 +2080,7 @@ export class Traffic {
   // must ask the very question the mint asked)
   _owed(p) {
     if (p.fixed) return true;
+    if (p.police && this.patrolP === 0) return false;
     if (p.cell?.mw) return p.police ? this._mwSlots(p.cell) > 0 : p.k - MWK < this._mwSlots(p.cell);
     return p.police ? this._patrolOwed(p.cell) : this._townOwes(p.cell, p.k);
   }
@@ -3715,6 +3716,18 @@ export class Traffic {
     this._detach(p);
     if (p.ghost) this._ghosts.delete(p);
     this._pool.delete(p.key);
+  }
+
+  // An explicit switch to no traffic (or no police) also retires visible
+  // trips. Keep timetabled buses, stolen slots and occupied vehicles.
+  clearAmbient({ patrolsOnly = false } = {}) {
+    for (const pool of [this._pool, this._ghosts]) {
+      for (const p of pool.values()) {
+        if (p.fixed || p.stolen || (patrolsOnly && !p.police) || p.car?.seats?.some(Boolean)) continue;
+        this._reap(p);
+      }
+    }
+    this._scanT = 0;
   }
 
   // ---- per-frame ----

@@ -11,18 +11,19 @@ import { fullscreenControl } from './webapp.js';
 // of the render buffer is an independent choice on every profile.
 
 // Shared distances live outside the renderer so menu settings need no 3D code.
-// traffic, the crowd and the police: fixed outside ?devmode (js/worldsettings.js)
-import { WORLD, WORLD_ROWS, worldValues, storedWorld, forStorage } from './worldsettings.js';
+import { WORLD_DEFAULTS, WORLD_ROWS } from './worldsettings.js';
+import { worldPreferences } from './settings-world-state.js';
+import { climatePicker, policeSwitch, worldPage } from './settings-world.js';
+import { onPremiumChange } from './premium/access.js';
 import { SETTINGS_CSS } from './settingsstyle.js';
 import { NAME_RANGES, TREE_RANGES, STREET_RANGES, rangeOptions, treeRange, streetRange } from './settings-distance.js';
 import { AUTO_SCALE } from './gamedisplay.js';
 import { QualityControl, QUALITY_OPTIONS } from './settings-quality.js';
 import { streetQuality } from './street-quality.js';
-import { climateChoice } from './climate.js';
-import { roomRules } from './premium/rooms/environment.js';
+import { onRoomRulesChange, roomRules } from './premium/rooms/environment.js';
 import { resetDevTime } from './worldclock.js';
 import { makeDevDay } from './devday.js';
-import { isDevMode, onDevModeChange } from './devaccess.js';
+import { onDevModeChange } from './devaccess.js';
 
 const LS_KEY = MOBILE ? 'atc-settings-mobile' : 'atc-settings';
 
@@ -77,10 +78,10 @@ const NEW_ON = ['ao', 'ortho', 'grass'];
 // the voices and not the bubbles; somebody in an office wants neither and
 // still wants the city. `chatter` is the master (off = the crowd goes back to
 // being scenery), the other two only say how a line is delivered.
-const DEFAULTS = { preset: 'medium', ...PRESETS.medium, resScale: AUTO_SCALE, season: 'auto', weather: 'auto', mouseLook: true, volume: 0.8,
+const DEFAULTS = { preset: 'medium', ...PRESETS.medium, resScale: AUTO_SCALE, mouseLook: true, volume: 0.8,
   graphicsApi: 'webgpu', globalIllumination: true, colorGrading: true,
   showFps: false, showNames: true, nameDist: NAME_RANGES[1],
-  chatter: true, chatBubbles: true, chatVoice: true, ...WORLD };
+  chatter: true, chatBubbles: true, chatVoice: true, ...WORLD_DEFAULTS };
 
 // The live settings object — handed out by reference so main can keep one pointer to it.
 const S = MOBILE
@@ -91,13 +92,7 @@ export function getSettings() { return S; }
 // Older profiles persisted WebGL on every unrelated settings change and
 // after device loss. Only an explicit menu choice can opt into it now.
 let preferredApi = DEFAULTS.graphicsApi;
-// May this session run on a developer's own traffic, crowd and police? Only
-// in Dev and never in co-op (shareWorld). `kept` is what storage held.
-let free = false, kept = {}, resync = () => {};
-/** Co-op: those three numbers are everybody's, so a ?devmode choice is set
- *  aside for the session (kept in storage for the next one). */
-let shared = false;
-let savedClimate = null;
+let world, shared = false, resync = () => {}, refreshAccess = () => {};
 let roomClimate = {};
 export function climateSettings() { return shared ? roomClimate : (roomRules ?? S); }
 export function setRoomSeason(season) {
@@ -107,21 +102,17 @@ export function setRoomSeason(season) {
 export function shareWorld() {
   shared = true;
   resetDevTime();
-  if (free) kept = storedWorld(S);
-  free = false;
-  Object.assign(S, WORLD);
-  resync();
+  refreshAccess();
   return S;
 }
 
 // Merge the saved blob over defaults, but only keys we know and only matching types — an
 // old or hand-edited localStorage entry must never punch a hole in the settings object.
 function load() {
-  free = isDevMode() && !shared;
-  let automatic = true;
+  let saved, automatic = true;
   try {
     const raw = localStorage.getItem(LS_KEY);
-    const saved = JSON.parse(raw || '{}');
+    saved = JSON.parse(raw || '{}');
     preferredApi = saved.webglOptIn === true && saved.graphicsApi === 'webgl' ? 'webgl' : DEFAULTS.graphicsApi;
     // Keep personal choices on upgrade without importing desktop graphics.
     if (MOBILE && !raw) {
@@ -130,7 +121,7 @@ function load() {
         saved[k] = previous[k];
     }
     for (const k of Object.keys(DEFAULTS))
-      if (typeof saved[k] === typeof DEFAULTS[k]) S[k] = saved[k];
+      if (!(k in WORLD_DEFAULTS) && typeof saved[k] === typeof DEFAULTS[k]) S[k] = saved[k];
     // Older versions saved even the default name on unrelated changes.
     // A real manual choice is indistinguishable, so preserve every such name.
     const named = typeof saved.preset === 'string' && Object.hasOwn(PRESETS, saved.preset);
@@ -173,22 +164,15 @@ function load() {
     if (!NAME_RANGES.includes(S.nameDist))
       S.nameDist = NAME_RANGES.reduce((a, b) =>
         Math.abs(b - S.nameDist) < Math.abs(a - S.nameDist) ? b : a, NAME_RANGES[1]);
-    // a stored traffic, crowd or police value never leaks into the classic game
-    kept = storedWorld(saved);
-    Object.assign(S, worldValues(saved, free));
-  } catch { /* corrupt blob → keep defaults */ }
+  } catch { /* corrupt blob, keep defaults */ }
+  world = worldPreferences(S, LS_KEY, saved, () => shared);
   S.v = SCHEMA;
   S.graphicsApi = preferredApi;
   if (automatic) quality.start();
-  // Keep Dev previews out of a regular player's saved graphics preferences.
-  if (free) {
-    savedClimate = { season: S.season, weather: S.weather };
-    if (S.weather === 'snow') S.season = 'winter';
-  }
 }
 function save() {
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify(quality.store({ ...forStorage(S, kept, free), ...savedClimate,
+    localStorage.setItem(LS_KEY, JSON.stringify(quality.store({ ...world.store(),
       graphicsApi: preferredApi, webglOptIn: preferredApi === 'webgl' })));
   } catch { /* private mode etc. */ }
 }
@@ -242,32 +226,11 @@ export function initSettings(apply, proposeDay, graphics) {
     row.appendChild(sel);
     return row;
   }
-  function climateRow(key, title, opts) {
-    const row = selectRow(key, title, opts, value => {
-      if (shared) return;
-      // Regular profiles remember their preferred season underneath snow.
-      if (!free && key === 'weather') S.weather = value;
-      else Object.assign(S, climateChoice(S, key, value));
-      if (!free) save();
-      syncUI();
-      apply(S, key);
-    });
-    refreshers.push(() => {
-      const field = row.lastChild;
-      field.disabled = shared;
-      if (shared) field.value = roomClimate[key] ?? 'auto';
-      else if (key === 'season' && S.weather === 'snow') field.value = 'winter';
-      field.title = shared ? 'Ve společné hře mají všichni stejné počasí.' : '';
-    });
-    return row;
-  }
-  function climateRows() {
-    return [
-      climateRow('season', 'Roční období', [['auto', 'Podle data'], ['spring', 'Jaro'],
-        ['summer', 'Léto'], ['autumn', 'Podzim'], ['winter', 'Zima']]),
-      climateRow('weather', 'Počasí', [['auto', 'Proměnlivé'], ['clear', 'Jasno'],
-        ['rain', 'Déšť'], ['fog', 'Mlha'], ['snow', 'Sníh']]),
-    ];
+  function changeWorld(key, value, dev = false) {
+    if (!world.pick(key, value, dev)) return;
+    if (dev && WORLD_ROWS.some(([name]) => name === key)) save();
+    syncUI();
+    apply(S, key === 'auto' ? 'weather' : key);
   }
   function toggleRow(key, label) {
     const row = el('label', 'atc-opt', `<span class="atc-opt-label">${label}</span>`);
@@ -304,16 +267,12 @@ export function initSettings(apply, proposeDay, graphics) {
   }
 
   // ---- panel DOM ----
-  // Three TABS rather than one long scroll: the graphics list has grown to
-  // sixteen rows and the game options were falling off the bottom of it, and
-  // the dev tools have no business being in the same list as the volume
-  // slider. Tabs also give the dev section somewhere to put a live readout
-  // without it hovering over the game.
   const panel = el('div'); panel.id = 'atc-set';
   const head = el('div', 'atc-set-head', '<h2>Nastavení</h2>');
   const fullscreen = fullscreenControl();
   if (fullscreen) head.appendChild(fullscreen);
   const closeBtn = el('button', 'atc-set-close', '✕');
+  closeBtn.setAttribute('aria-label', 'Zavřít nastavení');
   head.appendChild(closeBtn);
   const tabs = el('div', 'atc-set-tabs');
   const body = el('div', 'atc-set-body');
@@ -331,7 +290,9 @@ export function initSettings(apply, proposeDay, graphics) {
     return d;
   }
   function showTab(id) {
-    devDay?.show(id === 'dev' && panel.classList.contains('atc-open'));
+    if (id === 'world' && world.online) return;
+    devDay?.show(id === 'dev' && !roomRules && panel.classList.contains('atc-open'));
+    body.scrollTop = 0;
     for (const b of tabs.children) b.classList.toggle('on', b.dataset.tab === id);
     for (const k of Object.keys(pages)) pages[k].classList.toggle('on', k === id);
     // the campaigns page is filled by whoever knows the campaigns (main.js,
@@ -341,7 +302,15 @@ export function initSettings(apply, proposeDay, graphics) {
 
   const gPage = page('gfx', 'Grafika');
   const hPage = page('game', 'Hra');
+  const wPage = page('world', 'Svět');
+  const wTab = tabs.lastChild;
   page('story', 'Kampaně');
+  const paintWorld = worldPage(el, wPage, S, world, changeWorld);
+  refreshers.push(() => {
+    wTab.hidden = world.online;
+    if (world.online && wPage.classList.contains('on')) showTab('game');
+    paintWorld();
+  });
   const gGrid = el('div', 'atc-set-grid');
   const heading = title => el('h3', 'atc-set-h3', title);
   const detailNote = el('p', 'atc-set-ultra');
@@ -439,8 +408,6 @@ export function initSettings(apply, proposeDay, graphics) {
     toggleRow('rays', 'Sluneční paprsky'),
     toggleRow('flare', 'Odlesky slunce'),
     toggleRow('mblur', 'Rozmazání při pohybu'),
-    heading('Prostředí'),
-    ...climateRows(),
     heading('Pokročilé'),
     reset,
     api, apiInfo,
@@ -474,35 +441,40 @@ export function initSettings(apply, proposeDay, graphics) {
   // tabs and their listeners intact across changes of account.
   const regularRows = refreshers.length;
   function addDevTab() {
-    devDay = makeDevDay(el, climateRows(), () => shared, resetClimate => {
-      if (resetClimate) {
-        S.season = S.weather = 'auto';
-        syncUI();
-      }
-      apply(S, 'weather');
-    }, proposeDay, () => roomClimate.season);
-    refreshers.push(devDay.refresh);
-    const w = el('div', 'atc-set-grid');
+    const pick = (key, value) => changeWorld(key, value, true);
+    const climate = climatePicker(el, S, pick);
+    devDay = makeDevDay(el, climate.section, () => shared, reset => {
+      if (reset) pick('auto');
+      else apply(S, 'weather');
+    }, proposeDay, () => roomClimate.season, () => world.dev && !roomRules);
+    refreshers.push(() => {
+      devDay.section.hidden = !!roomRules;
+      devDay.refresh();
+      climate.refresh();
+    });
+    const grid = el('div', 'atc-set-grid');
     for (const [k, label, rungs] of WORLD_ROWS) {
-      const row = w.appendChild(selectRow(k, label, rungs)), sel = row.lastChild;
-      refreshers.push(() => { sel.disabled = !free; });
+      const row = grid.appendChild(selectRow(k, label, rungs, value => {
+        if (row.isConnected) pick(k, value);
+      }));
+      refreshers.push(() => { row.lastChild.disabled = world.online; });
     }
-    page('dev', '🛠 Dev').append(devDay.section, el('h3', 'atc-set-h3', 'Provoz a lidé'), w, el('p', 'atc-set-note',
+    const police = policeSwitch(el, S, pick);
+    grid.append(police.section);
+    refreshers.push(() => {
+      police.section.hidden = world.online;
+      police.refresh();
+    });
+    devDay.section.append(el('h3', 'atc-set-h3', 'Provoz a lidé'), grid, el('p', 'atc-set-note',
       'V multiplayeru mají všichni stejnou hustotu provozu, počet chodců a policejních hlídek.'));
+    page('dev', '🛠 Dev').append(devDay.section);
   }
-  if (isDevMode()) addDevTab();
-  onDevModeChange(enabled => {
-    if (enabled === !!pages.dev) return;
-    if (free) kept = storedWorld(S);
-    free = enabled && !shared;
-    Object.assign(S, worldValues(kept, free));
-    if (enabled) {
-      if (free) {
-        savedClimate = { season: S.season, weather: S.weather };
-        if (S.weather === 'snow') S.season = 'winter';
-      }
-      addDevTab();
-    } else {
+  if (world.dev) addDevTab();
+  refreshAccess = () => {
+    if (!world.reconcile()) return;
+    if (world.online || !world.dev || world.testingFree) resetDevTime();
+    if (world.dev && !pages.dev) addDevTab();
+    if (!world.dev && pages.dev) {
       if (pages.dev.classList.contains('on')) showTab('gfx');
       devDay.show(false);
       devDay = null;
@@ -510,15 +482,14 @@ export function initSettings(apply, proposeDay, graphics) {
       delete pages.dev;
       tabs.querySelector('[data-tab="dev"]').remove();
       refreshers.length = regularRows;
-      if (!shared) {
-        resetDevTime();
-        Object.assign(S, savedClimate);
-        savedClimate = null;
-      }
     }
+    devDay?.show(!roomRules && pages.dev.classList.contains('on') && panel.classList.contains('atc-open'));
     syncUI();
-    if (!shared) apply(S);
-  });
+    apply(S);
+  };
+  onDevModeChange(refreshAccess);
+  onPremiumChange(refreshAccess);
+  onRoomRulesChange(refreshAccess);
   panel.append(head, tabs, body);
   showTab('gfx');
 
@@ -544,7 +515,9 @@ export function initSettings(apply, proposeDay, graphics) {
   // very click meant for a checkbox.
   function openPanel() {
     panel.classList.add('atc-open'); document.body.dataset.panelOpen = '1';
-    devDay?.show(pages.dev.classList.contains('on'));
+    refreshAccess();
+    syncUI(); // The player may have entered a world since opening settings in the menu.
+    devDay?.show(!roomRules && pages.dev.classList.contains('on'));
     if (pages.story.classList.contains('on')) showTab('story');   // (its list may have changed since)
   }
   function closePanel() {
@@ -565,7 +538,7 @@ export function initSettings(apply, proposeDay, graphics) {
   // consumes Escape to release the lock first, so the panel closes on the second press —
   // which is exactly the natural order (free the cursor, then dismiss the dialog).
   window.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !panel.classList.contains('atc-open')) return;
+    if (e.key !== 'Escape' || !panel.classList.contains('atc-open') || e.target?.closest?.('dialog[open]')) return;
     e.stopPropagation();
     closePanel();
   }, true);

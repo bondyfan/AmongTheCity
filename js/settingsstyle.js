@@ -1,3 +1,5 @@
+import { WORLD_CSS } from './settings-world-style.js';
+
 // ---- Settings panel: its stylesheet ----
 // Split out of js/settings.js (like js/menustyle.js from js/menu.js) so the
 // panel's behaviour stays one readable file. Injected once by initSettings().
@@ -15,7 +17,7 @@ export const SETTINGS_CSS = `
 .atc-vote button { min-height: 40px; }
 .atc-vote .atc-pn-body { font-size: 15px; padding-top: 18px; user-select: text; }
 .atc-vote .atc-pn-sub { font-variant-numeric: tabular-nums; }
-#atc-dev-day [hidden] { display: none; }
+#atc-set [hidden] { display: none !important; }
 /* ---- tabs ---- */
 .atc-set-tabs {
   display: flex; gap: 4px; padding: 0 14px; border-bottom: 1px solid #2a3550;
@@ -40,7 +42,7 @@ export const SETTINGS_CSS = `
 #atc-dev-day .day-controls { flex-wrap: wrap; gap: 8px; cursor: default; }
 #atc-dev-day .day-fields { margin-right: auto; font-weight: bold; }
 #atc-dev-day .day-fields select { font: 600 16px ui-monospace, monospace; }
-#atc-dev-day button { font-weight: bold; min-height: 32px; white-space: nowrap; }
+#atc-dev-day .atc-set-act { font-weight: bold; min-height: 32px; white-space: nowrap; }
 #atc-dev-day button:disabled { opacity: .5; cursor: default; }
 #atc-dev-day .day-controls button:first-of-type:not(:disabled),
 #atc-dev-day[data-mode="shared"] .day-controls button {
@@ -99,7 +101,7 @@ html:not(.mobile) body:has(#hud:not(.hidden) #wanted:not(.hidden)) #atc-gear {
   background: none; border: 1px solid rgba(255,255,255,0.3); color: inherit; font-size: 16px;
 }
 .atc-set-close:hover { background: rgba(255,255,255,0.1); }
-.atc-set-body { padding: 12px 20px 18px; overflow-y: auto; }
+.atc-set-body { padding: 12px 20px 18px; overflow-y: auto; overscroll-behavior: contain; }
 .atc-set-h3 {
   font-size: 13px; letter-spacing: 2px; text-transform: uppercase; opacity: 0.7;
   margin: 12px 0 8px;
@@ -150,7 +152,7 @@ html:not(.mobile) body:has(#hud:not(.hidden) #wanted:not(.hidden)) #atc-gear {
   .atc-set-body { padding: 10px 12px 14px; }
   .atc-set-head { padding: 8px 12px; }
   .atc-set-tabs { flex: 0 0 auto; padding-inline: 5px; gap: 0; overflow-x: auto; }
-  .atc-set-tab { padding: 9px 7px; }
+  .atc-set-tab { padding: 9px clamp(4px,1.3vw,7px); white-space: nowrap; font-size: clamp(11px,3.55vw,13px); flex: 1; }
   .atc-set-page[data-tab="gfx"] .atc-opt { padding: 6px 9px; }
   .atc-set-page[data-tab="gfx"] select { flex-shrink: 0; min-height: 32px; }
 }
@@ -164,4 +166,18 @@ html:not(.mobile) body:has(#hud:not(.hidden) #wanted:not(.hidden)) #atc-gear {
 .atc-camp-card small { display: block; opacity: 0.75; font-size: 12px; margin-top: 3px; }
 .atc-camp-card .atc-camp-state { opacity: 0.9; }
 .atc-camp-card .atc-camp-run { color: #ffd46c; white-space: nowrap; }
+@media (max-height: 540px) {
+  #atc-set:has([data-tab="world"].on) .atc-set-body { padding: 8px 12px 12px; }
+  #atc-set .atc-set-head { padding-block: 4px; }
+}
+/* In a short landscape window, navigation and window actions share one line. */
+@media (min-width: 561px) and (max-height: 380px) {
+  #atc-set .atc-set-head { padding: 3px 8px; min-height: 45px; }
+  .atc-set-head h2, .atc-set-head .atc-fullscreen span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .atc-set-head .atc-fullscreen { padding: 0; }
+  .atc-set-tabs { position: absolute; inset: 0 94px auto 0; padding: 0 8px; height: 44px; overflow-x: auto; }
+  .atc-set-tab { padding-inline: 9px; white-space: nowrap; margin: 0; }
+  #atc-set:has([data-tab="world"].on) .atc-set-body { padding: 5px 10px 8px; }
+}
+${WORLD_CSS}
 `;

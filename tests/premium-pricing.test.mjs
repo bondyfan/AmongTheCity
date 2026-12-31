@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { openPricing } from '../js/premium/pricing/open.js';
-import { previewIndex, previews } from '../js/premium/pricing/features.js';
+import { groups, previewIndex, previews } from '../js/premium/pricing/features.js';
+import { emblem } from '../js/premium/pricing/symbols.js';
 import { illustration } from '../js/premium/pricing/scenes.js';
 import { billingMode } from '../js/premium/pricing/plans.js';
 import { PRICES } from '../js/premium/access.js';
@@ -15,11 +16,15 @@ test('pricing is inert outside a browser and imports no 3D runtime', async () =>
 });
 
 test('each offer has its own labelled preview and local illustration', () => {
-  assert.equal(new Set(previews.map(p => p.id)).size, 23);
+  assert.equal(previews.length, 25);
+  assert.equal(new Set(previews.map(p => p.id)).size, previews.length);
+  assert.equal(new Set(previews.map(p => illustration(p.art))).size, previews.length);
+  assert.deepEqual(groups.map(group => group.name), ['Svět','Auta','Domov','Styl','Parta']);
   for (const [index, item] of previews.entries()) {
     assert.ok(offerCopy(item.id)?.title, item.id);
     assert.equal(previewIndex(item.id), index);
-    assert.ok(item.title && item.description);
+    assert.ok(item.title && item.description && item.hint);
+    assert.doesNotMatch(emblem(item.id), /undefined/);
     assert.doesNotMatch(item.description, /připravujeme|v plánu|bude v ceně/iu);
     const art = illustration(item.art);
     assert.match(art, /^<svg .*aria-hidden="true">/);
@@ -27,6 +32,25 @@ test('each offer has its own labelled preview and local illustration', () => {
   }
   for (const invalid of ['__proto__', 'constructor', '<img>', undefined, null, {}])
     assert.equal(previewIndex(invalid), 0);
+});
+
+test('solo settings and hosted multiplayer are separate offers', () => {
+  const solo = offerCopy('world', 'settings/world');
+  assert.equal(solo.back, 'Zpět do nastavení');
+  assert.match(solo.benefit, /Jen v sólové hře.*počasí.*roční období.*hustotu provozu.*vypnout policii/);
+  assert.equal(previews[previewIndex('world')].description, solo.benefit);
+  assert.match(previews[previewIndex('rooms')].description, /místnost.*přátele.*bez Premium/);
+  assert.notEqual(previewIndex('world'), previewIndex('rooms'));
+});
+
+test('Premium can propose features and fixes, Free can vote and ranking is a priority', () => {
+  const offer = offerCopy('feedback', 'feedback');
+  const item = previews[previewIndex('feedback')];
+  assert.equal(item.id, 'feedback');
+  assert.equal(offer.back, 'Zpět k návrhům');
+  assert.equal(offer.benefit, item.description);
+  assert.match(item.description, /S Premium přidáš nápad nebo nahlásíš chybu.*Hlasovat můžeš i zdarma.*přednost/);
+  assert.match(offer.free, /bez Premium.*hlasovat/);
 });
 
 test('preview never starts billing, even on a checkout-enabled server', () => {

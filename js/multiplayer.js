@@ -83,7 +83,7 @@ function positionLabel(pos) {
 async function deleteAccount() {
   const uid = account()?.uid;
   if (!uid) return;
-  if (await confirmPanel({ title: 'Smazat herní účet?', text: 'Smažeš uloženou kampaň, volnou hru i postavu na obou serverech. Tuto akci nelze vrátit.',
+  if (await confirmPanel({ title: 'Smazat herní účet?', text: 'Smažeš uloženou kampaň, volnou hru, postavu na obou serverech i své návrhy a hlasy. Tuto akci nelze vrátit.',
     yes: 'Smazat účet', no: 'Zpět', danger: true })) await request('delete', { uid });
 }
 
@@ -157,7 +157,8 @@ async function lobby(accountOnly = false) {
         if (e.status === 409) await restoreAccount();
         await confirmPanel({ title:'Postavu se nepodařilo smazat', text:e.message, yes:'Zpět', no:'Zavřít' });
       }
-    } else if (choice?.action === 'friends') await openFriends();
+    } else if (choice?.action === 'feedback') await choice.open(choice.owner);
+    else if (choice?.action === 'friends') await openFriends();
     else return choice;
     if (anyPanelOpen() || !account()) return null;
   }
@@ -278,6 +279,21 @@ function lobbyPage(accountOnly) {
       const remove = () => done({ action:'removeCharacter', character, owner });
       if (accountOnly) {
         unbindPremium = bindAdminPremium(page,owner);
+        const feedback = el('button', 'mp-profile atc-btn ghost mp-feedback');
+        feedback.type = 'button';
+        feedback.setAttribute('aria-haspopup','dialog');
+        feedback.append(el('span', '', 'Návrhy do hry'), el('span', '', 'Hlasovat zdarma ›'));
+        feedback.onclick = async () => {
+          feedback.disabled = true;
+          try {
+            const { openFeedback } = await import('./premium/feedback/board.js');
+            if (p.isOpen && feedback.isConnected) done({ action:'feedback', owner, open:openFeedback });
+          } catch {
+            feedback.disabled = false;
+            note.textContent = 'Návrhy se nepodařilo načíst. Zkus to znovu.';
+          }
+        };
+        page.append(feedback);
         page.append(link(character ? 'Upravit postavu pro multiplayer' : 'Vytvořit postavu pro multiplayer', edit));
         if (character) page.append(link('Smazat postavu pro multiplayer', remove));
         page.append(el('p', '', 'Kampaň a volná hra se ukládají zvlášť. Jako host máš v tomto prohlížeči vlastní postup.'));
@@ -292,7 +308,8 @@ function lobbyPage(accountOnly) {
         const back = el('button', 'atc-menu-btn primary', 'Zpět do hry');
         back.onclick = () => done(true);
         page.append(back, link('Smazat herní účet', () => done({ action: 'delete' })));
-        back.focus();
+        // Keep the account actions in view even on a short landscape screen.
+        back.focus({preventScroll:true});
         return;
       }
       if (!character) {

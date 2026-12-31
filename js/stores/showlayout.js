@@ -13,7 +13,7 @@
 // round the corner of a workshop hall) has only one wall where that fits.
 
 import { SILVIA_PEARL, ROADSTER_WHITE, RX7_WINE } from '../carlook.js';
-import { relaxed } from '../playrules.js';
+import { relaxed, soloPoliceOff } from '../playrules.js';
 import { makeSite, shopRect, inRing, hashK } from './site.js';
 import { roomOf } from './layout.js';
 import { planGallery } from './showplan.js';
@@ -139,7 +139,7 @@ export function watchDisplay(car, d) {
   if (car.owned) { s.gone = true; return false; }      // bought: nobody's business from here on
   if (!leftLot(s.o, car.x, car.z)) return false;
   s.gone = true;
-  if (relaxed) return false;
+  if (relaxed || soloPoliceOff) return false;
   d.wanted?.add(THEFT_HEAT, THEFT_NOUN);
   d.toast?.('Alarm autosalonu', { icon: '🚨', kind: 'warn', sub: 'Odjel jsi s vystaveným vozem. Jde po tobě policie.' });
   return true;

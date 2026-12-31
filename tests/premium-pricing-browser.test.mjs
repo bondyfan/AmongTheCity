@@ -16,9 +16,11 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
   const { chromium } = await import(PLAYWRIGHT_MODULE || 'playwright-core');
   let server, browser, page;
   const errors = [], actions = [];
-  let status = { active: false, checkoutAvailable: false };
+  let status = { active: false, checkoutAvailable: false }, profile = {};
   const capture = async name => {
-    if (CAPTURE_DIR) await page.screenshot({path:join(CAPTURE_DIR, name + '.jpg'), quality:91});
+    if (!CAPTURE_DIR) return;
+    if (touch) await page.waitForTimeout(200); // Let the browser's tap highlight fade.
+    await page.screenshot({path:join(CAPTURE_DIR, name + '.jpg'), quality:91});
   };
   const click = loc => touch ? loc.tap() : loc.click();
   const focused = loc => loc.evaluate(el => document.activeElement === el);
@@ -36,7 +38,7 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
       const req = route.request(), address = req.url();
       if (address.endsWith('/health'))
         return route.fulfill({ json:{ ready:true, players:2 }, headers:{ 'Access-Control-Allow-Origin':'*' } });
-      if (address === url + 'account/profile') return route.fulfill({ json:{} });
+      if (address === url + 'account/profile') return route.fulfill({ json:profile });
       if (address === url + 'account/premium/status')
         return route.fulfill({ json:{ uid:'pricing-test', mode:'test', ...status } });
       if (address.startsWith(url + 'account/premium/')) {
@@ -79,17 +81,39 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
       await capture('menu-' + size);
       await click(entry);
       await dialog.waitFor();
-      if (touch && CAPTURE_DIR) await page.waitForTimeout(300); // Let the browser's tap highlight fade.
       await capture('pricing-' + size);
       assert.equal(await page.getByRole('dialog',{name:/Among The City Premium/}).count(),1);
       assert.ok(await focused(back));
-      assert.equal(await picker.locator('option').count(),23);
+      const failures = await dialog.evaluate(root => {
+        const issues = [];
+        const select = root.querySelector('select');
+        const detail = root.querySelector('.premium-detail');
+        const list = root.querySelector('.premium-list');
+        const card = root.querySelector('.premium-card');
+        for (let i=0; i<select.options.length; i++) {
+          const current = root.querySelector('.premium-benefit[aria-pressed=true]:not([hidden])');
+          const box = current.getBoundingClientRect();
+          const frame = list.getBoundingClientRect();
+          if (select.selectedIndex !== i || select.value !== root.querySelector('h3').textContent ||
+              !current.innerText.startsWith(select.value) ||
+              box.top < frame.top - 1 || box.bottom > frame.bottom + 1 ||
+              detail.scrollHeight > detail.clientHeight + 1 || card.scrollHeight > card.clientHeight + 1 ||
+              [card, list, detail, current].some(node => node.scrollWidth > node.clientWidth + 1))
+            issues.push([select.value, box.top - frame.top, frame.bottom - box.bottom,
+              detail.scrollHeight - detail.clientHeight, card.scrollHeight - card.clientHeight]);
+          root.querySelector('.premium-next').click();
+        }
+        return issues;
+      });
+      assert.deepEqual(failures, [], size + ' full carousel and overflow');
+      assert.equal(await picker.locator('option').count(),25);
+      assert.equal(await picker.locator('optgroup').count(),5);
       assert.equal(await dialog.getByRole('region', {name:'Výhody Premium'}).count(), 1);
-      assert.equal(await dialog.locator('.premium-navigation strong').textContent(), 'Co získáš');
-      assert.match(await dialog.locator('.premium-preview p').innerText(), /Stavařově je v ceně/);
+      assert.equal(await picker.inputValue(), 'Svět pro jednoho');
+      assert.match(await dialog.locator('.premium-preview p').innerText(), /sólové hře.*počasí.*roční období.*hustotu provozu.*vypnout policii/);
       assert.equal(await dialog.locator('.premium-status').textContent(), '');
       assert.match(await dialog.locator('.premium-prices').innerText(), /99 Kč měsíčně/);
-      assert.doesNotMatch(await dialog.innerText(), /899|ročně|roční|299 Kč/iu);
+      assert.doesNotMatch(await dialog.innerText(), /899|ročně|roční předplatné|299 Kč|připravujeme/iu);
       assert.equal(await dialog.locator('.premium-copy button:visible').count(),1);
       assert.ok(await dialog.evaluate(el => {
         const body = el.querySelector('.premium-body');
@@ -104,9 +128,32 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
       await page.keyboard.press('Tab');
       assert.ok(await focused(back));
       await click(dialog.locator('.premium-next'));
-      assert.equal(await picker.inputValue(), 'Až deset aut');
-      await picker.selectOption({index:3});
+      assert.equal(await picker.inputValue(), 'Rychlá cesta');
+      await click(dialog.locator('.premium-topic').filter({ hasText:'Domov' }));
+      assert.match(await dialog.locator('.premium-preview p').innerText(), /Stavařově je v ceně/);
+      await click(dialog.locator('[data-feature=pets]'));
+      assert.equal(await picker.inputValue(), 'Vlastní pes');
+      await picker.selectOption({label:'Vlastní závody'});
       assert.equal(await picker.inputValue(), 'Vlastní závody');
+      await click(dialog.locator('.premium-prev'));
+      assert.equal(await picker.inputValue(), 'Soukromý svět');
+      await capture('rooms-' + size);
+      await click(dialog.locator('[data-feature=feedback]'));
+      assert.equal(await picker.inputValue(), 'Návrhy do hry');
+      assert.match(await dialog.locator('.premium-preview p').innerText(), /Hlasovat můžeš i zdarma.*přednost/);
+      if (touch && CAPTURE_DIR) await page.waitForTimeout(300);
+      await capture('feedback-' + size);
+      await dialog.locator('.premium-topic[aria-pressed=true]').focus();
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await picker.inputValue(), 'Svět pro jednoho');
+      await dialog.locator('[data-feature=world]').focus();
+      await page.keyboard.press('ArrowUp');
+      assert.equal(await picker.inputValue(), 'Kavárna a loď');
+      await click(dialog.locator('.premium-next'));
+      assert.equal(await picker.inputValue(), 'Až deset aut');
+      await capture('fleet-' + size);
+      await click(dialog.locator('[data-feature=tools]'));
+      assert.equal(await picker.inputValue(), 'Výbava do dílny');
       await page.keyboard.press('Escape');
       await closed();
       assert.ok(await focused(entry));
@@ -156,12 +203,33 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
     });
     assert.equal(await store(),before);
 
+    await click(page.locator('#atc-gear'));
+    await click(page.locator('button[data-tab=world]'));
+    const locked = page.locator('#atc-set .sw-locked');
+    for (const escape of [true, false]) {
+      await click(locked);
+      await dialog.waitFor();
+      assert.equal(await dialog.locator('h3').innerText(), 'Svět pro jednoho');
+      assert.equal(await back.innerText(), 'Zpět do nastavení');
+      await capture('settings-world-' + (touch ? 'touch' : 'pc'));
+      await click(dialog.locator('.premium-next'));
+      if (escape) await page.keyboard.press('Escape');
+      else await click(back);
+      await closed();
+      assert.ok(await focused(locked));
+      assert.equal(await page.locator('#atc-set.atc-open .atc-set-page.on[data-tab=world]').count(),1);
+      assert.equal(await page.evaluate(() => document.body.dataset.panelOpen),'1');
+    }
+    await page.keyboard.press('Escape');
+    await page.locator('#atc-set.atc-open').waitFor({state:'hidden'});
+
     // Account API uses a local fixture. No external URL can be opened.
     await click(entry);
     await dialog.waitFor();
     assert.doesNotMatch(await dialog.innerText(), /připravujeme/iu);
     await click(dialog.getByRole('button',{name:'Zaplatit'}));
     assert.match(await dialog.locator('.premium-status').textContent(), /Platby připravujeme/);
+    await capture('pay-' + (touch ? 'touch' : 'pc'));
     await click(back);
     await closed();
     await click(entry);
@@ -185,6 +253,21 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
     assert.equal(await dialog.locator('.premium-prices button:visible').count(),0);
     await page.evaluate(async () => (await import('/js/premium/access.js')).bindPremiumAccount(null,false));
     assert.equal(await dialog.locator('.premium-copy button:visible').count(),1);
+    assert.equal(await dialog.locator('.premium-status').textContent(), '');
+    profile = { uid:'p'+'1'.repeat(32), devModeMs:60000 };
+    await page.evaluate(async () => {
+      const {fetchAccount} = await import('/js/account-profile.js');
+      const {bindProfilePremium} = await import('/js/premium/access.js');
+      await bindProfilePremium((await fetchAccount('profile')).data);
+    });
+    assert.equal(await dialog.locator('.premium-prices').isVisible(), false);
+    assert.match(await dialog.locator('.premium-status').textContent(), /administrátor zdarma/);
+    await capture('admin-' + (touch ? 'touch' : 'pc'));
+    await page.evaluate(async uid => (await import('/js/premium/access.js')).setAdminPremium(uid,false), profile.uid);
+    assert.equal(await dialog.locator('.premium-status').textContent(), '');
+    assert.equal(await dialog.locator('.premium-prices button:visible').count(),1);
+    profile = {};
+    await page.evaluate(async () => (await import('/js/premium/access.js')).bindPremiumAccount(null,false));
     await click(back);
     await closed();
     assert.deepEqual(actions, []);
@@ -192,7 +275,7 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
       const {openPricing} = await import('/js/premium/pricing/open.js');
       const c = new AbortController();
       const p = openPricing({ feature:'tuning', source:'plate', signal:c.signal });
-      if (document.querySelector('.premium-picker span')?.textContent !== 'Vlastní SPZ') throw Error('Wrong feature');
+      if (document.querySelector('.premium-detail h3')?.textContent !== 'Vlastní SPZ') throw Error('Wrong feature');
       const duplicate = openPricing();
       if (document.querySelectorAll('dialog.atc-premium').length !== 1) throw Error('Duplicate');
       c.abort();
@@ -229,6 +312,7 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
     await click(page.getByRole('button',{name:'Cena a výhody'}));
     await dialog.waitFor();
     assert.equal(await picker.inputValue(), 'Vlastní postava');
+    await capture('creator-webgpu-' + (touch ? 'touch' : 'pc'));
     assert.equal(await dialog.locator('.premium-copy button:visible').count(),1);
     await page.keyboard.press('Escape');
     await closed();

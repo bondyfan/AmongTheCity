@@ -21,7 +21,8 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   const keys = await generateKeyPair('RS256');
   const audience = 'atc-test.apps.googleusercontent.com';
   const vars = { GOOGLE_CLIENT_ID: audience, LOCAL_OAUTH_JWK: JSON.stringify(await exportJWK(keys.publicKey)),
-    DEV_ACCOUNT_EMAIL: 'alpha@gmail.com', HEALTH_TTL_MS: '0', UPGRADES_PER_MIN: '1000' };
+    DEV_ACCOUNT_EMAIL: 'alpha@gmail.com', ADDITIONAL_DEV_ACCOUNT_EMAILS: 'second@gmail.com, THIRD@gmail.com',
+    HEALTH_TTL_MS: '0', UPGRADES_PER_MIN: '1000' };
   let w = await startWorker(vars);
   const jwt = (sub, claims = {}) => new SignJWT({ sub, email_verified: true, email: sub + '@gmail.com', aud: audience,
     iss: 'https://accounts.google.com', exp: Math.floor(Date.now()/1000) + 600, ...claims })
@@ -80,6 +81,16 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   assert.ok((await api('profile', A.session)).devModeMs > 0);
   assert.equal(B.devModeMs, undefined);
   assert.equal((await api('profile', B.session, { autoDev: true, email: vars.DEV_ACCOUNT_EMAIL })).devModeMs, undefined);
+  await testContext.test('additional admins require an exact verified Google email', async () => {
+    await api('login', await jwt('second', { email_verified: false }), {}, 403);
+    const second = await login('second');
+    assert.ok(second.devModeMs > 0);
+    assert.ok((await api('profile', second.session)).devModeMs > 0);
+    assert.ok((await login('third')).devModeMs > 0);
+    assert.equal((await login('notsecond')).devModeMs, undefined);
+    assert.equal((await login('second+other')).devModeMs, undefined);
+    assert.ok(!JSON.stringify(second).includes('@'));
+  });
   assert.ok(!JSON.stringify(A).includes('@'));
   const other = await api('login', await jwt('delta', { email: 'ALPHA@GMAIL.COM' }));
   assert.ok(other.devModeMs > 0);

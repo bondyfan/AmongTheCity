@@ -40,6 +40,45 @@ function fleet(t,pois=offices,roads=street) {
   return {vehicles,parked,traffic,world,lot};
 }
 
+test('switching patrols off keeps taken cars and the station index for reactivation',t=>{
+  const {lot,parked,vehicles}=fleet(t);
+  lot.update(...origin);
+  const taken=parked[0];
+  taken.unlocked=true;
+  lot.clearPatrols();
+  assert.deepEqual(parked,[taken]);
+  assert.equal(vehicles.cars.size,1);
+  assert.equal(lot.stations.length,3);
+  lot.update(...origin);
+  assert.equal(parked.length,3);
+  assert.ok(vehicles.cars.has(taken));
+});
+
+test('both current patrols and still-visible old trips retire without changing civilian or stolen slots',t=>{
+  const {traffic,vehicles}=fleet(t);
+  for (const [key,police] of [['town',1],['motorway#g1',2],['other',0]]) {
+    const car=traffic.spawnPatrol(1320,278);
+    const p={key,car,police,ghost:key.includes('#'),trip:key};
+    car.ai=p;
+    traffic.cars.add(car);
+    if (police) traffic.patrols.add(car);
+    if (p.ghost) traffic._ghosts.add(p);
+    else traffic._pool.set(key,p);
+  }
+  traffic._pool.set('stolen',{key:'stolen',police:1,stolen:1});
+  traffic.patrolP=0;
+  traffic.clearAmbient({patrolsOnly:true});
+  assert.equal(traffic.patrols.size,0);
+  assert.equal(traffic._ghosts.size,0);
+  assert.equal(vehicles.cars.size,1);
+  assert.deepEqual([...traffic._pool.keys()],['other','stolen']);
+  traffic._pool.set('bus',{key:'bus',fixed:{}});
+  traffic._pool.set('occupied',{key:'occupied',car:{seats:[{}]}});
+  traffic.clearAmbient();
+  assert.equal(vehicles.cars.size,0);
+  assert.deepEqual([...traffic._pool.keys()],['stolen','bus','occupied']);
+});
+
 test('Pardubice 1 has three distinct empty, dark and collidable police cars after repeated tile arrivals',t=>{
   const {lot,traffic,parked,vehicles}=fleet(t);
   assert.equal(offices.length,3);

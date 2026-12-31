@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { Duels, check, Refusal } from './duel.js';
 import { characterNameKey } from '../../../js/free-slots.js';
 import { Directory } from './directory.js';
+import { FeedbackBoard } from './feedback.js';
 
 const uuid = () => crypto.randomUUID();
 const peerId = value => typeof value === 'string' && /^p[0-9a-f]{32}$/.test(value);
@@ -23,6 +24,7 @@ export class SocialHub extends DurableObject {
       CREATE TABLE IF NOT EXISTS duels(id TEXT PRIMARY KEY, data TEXT);
       CREATE TABLE IF NOT EXISTS throttle(uid TEXT PRIMARY KEY, reset INTEGER, count INTEGER); `);
     this.directory = new Directory(this.sql);
+    this.board = new FeedbackBoard(ctx.storage);
     this.duels = new Duels(this);
     // Migrate once in stable registration order. Preserve existing profiles,
     // including duplicates. A later owner has to choose a free name to join.
@@ -35,6 +37,12 @@ export class SocialHub extends DurableObject {
     }
   }
   first(q,...args) { return this.sql.exec(q,...args).toArray()[0]; }
+  // Only authenticated PlayerProfile RPC can reach the board. A concurrent
+  // account deletion must not be followed by a late post or vote.
+  feedback(uid, command) {
+    if (!this.first('SELECT 1 FROM people WHERE uid=?', uid)) return { status:401 };
+    return this.board.run(uid, command);
+  }
   person(uid) {
     return this.first(`SELECT uid,COALESCE(name,username) AS name,rider,username,lookup IS NOT NULL AS hasEmail
       FROM people JOIN handles USING(uid) WHERE uid=?`,uid);
@@ -110,6 +118,7 @@ export class SocialHub extends DurableObject {
     for (const ws of this.ctx.getWebSockets(uid)) this.drop(ws,4001);
     this.duels.gone({uid});
     if (erase) {
+      this.board.erase(uid);
       this.sql.exec('DELETE FROM character_claims WHERE uid=?',uid);
       const peers = this.links(uid).map(l => l.sender === uid ? l.recipient : l.sender);
       this.sql.exec('DELETE FROM links WHERE sender=? OR recipient=?',uid,uid);

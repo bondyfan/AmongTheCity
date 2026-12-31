@@ -19,7 +19,7 @@ const OUT = 320;         // ms of the exit animation (toastOut in style.css)
 
 let _root = null;
 const _queue = [];
-const _live = [];        // { el, key, until }
+const _live = [];        // { el, key, group, until }
 let _timer = 0;
 
 function root() {
@@ -52,7 +52,7 @@ function show(t) {
   if (t.icon) el.appendChild(icon);
   el.appendChild(text);
   r.appendChild(el);
-  _live.push({ el, key: t.key, until: performance.now() + (t.ms ?? LIFE) });
+  _live.push({ el, key: t.key, group: t.group, until: performance.now() + (t.ms ?? LIFE) });
   return el;
 }
 
@@ -96,6 +96,18 @@ export function toast(text, opts = {}) {
     if (index >= 0) _live.splice(index, 1);
     urgent.remove();
   };
+}
+
+// Cancel a series of obsolete messages, even those waiting for a free slot.
+export function dismissToasts(group) {
+  if (!group) return;
+  for (const list of [_live, _queue]) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].group !== group) continue;
+      list[i].el?.remove();
+      list.splice(i, 1);
+    }
+  }
 }
 
 /** For a harness: what is on screen right now. */

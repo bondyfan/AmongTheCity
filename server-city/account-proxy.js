@@ -2,6 +2,7 @@
 // Forward credentials to the configured Worker, never to a client-selected URL.
 const cookie = '__Secure-atc';
 export const sessionSeconds = 90 * 86400;
+export const accountBodyLimit = action => action === 'save' ? 1048576 : action === 'feedback' ? 5120 : 1024;
 const sessionRE = /^[a-f0-9]{64}\.[a-f0-9]{32}$/;
 const reply = (data, status, value) => {
   const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' };
@@ -13,7 +14,7 @@ const reply = (data, status, value) => {
 export async function accountProxy(request, action, server, worker) {
   if (request.method !== 'POST' || request.headers.get('Origin') !== new URL(request.url).origin ||
       request.headers.get('Content-Type') !== 'application/json') return reply({}, 403);
-  if (!/^(login|profile|save|character|join|logout|delete|desktop)$/.test(action)) return reply({}, 404);
+  if (!/^(login|profile|save|character|join|logout|delete|desktop|feedback)$/.test(action)) return reply({}, 404);
   const old = request.headers.get('Cookie')?.split(/;\s*/).find(s => s.startsWith(cookie+'='))?.slice(cookie.length+1);
   const supplied = request.headers.get('Authorization')?.match(/^Bearer (.+)$/)?.[1];
   // Migrate an existing tab once. Never let a tab replace a different cookie.
@@ -23,7 +24,7 @@ export async function accountProxy(request, action, server, worker) {
     return reply({}, action === 'profile' ? 200 : 401);
   }
   try {
-    const limit = action === 'save' ? 1048576 : 1024;
+    const limit = accountBodyLimit(action);
     if (Number(request.headers.get('Content-Length')) > limit) return reply({}, 413);
     const body = await request.arrayBuffer();
     if (body.byteLength > limit) return reply({}, 413);

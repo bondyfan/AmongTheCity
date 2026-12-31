@@ -3,6 +3,7 @@ import { makeGhostCars } from '../../netvehicles.js';
 import { setLookFor } from '../../characters/appearance.js';
 import { setOutfit } from '../../characters/clothes.js';
 import { applyRoomRules } from './environment.js';
+import { WORLD } from '../../worldsettings.js';
 import { motion } from './motion.js';
 
 // Reuse the game's avatar interpolation and seats without opening CityNetWS,
@@ -42,7 +43,7 @@ export function privateStreet(ctx, room, send, serverTime) {
     for (const id of wire.peers) if (!next.members.some(p => p.id === id)) drop(id);
     for (const p of next.members) if (p.id !== room.selfId) wire.peers.add(p.id);
     applyRoomRules(next.settings, now);
-    traffic.patrolP = next.settings.police ? (patrolP ?? .7) : 0;
+    traffic.patrolP = next.settings.police ? WORLD.police : 0;
   }
   sync(room, serverTime);
   return {
@@ -69,8 +70,8 @@ export function privateStreet(ctx, room, send, serverTime) {
       game.update(dt, context);
     },
     dispose() {
-      applyRoomRules(null);
       traffic.patrolP = patrolP;
+      applyRoomRules(null);
       for (const id of wire.peers) drop(id);
       game.dispose();
       ghosts.dispose();

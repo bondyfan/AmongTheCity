@@ -1,6 +1,9 @@
+import { world } from './world.js';
+import * as props from './vignettes.js';
+
 // Small, decorative illustrations, not screenshots or another game renderer.
 // Share a dusk skyline and palette. Only the selected scene enters the DOM.
-const sky = `<defs>
+const defs = `<defs>
   <linearGradient id="pm-dusk" x2="0" y2="1">
     <stop stop-color="#333a6a"/><stop offset=".46" stop-color="#c47577"/>
     <stop offset=".78" stop-color="#ffbc73"/><stop offset="1" stop-color="#ffd698"/>
@@ -14,8 +17,8 @@ const sky = `<defs>
   <pattern id="pm-light" width="17" height="13" patternUnits="userSpaceOnUse">
     <path d="M1 1h5v4H1z" fill="#ffc775"/><path d="M10 1h4v4h-4z" fill="#ffc775" opacity=".3"/>
   </pattern>
-</defs>
-<path fill="url(#pm-dusk)" d="M0 0h360v180H0z"/>
+</defs>`;
+const sky = `<path fill="url(#pm-dusk)" d="M0 0h360v180H0z"/>
 <circle cx="238" cy="82" r="52" fill="#ffbc7a" opacity=".18"/>
 <circle cx="238" cy="82" r="38" fill="#ffe59e"/>
 <g fill="#ffd7a2" opacity=".5"><path d="M87 49h91l-29-3h-21l-17-5zM247 62h113v-8l-37-4-18 6h-33zM9 33h78L46 29z"/></g>
@@ -44,12 +47,13 @@ const home = `<path fill="#121833" d="M0 0h79v122h194V0h87v180H0zM135 0h5v122h-5
 <path fill="#468078" d="M312 122q-43-23-33-40 23 5 31 30-28-63-4-61 15 13 8 55 6-37 27-43 8 21-24 49 14-14 34-12-5 18-39 22"/>
 <path fill="url(#pm-paint)" d="M292 118h43l-8 34h-27z"/>`;
 
-const car = `<path fill="#19182c" d="M0 128h360v52H0z"/><ellipse fill="#0c1022" cx="179" cy="148" rx="157" ry="12"/>
-<path fill="url(#pm-paint)" d="M30 133l4-31 13-9 53-8 47-27q34-9 73-3l47 31 42 13 16 15-1 19-17 8H49z"/>
+function coupe(paint = 'url(#pm-paint)', shade = '#a43838') {
+  return `<ellipse fill="#0c1022" cx="179" cy="148" rx="157" ry="12"/>
+<path fill="${paint}" d="M30 133l4-31 13-9 53-8 47-27q34-9 73-3l47 31 42 13 16 15-1 19-17 8H49z"/>
 <path fill="#191933" d="M101 88l51-28q33-7 64-2l44 29z"/>
 <path fill="url(#pm-glass)" d="M116 85l39-22 25-2-2 23zm72-24h25l36 23h-63z"/>
 <path stroke="#ffdb8d" stroke-width="2" fill="none" d="M40 104l77-12 139-3 54 14"/>
-<path fill="#a43838" d="M43 117l95 8h79l41-19-24 30H52zM35 119h26l-12 12H32z"/>
+<path fill="${shade}" d="M43 117l95 8h79l41-19-24 30H52zM35 119h26l-12 12H32z"/>
 <path fill="#231c39" d="M31 133h194l20-13h79v13l-18 9H41z"/>
 <path fill="#fff3ba" d="M274 103l39 4 8 8-34-1z"/><path fill="#fa3855" d="M31 107h27l-5 7H31z"/>
 <path fill="#311e36" d="M187 96h15v4h-15zM220 84l10-9h12l4 8-15 4z"/>
@@ -57,6 +61,7 @@ ${[90,265].map(x => `<g transform="translate(${x} 131)">
   <circle r="26" fill="#0d1226"/><circle r="15" fill="#7787a7"/><circle r="12" fill="#252641"/>
   <path stroke="#a2afbf" stroke-width="3" d="M-12 0h24M-6-10 6 10M6-10-6 10"/><circle r="4" fill="#ffd480"/>
 </g>`).join('')}`;
+}
 
 const road = `<path fill="#c7584d" d="M0 180l169-72h19l172 72z"/><path fill="#27243c" d="M9 180l162-72h15l160 72z"/>
 <path fill="#ffc770" d="M97 180l75-72-60 72zm163 0-77-72 60 72zm-86-5 2-26h4l2 26zM177 139v-15h2v15z"/>
@@ -70,7 +75,7 @@ const train = `<path fill="#142039" d="M0 144h360v17H0z"/>
 <path stroke="#df694f" stroke-width="8" d="M0 129h316"/>
 <path fill="#ffb55f" d="M302 116l8 8h-11l-9-8z"/>
 <path stroke="#f3dcc3" stroke-width="7" d="M38 85v31m38-31v31m38-31v31m38-31v31m38-31v31"/>
-<path stroke="#83465b" stroke-width="2" d="M0 55h360M72 80l-17-14 22-11 20 11-16 14m260-57v128"/>
+<path fill="none" stroke="#83465b" stroke-width="2" d="M0 55h360M72 80l-17-14 22-11 20 11-16 14m260-57v128"/>
 <path stroke="#c06a63" stroke-width="2" d="M0 147h360M0 168h360"/>`;
 
 const style = `<path stroke="#23213c" stroke-width="5" d="M53 164V36h247v128" fill="none"/>
@@ -86,7 +91,18 @@ const river = `<path fill="#384266" d="M0 124h360v56H0z"/>
 <path fill="#141b36" d="M0 113h360v24h-27q-39-29-68 0h-20q-65-43-129 0H95q-33-29-72 0H0z"/>
 <path stroke="#ffcf8b" stroke-width="3" stroke-dasharray="4 28" d="M0 111h360"/>`;
 
-const scenes = { home, car, style, race: road, rail: train, city: river };
+const garage = '<path fill="#171c34" d="M0 0h360v180H0z"/><path stroke="#605774" stroke-width="3" d="M21 0v146M339 0v146M28 0v146M332 0v146"/><path stroke="#ffdbac" stroke-width="5" d="M38 31h116m51 0h116"/>';
+const car = coupe();
+const scenes = {
+  ...props, home, car, style, race: road, rail: train,
+  boat: river + props.boat,
+  visits: home + props.rooms,
+  rooms: river + props.rooms,
+  garage: garage + car,
+  tuning: coupe('#69d6dd', '#238ba5'),
+  challenge: road + '<g transform="translate(87 85) scale(.5)">' + car + '</g>',
+};
 export function illustration(name) {
-  return `<svg viewBox="0 0 360 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${sky}${scenes[name]}</svg>`;
+  const body = name === 'world' ? world : sky + scenes[name];
+  return `<svg viewBox="0 0 360 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${defs}${body}</svg>`;
 }
