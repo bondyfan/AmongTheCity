@@ -12,9 +12,9 @@ if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const mode=process.env.FROM ?? 'city',dir=process.env.CAPTURE_DIR;
 const room=mode==='room',menu=mode==='menu',drop=!!process.env.DROP;
-const uid='guest01',friend={uid:'host02',name:'Petr Test',online:true};
+const uid=room?'p'+'1'.repeat(32):'guest01',friend={uid:'host02',name:'Petr Test',online:true};
 const origin=mode==='prague'?placeById('praha'):{x:STATION_HOST.x-10,z:STATION_HOST.z-2.9};
-const account={uid,saves:{},ticket:'fixture',character:{look:'1-m06-m06',version:1,name:'Jana Test'},
+const account={uid,devModeMs:room?3600000:undefined,saves:{},ticket:'fixture',character:{look:'1-m06-m06',version:1,name:'Jana Test'},
   position:{x:origin.x,z:origin.z,y:221,h:2.9,rg:'cz',at:Date.now()}};
 const state={uid,friends:[friend],incoming:[],outgoing:[],invite:null,match:null,rider:crypto.randomUUID()};
 const events=[],errors=[];
@@ -119,11 +119,11 @@ try {
     };
     if (sessionStorage.getItem('seeded')) return;
     sessionStorage.setItem('seeded','1');
-    const key=room?'atc-mp-guest01-relaxed':'guest01:atc-save-free-welcome';
+    const key=room?'atc-mp-'+account.uid+'-relaxed':'guest01:atc-save-free-welcome';
     localStorage.setItem(key,JSON.stringify({v:3,money:2198,savedAt:10,tod:.83,pos:account.position,
       ...(!room?{welcome:{phase:'explore',v:1,revision:'demo',kuba:{},next:{}}}:{})}));
     localStorage.setItem(key+'-bag','{"voda":2}');
-    localStorage.setItem('atc-race-dubina-v1-name-guest01','Jana Test');
+    localStorage.setItem('atc-race-dubina-v1-name-'+account.uid,'Jana Test');
     localStorage.setItem('atc-settings',JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',
       season:'autumn',weather:'rain',volume:0,v:2}));
   },{account,room});

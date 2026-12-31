@@ -54,6 +54,7 @@ test('friends in WebGPU multiplayer, one browser and isolated socket peers', {ti
   const keys = await generateKeyPair('RS256');
   const audience = 'atc-friends-test.apps.googleusercontent.com';
   const w = await startWorker({ GOOGLE_CLIENT_ID:audience, LOCAL_OAUTH_JWK:JSON.stringify(await exportJWK(keys.publicKey)),
+    ADDITIONAL_DEV_ACCOUNT_EMAILS:'test-friends-local-a@gmail.com,test-friends-local-b@gmail.com,test-friends-local-c@gmail.com',
     HEALTH_TTL_MS:'0', UPGRADES_PER_MIN:'1000' });
   assert.equal(new URL(w.base).hostname,'127.0.0.1');
   const sockets = [];
@@ -102,7 +103,7 @@ test('friends in WebGPU multiplayer, one browser and isolated socket peers', {ti
       assert.equal(reply.error,undefined);
     }
     const joinRoom = async () => {
-      const {ticket}=await api('join',session,{world:'relaxed',version:1});
+      const {ticket}=await api('join',session,{world:'relaxed',version:1,adminEnabled:true});
       const room = socket('/ws?world=relaxed','atc-v2',ticket);
       await room.hello(uid);
       await room.wait(m=>m.t==='welcome');

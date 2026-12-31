@@ -12,7 +12,7 @@ import { sanitizeName } from './nickname.js';
 import { loading } from './loading/screen.js';
 import { validLook } from './characters/appearance.js';
 import { allowedChoice, sameIdentity, starterLook } from './premium/creator/model.js';
-import { adminPremiumEnabled, hasPremium, onPremiumChange, setAdminPremium } from './premium/access.js';
+import { adminPremiumEnabled, hasPremium, onPremiumChange, premiumStatus, refreshPremium, setAdminPremium } from './premium/access.js';
 import { REGIONS, regionKey } from './regions.js';
 import { placeOf } from './startplace.js';
 
@@ -239,7 +239,7 @@ function lobbyPage(accountOnly) {
         page.append(el('strong', '', accountOnly ? 'Pokračuj i na jiném zařízení' : 'Přihlas se ke své postavě'),
           el('p', '', accountOnly
             ? (nativeDisplay ? 'Přihlášení platí do ukončení hry. Postavu a postup účtu načteš i na jiném zařízení.' : 'Přes Gmail se ti kampaň a volná hra uloží na účet při každém automatickém uložení. Na tomhle zařízení zůstaneš přihlášený.')
-            : 'Pro oba servery stačí jeden účet Gmail. Ostatní uvidí jen tvou přezdívku a herní postavu.'), google);
+            : 'S účtem Gmail můžeš hrát zdarma na realistickém serveru. Volný server vyžaduje Premium.'), google);
         if (accountOnly) page.append(link('Hrát jako host', () => done(null)));
         googleButton(google, status.clientId, async response => {
           if (!p.isOpen || !google.isConnected) return;
@@ -319,17 +319,32 @@ function lobbyPage(accountOnly) {
         b.focus();
         return;
       }
-      page.append(el('p', '', 'Postavu máš společnou. Každý server si pamatuje vlastní místo návratu.'));
+      page.append(el('p', '', 'Vyber server a potom město. Každý server si pamatuje vlastní místo návratu.'));
       for (const w of status.worlds) {
         const [label, detail] = worlds[w.id];
         const b = el('button', 'mp-world ' + w.id);
         b.type = 'button';
         const top = el('span', 'mp-profile');
-        top.append(el('strong', '', label), el('small', '', w.ready ? w.players + ' / ' + w.capacity + ' hráčů' :
-          w.players >= w.capacity ? 'Obsazeno' : 'Nedostupný'));
+        const availability = w.ready ? w.players + ' / ' + w.capacity + ' hráčů' :
+          w.players >= w.capacity ? 'Obsazeno' : 'Nedostupný';
+        const badge = el('small', '', availability);
+        top.append(el('strong', '', label), badge);
         b.append(top, el('span', '', detail));
         b.disabled = !w.ready;
-        b.onclick = () => done({ world: w.id, character, lastPlace: positionLabel(positions?.[w.id]) });
+        if (w.id === 'relaxed') {
+          const sync = ({ active, ready }) => {
+            const locked = !active || account()?.uid !== owner;
+            b.disabled = !w.ready || locked;
+            b.classList.toggle('mp-locked', locked);
+            badge.textContent = locked ? (ready ? 'Pouze Premium' : 'Ověřuji Premium…') : availability;
+          };
+          sync(premiumStatus());
+          unbindPremium = onPremiumChange(sync);
+        }
+        b.onclick = () => {
+          if (!w.ready || account()?.uid !== owner || (w.id === 'relaxed' && !hasPremium())) return;
+          done({ world: w.id, character, owner, lastPlace: positionLabel(positions?.[w.id]) });
+        };
         page.append(b);
       }
       const actions = el('div', 'mp-profile');
@@ -386,13 +401,13 @@ export async function chooseMultiplayer() {
   for (;;) {
     const pick = await lobby();
     if (!pick) return null;
-    const { character, world } = pick;
+    const { character, world, owner } = pick;
     try {
       const place = await chooseCity(null, null, null, world, pick.lastPlace);
-      if (!place) continue;
-      return { mode: 'server', world, start: place.id, resume: !!place.resume, version: character.version };
+      if (!place || account()?.uid !== owner || (world === 'relaxed' && !hasPremium())) continue;
+      return { mode: 'server', world, uid: owner, start: place.id, resume: !!place.resume, version: character.version };
     } catch (e) {
-      await confirmPanel({ title: 'Postavu se nepodařilo uložit', text: e.message, yes: 'Zpět', no: 'Zavřít' });
+      await confirmPanel({ title: 'Město se nepodařilo vybrat', text: e.message, yes: 'Zpět', no: 'Zavřít' });
     }
   }
 }
@@ -426,15 +441,23 @@ export async function updateHaircut(name, version, look) {
 
 export async function admission(choice, report) {
   if (!account() || !Object.hasOwn(worlds, choice.world)) throw Error('Přihlas se znovu.');
+  const uid = account().uid;
+  if (choice.uid && choice.uid !== uid) throw Error('Účet se změnil.');
+  // A return from another region may still be waiting for the profile check.
+  if (choice.world === 'relaxed' && !premiumStatus().ready) await refreshPremium();
   const map=loading.characters();
   try {
     if (!await whenPeople(180000,(n,total)=>{map.progress(n,total);report?.(n,total);}))
       throw Error('Modely postav se nepodařilo načíst.');
   } finally { map.close(); }
   report?.(1, 1);
-  const result = await request('join', { world: choice.world, version: choice.version });
+  if (account()?.uid !== uid) throw Error('Účet se změnil.');
+  if (choice.world === 'relaxed' && !hasPremium())
+    throw Object.assign(Error('Volný server vyžaduje Premium.'), { code:'premium_required' });
+  const result = await request('join', { world: choice.world, version: choice.version,
+    adminEnabled: adminPremiumEnabled(uid) === true });
   if (choice.resume && !canResume(result.position))
-    throw Error('Poslední místo není dostupné. Zkus začít v Pardubicích.');
+    throw Error('Poslední místo není dostupné. Vyber si město.');
   if (validLook(result.character.look) !== result.character.look)
     throw Error('Model postavy se nepodařilo načíst. Otevři úpravu postavy.');
   return { ...result, world: choice.world, dev: isDevMode() };

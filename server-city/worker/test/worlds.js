@@ -21,7 +21,7 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   const keys = await generateKeyPair('RS256');
   const audience = 'atc-test.apps.googleusercontent.com';
   const vars = { GOOGLE_CLIENT_ID: audience, LOCAL_OAUTH_JWK: JSON.stringify(await exportJWK(keys.publicKey)),
-    DEV_ACCOUNT_EMAIL: 'alpha@gmail.com', ADDITIONAL_DEV_ACCOUNT_EMAILS: 'second@gmail.com, THIRD@gmail.com',
+    DEV_ACCOUNT_EMAIL: 'alpha@gmail.com', ADDITIONAL_DEV_ACCOUNT_EMAILS: 'second@gmail.com, THIRD@gmail.com, bravo@gmail.com',
     HEALTH_TTL_MS: '0', UPGRADES_PER_MIN: '1000' };
   let w = await startWorker(vars);
   const jwt = (sub, claims = {}) => new SignJWT({ sub, email_verified: true, email: sub + '@gmail.com', aud: audience,
@@ -42,7 +42,7 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
     ws.on('error', reject);
   });
   const join = async (session, world, version = 1) => {
-    const { ticket, uid, devModeMs } = await api('join', session, { world, version });
+    const { ticket, uid, devModeMs } = await api('join', session, { world, version, adminEnabled:world==='relaxed' });
     const c = client(url(world), { protocols: ['atc-v2', ticket] });
     await c.hello('spoof');
     const hello = await c.wait(m => m.t === 'welcome');
@@ -73,14 +73,14 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   await api('profile',desktopUser.session,{},401);
   assert.equal((await api('profile',pc.session)).uid,desktopUser.uid);
   await api('character',pc.session,{name:'Hrac',look:'1-hg_owen-hg_owen'});
-  const native = await join(pc.session,'relaxed');
+  const native = await join(pc.session,'realistic');
   assert.equal(native.hello.uid,desktopUser.uid);
   native.c.ws.close();
   const A = await login('alpha'), B = await login('bravo'), C = await login('charlie');
   assert.ok(A.devModeMs > 0 && A.devModeMs <= 12 * 3600000);
   assert.ok((await api('profile', A.session)).devModeMs > 0);
-  assert.equal(B.devModeMs, undefined);
-  assert.equal((await api('profile', B.session, { autoDev: true, email: vars.DEV_ACCOUNT_EMAIL })).devModeMs, undefined);
+  assert.equal(C.devModeMs, undefined);
+  assert.equal((await api('profile', C.session, { autoDev: true, email: vars.DEV_ACCOUNT_EMAIL })).devModeMs, undefined);
   await testContext.test('additional admins require an exact verified Google email', async () => {
     await api('login', await jwt('second', { email_verified: false }), {}, 403);
     const second = await login('second');
@@ -207,14 +207,18 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   await api('character',otherPlayer.session,{name:'Volný',look,version:1});
   await api('logout',otherPlayer.session,{});
   await api('character',B.session,{name:'Volný',look,version:1},409);
+  for (const [user, adminEnabled] of [[A,false], [A,undefined], [C,true]]) {
+    const denied = await api('join', user.session, {world:'relaxed',version:1,adminEnabled,autoDev:true,premium:true}, 403);
+    assert.deepEqual(denied, {error:'premium_required'});
+  }
   const a = await join(A.session, 'relaxed');
   assert.ok(a.devModeMs > 0);
   assert.ok(!JSON.stringify(a.hello).includes('devModeMs'));
   assert.equal(await refuse('relaxed', a.ticket), 401);
-  const t = await api('join', B.session, { world: 'relaxed', version: 1 });
+  const t = await api('join', B.session, { world: 'relaxed', version: 1, adminEnabled:true });
   assert.equal(await refuse('realistic', t.ticket), 401);
   const b = await join(B.session, 'relaxed'), c = await join(C.session, 'realistic');
-  assert.equal(b.devModeMs, undefined);
+  assert.equal(c.devModeMs, undefined);
   assert.deepEqual(b.hello.peers, [a.hello.uid]);
   assert.deepEqual(c.hello.peers, []);
   await fetch(w.base + '/__test/forget?world=relaxed', { method: 'POST' });
@@ -311,7 +315,7 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   assert.equal(again.character.look, '1-m01-m01');
   assert.deepEqual(again.positions, { relaxed: finalPoint });
   assert.equal((await api('join',again.session,{world:'realistic',version:1})).position,null);
-  assert.deepEqual((await api('join',again.session,{world:'relaxed',version:1})).position,finalPoint);
+  assert.deepEqual((await api('join',again.session,{world:'relaxed',version:1,adminEnabled:true})).position,finalPoint);
   await api('profile', A.session, {}, 401);
   await api('character', again.session, { name: 'X', look: '1-m03-m03', version: 0 }, 409);
   const d = await join(again.session, 'realistic');
@@ -340,7 +344,7 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   await api('character',again.session,{...remove,uid:undefined},409);
   await api('character',again.session,{...remove,version:0},409);
   assert.deepEqual((await api('profile',again.session)).character,again.character);
-  const unused = await api('join',again.session,{world:'relaxed',version:1});
+  const unused = await api('join',again.session,{world:'relaxed',version:1,adminEnabled:true});
   assert.deepEqual(await api('character',again.session,remove),{character:null,positions:{}});
   const cleared = await api('profile',again.session);
   assert.equal(cleared.uid,again.uid);

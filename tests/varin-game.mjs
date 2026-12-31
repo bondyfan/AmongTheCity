@@ -17,6 +17,7 @@ test('Rue Varin, three visitors, two consenting players and one bystander', {tim
   const keys = await generateKeyPair('RS256');
   const audience = 'atc-test.apps.googleusercontent.com';
   const w = await startWorker({ GOOGLE_CLIENT_ID:audience, LOCAL_OAUTH_JWK:JSON.stringify(await exportJWK(keys.publicKey)),
+    ADDITIONAL_DEV_ACCOUNT_EMAILS:'emil@gmail.com,pavel@gmail.com,jana@gmail.com',
     HEALTH_TTL_MS:'0', UPGRADES_PER_MIN:'1000' });
   assert.equal(new URL(w.base).hostname,'127.0.0.1');
   async function api(path,token,body={}) {

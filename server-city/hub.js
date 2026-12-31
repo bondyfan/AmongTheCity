@@ -60,6 +60,7 @@ export const CLOSE = {
   HELLO: 4008,      // never said hello
   SOCKETS: 4029,    // too many sockets from one address
   LIMIT: 4402,      // the monthly budget is used up (Worker only)
+  PREMIUM: 4403,    // verified access to the relaxed world has expired
   UNMEASURED: 4503, // the account guard cannot measure the account (Worker only)
   BUSY: 1013,
 };
@@ -143,6 +144,7 @@ export class Hub {
   message(conn, data, size, isBinary = false) {
     if (!this.conns.has(conn) || conn.dead) return;
     const now = this.now();
+    if (this.expireAccess(conn, now)) return;
     conn.seenAt = now;
     if (isBinary) { this.fail(conn, 'Binary frames are not part of this protocol.', true); return; }
     if (size > LIMITS.payload) { this.fail(conn, 'Frame too large.', true, 1009); return; }
@@ -325,6 +327,12 @@ export class Hub {
   }
 
   // --------------------------------------------------------- deadlines ---
+  expireAccess(conn, now) {
+    if (!conn.player?.accessUntil || conn.player.accessUntil > now) return false;
+    this.hardClose(conn, CLOSE.PREMIUM, 'Premium required.', { code:'premium_required' });
+    return true;
+  }
+
   // The earliest moment something has to be checked, or 0 for never.
   deadline() {
     let t = 0;
@@ -332,6 +340,7 @@ export class Hub {
     take(this.room?.day.state.poll?.until);
     for (const c of this.conns) {
       if (c.dead) { take(c.deadAt + this.o.deadGraceMs); continue; }
+      take(c.player?.accessUntil);
       if (!c.room) take(c.openedAt + this.o.helloMs);
       if (this.o.silenceMs > 0) take(c.seenAt + this.o.silenceMs);
       if (c.room && this.o.idleMs > 0) take(c.movedAt + this.o.idleMs);
@@ -349,6 +358,7 @@ export class Hub {
         if (now - c.deadAt >= this.o.deadGraceMs) { this.closed(c); onDrop?.(c); }
         continue;
       }
+      if (this.expireAccess(c, now)) { n++; continue; }
       if (!c.room && now - c.openedAt >= this.o.helloMs) { this.hardClose(c, CLOSE.HELLO, 'Hello timed out.'); n++; }
       else if (this.o.silenceMs > 0 && now - c.seenAt >= this.o.silenceMs) {
         this.hardClose(c, CLOSE.SILENT, 'Silent too long.', { code: 'silent' }); n++;

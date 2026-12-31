@@ -11,7 +11,7 @@ import { sanitizeName } from '../../../js/nickname.js';
 import { parse, SAVE_VERSION } from '../../../js/savegame.js';
 import { validSaveSlot, freeSlot, freeSlotId, characterNameKey } from '../../../js/free-slots.js';
 import { accountBodyLimit, sessionSeconds } from '../../account-proxy.js';
-import { verifiedPremium } from '../../../js/premium/billing/entitlement.js';
+import { verifiedPremium, verifiedPremiumUntil } from '../../../js/premium/billing/entitlement.js';
 import { feedbackCommand } from './feedback.js';
 import { authorizeCharacterLook } from '../../../js/premium/creator/authorize.js';
 import { checkpoint } from './checkpoints.js';
@@ -32,6 +32,9 @@ const soloId = slot => freeSlotId(slot) || (slot.startsWith('atc-save-free') ? '
 const regionalSuffixes = ['-us-cape','-be-liege'];
 const fail = status => ({ status });
 const ok = data => ({ status: 200, ...data });
+// The switch can only opt into a grant on an already verified owner profile.
+const premiumAllowed = (env, p, data) => p.autoDev === true
+  ? data.adminEnabled === true : verifiedPremium(env, p.uid);
 // Only the signed-in tab gets this hint. Keep it out of tickets, public
 // characters and socket attachments. A subsequent login decides it anew.
 const devAccess = p => p.autoDev === true ? { devModeMs: Math.min(12 * 3600000, Math.max(0, p.until - Date.now())) } : {};
@@ -172,7 +175,7 @@ export class PlayerProfile extends DurableObject {
       if (!command) return fail(422);
       if (command.op === 'create') {
         // The tab may opt out of an existing owner grant. It cannot grant one.
-        const allowed = p.autoDev === true ? data.adminEnabled === true : await verifiedPremium(this.env, p.uid);
+        const allowed = await premiumAllowed(this.env, p, data);
         const current = this.load();
         if (current?.session !== session || current.until <= Date.now()) return fail(401);
         if (!allowed) return { status:403, error:'premium_required' };
@@ -247,6 +250,8 @@ export class PlayerProfile extends DurableObject {
     if (action === 'join' && WORLDS.includes(data.world)) {
       if (!p.character || data.version !== p.character.version) return fail(409);
       return this.ctx.blockConcurrencyWhile(async()=>{
+        if (data.world === 'relaxed' && !await premiumAllowed(this.env, p, data))
+          return { status:403, error:'premium_required' };
         if (!await this.env.SOCIAL.getByName('friends').rename(p.uid,p.character.name)) return taken();
         p.social=true;
         p.ticket = { secret: data.secret, world: data.world, until: Date.now() + 30000 };
@@ -256,15 +261,24 @@ export class PlayerProfile extends DurableObject {
     }
     return fail(400);
   }
-  redeem(secret, world) {
+  async redeem(secret, world) {
     const p = this.load();
     if (!p?.ticket || !p.character || p.ticket.secret !== secret || p.ticket.world !== world ||
         p.until <= Date.now() || p.ticket.until <= Date.now()) return null;
-    delete p.ticket;
-    const visit = random();
-    (p.visits ??= {})[world] = visit;
-    this.save(p);
-    return { uid: p.uid, nm: p.character.name, ap: p.character.look, world, visit };
+    return this.ctx.blockConcurrencyWhile(async () => {
+      // Recheck on upgrade, including tickets issued before a membership changed.
+      const accessUntil = world === 'relaxed'
+        ? (p.autoDev === true ? p.until : await verifiedPremiumUntil(this.env, p.uid)) : null;
+      const now = Date.now();
+      const allowed = p.until > now && p.ticket.until > now && (accessUntil === null || accessUntil > now);
+      delete p.ticket;
+      if (!allowed) { this.save(p); return null; }
+      const visit = random();
+      (p.visits ??= {})[world] = visit;
+      this.save(p);
+      return { uid: p.uid, nm: p.character.name, ap: p.character.look, world, visit,
+        ...(accessUntil && { accessUntil }) };
+    });
   }
   // Internal room RPC only. Never resurrect a deleted profile or overwrite
   // a newer connection when an old socket closes late.

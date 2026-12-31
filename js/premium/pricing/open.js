@@ -29,7 +29,7 @@ function content(dialog, feature, source, fromMenu, close, signal) {
   const free = el('p', 'premium-free');
   free.id = 'atc-premium-free';
   free.append(el('strong', '', 'Zdarma pro každého'),
-    'Celá mapa, příběh, 8 mužských postav, MHD a veřejný multiplayer.');
+    'Celá mapa, příběh, 8 mužských postav, MHD a realistický server.');
   copy.append(free);
   card.append(head, section, copy);
   dialog.append(el('style', 'atc-premium-css', PREMIUM_CSS), card);

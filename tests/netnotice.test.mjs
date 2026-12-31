@@ -13,6 +13,7 @@ test('the client knows every deliberate close code the server sends', () => {
   assert.equal(CLOSE_CODES.IDLE, CLOSE.IDLE);
   assert.equal(CLOSE_CODES.SILENT, CLOSE.SILENT);
   assert.equal(CLOSE_CODES.LIMIT, CLOSE.LIMIT);
+  assert.equal(CLOSE_CODES.PREMIUM, CLOSE.PREMIUM);
   assert.equal(CLOSE_CODES.UNMEASURED, CLOSE.UNMEASURED);
 });
 
@@ -27,4 +28,6 @@ test('each deliberate close reads as itself, not as a crash', () => {
   assert.match(closeNotice({ silent: true }), /neodpovídala/);
   assert.match(connectNotice({ code: 'unmeasured' }), /ověřit/);
   assert.match(connectNotice({ code: 'limit' }), /limit/);
+  assert.match(connectNotice({ code: 'premium_required' }), /Premium.*realistický server/);
+  assert.match(closeNotice({ code: CLOSE.PREMIUM }), /Volný server.*vypršel/);
 });

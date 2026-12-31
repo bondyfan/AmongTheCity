@@ -18,6 +18,7 @@ const local=process.env.SHOOTER==='page';
 test('relaxed server, WebGPU '+(local?'shooter':'observer')+' and a stationary socket peer', {timeout:300000},async t=>{
   const keys=await generateKeyPair('RS256'),aud='atc-local-queue.apps.googleusercontent.com';
   const w=await startWorker({GOOGLE_CLIENT_ID:aud,LOCAL_OAUTH_JWK:JSON.stringify(await exportJWK(keys.publicKey)),
+    ADDITIONAL_DEV_ACCOUNT_EMAILS:'local-queue-one@gmail.com,local-queue-two@gmail.com',
     HEALTH_TTL_MS:'0',UPGRADES_PER_MIN:'1000'});
   let browser,page,server,timer,bot;
   t.after(async()=>{
@@ -92,7 +93,7 @@ test('relaxed server, WebGPU '+(local?'shooter':'observer')+' and a stationary s
   });
   console.log('device',device);
   assert.ok(device.api==='webgpu' && device.vendor && device.chip && device.world==='relaxed');
-  const {ticket}=await api('join',friend.session,{world:'relaxed',version:1});
+  const {ticket}=await api('join',friend.session,{world:'relaxed',version:1,adminEnabled:true});
   bot=client(w.base.replace('http:','ws:')+'/ws?world=relaxed',{protocols:['atc-v2',ticket]});
   await bot.hello(friend.uid);
   await bot.wait(m=>m.t==='welcome');

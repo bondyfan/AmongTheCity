@@ -172,6 +172,7 @@ export const CityNetWS = {
           settled = true; clearTimeout(failTimer);
           const err = new Error('Server connection closed.');
           if (e?.code === CLOSE_CODES.LIMIT) err.code = 'limit';
+          else if (e?.code === CLOSE_CODES.PREMIUM) err.code = 'premium_required';
           else if (e?.code === CLOSE_CODES.UNMEASURED) err.code = 'unmeasured';
           reject(err);
           return;

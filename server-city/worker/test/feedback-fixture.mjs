@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { startWorker } from './helpers.js';
 import { accountProxy } from '../../account-proxy.js';
-import { subscription } from '../../../tests/premium-billing-fixture.mjs';
+import { subscription, customer, fixture as billing } from '../../../tests/premium-billing-fixture.mjs';
 
-export async function fixture(t) {
+export async function fixture(t, {owner='owner', signingKeys} = {}) {
   assert.ok(process.env.ATC_HEAVY_SLOT, 'Run via atc-heavy');
-  const keys = await generateKeyPair('RS256');
+  const keys = signingKeys ?? await generateKeyPair('RS256');
   const audience = 'feedback.local';
   const dir = mkdtempSync(join(tmpdir(), 'atc-feedback-'));
   const config = join(dir, 'wrangler.toml');
@@ -26,7 +26,7 @@ export async function fixture(t) {
     const sub = subscription();
     sub.metadata.atc_uid = paid;
     worker = await startWorker({ GOOGLE_CLIENT_ID:audience, LOCAL_OAUTH_JWK:JSON.stringify(await exportJWK(keys.publicKey)),
-      DEV_ACCOUNT_EMAIL:'owner@gmail.com', LOCAL_SUBSCRIPTION:JSON.stringify(sub), UPGRADES_PER_MIN:'1000', HEALTH_TTL_MS:'0' },
+      DEV_ACCOUNT_EMAIL:owner+'@gmail.com', LOCAL_SUBSCRIPTION:JSON.stringify(sub), UPGRADES_PER_MIN:'1000', HEALTH_TTL_MS:'0' },
       { config, persist:join(dir,'storage') });
     return sub;
   }
@@ -51,5 +51,25 @@ export async function fixture(t) {
     assert.match(res.headers.get('cache-control'), /no-store/);
     return res.json();
   }
-  return {login,restart,send,run,get base() {return worker.base;}};
+  return {login,restart,send,run,audience,get base() {return worker.base;}};
+}
+
+// Keep the browser and the local ticket issuer on the same test subscription.
+export async function subscribe(local, user) {
+  const sim = billing();
+  sim.subscriptions = [await local.restart(user.uid)];
+  sim.rows.set(user.uid,{uid:user.uid,customer,events:[]});
+  return async (page, base) => {
+    const origin = new URL(base).origin;
+    assert.equal(new URL(base).hostname,'127.0.0.1');
+    Object.assign(sim.env,{GAME_ORIGIN:origin, ACCOUNT_ORIGIN:local.base,
+      GAME_ACCOUNTS:{fetch:request=>fetch(request)}});
+    for (const action of ['profile','premium/status']) {
+      await page.route(origin+'/account/'+action, async route=>{
+        const req = route.request();
+        const response = await sim.run(new Request(req.url(), {method:'POST',headers:await req.allHeaders(),body:req.postData()}));
+        return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});
+      });
+    }
+  };
 }

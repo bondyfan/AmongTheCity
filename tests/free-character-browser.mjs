@@ -239,7 +239,7 @@ try {
       const {chooseCity} = await import('/js/freecities.js');
       window.testWorldChoice = chooseCity(null,null,null,'realistic','Uložená pozice');
     });
-    assert.equal(await page.locator('.atc-city').count(),0);
+    assert.deepEqual(await page.locator('.atc-city-label').allTextContents(),['Pardubice','Praha','Brno','Zlín']);
     await click('Pokračovat, kde jsem skončil');
     const choice = await page.evaluate(()=>window.testWorldChoice);
     assert.deepEqual(choice,{id:null,resume:true,realistic:true});

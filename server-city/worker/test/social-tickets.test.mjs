@@ -56,13 +56,13 @@ test('one-use tickets are independent, logout and delete evict old tabs', async 
   assert.equal(await second.waitClose(),4001);
   const b = await w.login('first');
   await w.api('character',b.session,{name:'Jana',look:'1-m03-m03',version:0});
-  const join = await w.api('join',b.session,{world:'relaxed',version:1});
+  const join = await w.api('join',b.session,{world:'realistic',version:1});
   const social = await w.pass(b);
   assert.equal((await w.socket(join.ticket).ready).open,false);
   const tab=w.socket(social);
   const fresh=(await tab.wait(m=>m.type==='state')).state;
   assert.equal(fresh.rider,state.rider);
-  const game=client(w.base.replace('http:','ws:')+'/ws?world=relaxed',{protocols:['atc-v2',join.ticket]});
+  const game=client(w.base.replace('http:','ws:')+'/ws?world=realistic',{protocols:['atc-v2',join.ticket]});
   t.after(()=>game.ws.terminate());
   await game.hello(b.uid);
   assert.equal((await game.wait(m=>m.t==='welcome')).uid,b.uid);

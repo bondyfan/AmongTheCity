@@ -48,7 +48,7 @@ function skyline(id) {
 export function chooseCity(saved, last, island = null, world = null, lastPlace = '', actions = []) {
   return new Promise(resolve => {
     let choice = null;
-    const cities = isDevMode();
+    const cities = !!world || isDevMode();
     const title = !cities ? 'Vstup do hry' : world ? 'Kde chceš začít?' : island || actions.length ? 'Volná hra' : 'Vyber město';
     const panel = makePanel({ title, onClose() {
       panel.root.remove();

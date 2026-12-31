@@ -58,6 +58,13 @@ limits, lanes, PING/PONG, leaving, deadlines). The hosts are thin transports:
 - `POST /account/join` requires the chosen world and saved character version.
   It issues a single-use ticket for `/ws?world=relaxed` or `/ws?world=realistic`
   with subprotocols `atc-v2` and the ticket. Redeem within 30 seconds.
+  The realistic world is open to all signed-in players with a character.
+  The relaxed world requires Premium at issue and redemption. Verified
+  administrators opt in with `adminEnabled: true`. Without a membership
+  binding only these administrators can join. A paid socket closes at the
+  end of its verified period (4403). Rejoin to verify a renewed period.
+  Either world offers Pardubice, Praha, Brno and Zlín alongside any
+  saved return point. City selection does not change the room.
   The server supplies the profile and ignores client claims about identity.
   Keep credentials out of URLs and logs.
 

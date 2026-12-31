@@ -11,6 +11,7 @@ test('native player enters the shared world with a second connected player',asyn
   const keys=await generateKeyPair('RS256');
   const audience='atc-test.apps.googleusercontent.com';
   const w=await startWorker({GOOGLE_CLIENT_ID:audience,LOCAL_OAUTH_JWK:JSON.stringify(await exportJWK(keys.publicKey)),
+    ADDITIONAL_DEV_ACCOUNT_EMAILS:'one@gmail.com,two@gmail.com',
     HEALTH_TTL_MS:'0',UPGRADES_PER_MIN:'1000'});
   t.after(()=>w.stop());
   const localFetch=globalThis.fetch;
@@ -29,7 +30,7 @@ test('native player enters the shared world with a second connected player',asyn
     return user;
   }
   const me=await player('One'),other=await player('Two');
-  const {ticket}=await rpc('join',other.session,{world:'relaxed',version:1});
+  const {ticket}=await rpc('join',other.session,{world:'relaxed',version:1,adminEnabled:true});
   const peer=client(w.base.replace('http:','ws:')+'/ws?world=relaxed',{protocols:['atc-v2',ticket]});
   t.after(()=>peer.ws.close());
   await peer.hello(other.uid);
@@ -68,7 +69,7 @@ test('native player enters the shared world with a second connected player',asyn
       else if(step===2&&document.querySelector('.mp-world.relaxed')){
         await display.save(join(process.env.ATC_OUTPUT,'Multiplayer.png'));
         assert(ui.click('.mp-world.relaxed'));step++;
-      }else if(step===3&&ui.click('.atc-city,.atc-cities .atc-menu-btn.primary'))step++;
+      }else if(step===3&&ui.click('.atc-city'))step++;
     },
     async entered({game,selected,display,hud,state,meter}){
       const {a,graphics,ui}=game;

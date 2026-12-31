@@ -2,8 +2,9 @@
 // loopback Worker with an ephemeral public key, never the deployed service.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SignJWT, exportJWK, generateKeyPair } from 'jose';
-import { localAccounts, startWorker, sleep } from './helpers.js';
+import { SignJWT, generateKeyPair } from 'jose';
+import { localAccounts, sleep } from './helpers.js';
+import { fixture, subscribe } from './feedback-fixture.mjs';
 import { diffCars } from '../../../js/coopdiff.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,9 +16,9 @@ assert.equal(new URL(base).hostname, '127.0.0.1');
 
 test('two independent game clients with signed test accounts', { timeout: process.env.MP_FLIGHT || process.env.MP_DAY || process.env.MP_SHOWROOM ? 600000 : 270000 }, async t => {
   const keys = await generateKeyPair('RS256');
-  const audience = 'atc-test.apps.googleusercontent.com';
-  const w = await startWorker({ GOOGLE_CLIENT_ID: audience, LOCAL_OAUTH_JWK: JSON.stringify(await exportJWK(keys.publicKey)),
-    HEALTH_TTL_MS: '0', UPGRADES_PER_MIN: '1000' });
+  const w = await fixture(t,{owner:'marek',signingKeys:keys});
+  const audience = w.audience;
+  const membership = await subscribe(w,await w.login('Pavel'));
   const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-gpu','--mute-audio',
     '--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--ignore-gpu-blocklist'] });
   t.after(() => browser.close());
@@ -101,6 +102,7 @@ test('two independent game clients with signed test accounts', { timeout: proces
       await route.fulfill({response,body});
     });
     await localAccounts(p, w.base);
+    await membership(p,base);
     await p.route('**/server-config.js*', r => r.fulfill({ contentType:'text/javascript',body:'export const SERVER_URL='+JSON.stringify(w.base) }));
     await p.route('https://accounts.google.com/gsi/client', r => r.fulfill({ contentType:'text/javascript',
       body:'window.google={accounts:{id:{initialize(o){this.cb=o.callback},renderButton(b){const e=document.createElement("button");e.textContent="Test Google";e.onclick=()=>this.cb({credential:'+JSON.stringify(jwt)+'});b.append(e)}}}}' }));

@@ -194,6 +194,16 @@ body:has(#atc-menu:not(.atc-menu-out)) #atc-gear { top: 13px; right: 16px; }
 .atc-lobby .mp-world.realistic strong { color:#ffcb98; }
 .atc-lobby .mp-world small { font-size:12px; font-weight:650; }
 .atc-lobby .mp-world:disabled { opacity:.5; cursor:default; }
+.atc-lobby .mp-world.mp-locked { opacity:1; background:#242637; border-color:#ffffff30; color:#c3c4d2; }
+.atc-lobby .mp-world.mp-locked strong { color:#ded9e3; }
+.atc-lobby .mp-locked small {
+  display:inline-flex; align-items:center; gap:7px; padding:4px 10px;
+  border-radius:20px; background:#ffca8820; color:#ffd09a;
+}
+.atc-lobby .mp-locked small::before {
+  content:''; width:10px; height:8px; border-radius:2px; margin-top:4px;
+  background:currentColor; box-shadow:0 -4px 0 -2px #3f3b40, 0 -5px 0 -1px currentColor;
+}
 .atc-lobby .mp-world:hover:not(:disabled) { filter:brightness(1.2); }
 .atc-lobby .mp-note:not(:empty) { font-size:14px; margin-bottom:12px; color:#ffd2a9; }
 .atc-lobby .atc-menu-name { box-sizing:border-box; margin:4px 0 12px; }

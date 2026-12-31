@@ -75,7 +75,8 @@ async function send(action, body, credential) {
   if (!res.ok) {
     if (res.status === 401 && action !== 'login') apply(null);
     if (res.status===403 && data?.error==='premium_required')
-      throw Object.assign(Error('Tento vzhled vyžaduje Premium.'),{status:403});
+      throw Object.assign(Error(action === 'join' ? 'Volný server vyžaduje Premium.' : 'Tento vzhled vyžaduje Premium.'),
+        {status:403, code:'premium_required'});
     if (res.status===409 && data?.error==='name_taken')
       throw Object.assign(Error(nameConflict(data.mode)),{status:409,code:'name_taken',mode:data.mode});
     const errors = {
