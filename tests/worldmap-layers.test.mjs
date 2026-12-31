@@ -25,14 +25,14 @@ test('both zoom buttons are available for all regions, Czech filters only for cz
     assert.ok(html.includes('aria-label="Oddálit"'));
     assert.equal(html.includes('Anti Strike'),cz);
   }
-  for (const layer of ['landscape','atm','arena','stores','fuel'])
+  for (const layer of ['landscape','atm','arena','stores','fuel','cemetery','public'])
     assert.ok(toolbar(true).includes('data-layer="'+layer+'"'));
 });
 
 test('one landscape checkbox, separate info button and a sample for every map style', () => {
   const bar = toolbar(true), legend = legendContent();
   assert.equal(bar.match(/type="checkbox"/g).length,1);
-  assert.equal(bar.match(/data-layer=/g).length,5);
+  assert.equal(bar.match(/data-layer=/g).length,7);
   assert.ok(bar.includes('aria-haspopup="dialog"') && !bar.includes('<select'));
   assert.ok(!toolbar(false).includes('landscape'));
   for (const key of [...Object.keys(names),'water',...crops.slice(1).map(([key])=>key)])

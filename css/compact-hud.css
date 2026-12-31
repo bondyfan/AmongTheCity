@@ -42,12 +42,19 @@ html:not(.mobile) {
   --dial-width: 148px;
   --hud-shadow: 0 1px 3px #010611, 0 0 8px #010611da;
 }
+/* Scale the edge controls together, leaving projected sights in screen pixels.
+   Percentage limits below use the available space after zoom. */
+html:not(.mobile) #hud > :not(#reticle, #foot-scope, #foot-sight, #foot-feedback, .hit-direction),
+html:not(.mobile) body:has(> #hud:not(.hidden)) > :is(#atc-gear, #atc-net, #toasts) {
+  zoom: clamp(.5, min(100vw / 760px, 100vh / 460px), 1);
+}
+html:not(.mobile) #fps-meter { max-width: calc(100% - 155px); }
 html:not(.mobile) #place-hud {
   flex-direction: row;
   align-items: baseline;
   gap: 0;
   bottom: calc(var(--radar-size) + 25px);
-  max-width: min(45vw, 430px);
+  max-width: min(45%, 430px);
   text-shadow: var(--hud-shadow);
 }
 #place-hud :is(.pl-town,.pl-street) {
@@ -68,7 +75,7 @@ html:not(.mobile) #nav-hud {
   bottom: 52px;
   transform: none;
   align-items: flex-start;
-  max-width: min(35vw, 300px);
+  max-width: min(35%, 300px);
   text-align: left;
   text-shadow: var(--hud-shadow);
   overflow-wrap: anywhere;
@@ -102,7 +109,7 @@ html:not(.mobile) #hud.show-help #controls-hint {
   transform: translateX(-50%);
   bottom: max(175px, 30vh);
   width: max-content;
-  max-width: min(660px, 88vw);
+  max-width: min(660px, 88%);
   padding: 12px 18px;
   border-radius: 8px;
   background: #09111ef0;
@@ -144,7 +151,7 @@ html:not(.mobile) #foot-ammo.driving { right: 260px; bottom: 18px; }
 html:not(.mobile) #radio:not(.hidden, .compact) ~ #action-hint {
   bottom: 18px;
   width: max-content;
-  max-width: min(calc(100vw - 530px), 515px);
+  max-width: min(calc(100% - 530px), 515px);
   text-align: center;
   text-wrap: balance;
   background: none;
@@ -164,10 +171,17 @@ html:not(.mobile) #radio:not(.hidden, .compact) ~ #action-hint {
 }
 @media (max-width: 1050px) {
   html:not(.mobile) #hud:has(#foot-ammo.driving:not([hidden])) #action-hint { bottom: 152px; }
+  /* The two lines of frame statistics end just below the usual camera prompt. */
+  html:not(.mobile) #fps-meter:not(.hidden) ~ .car-camera-hint,
+  html:not(.mobile) #fps-meter:not(.hidden) ~ #radio.compact:not(.hidden, .passenger) ~ #action-hint {
+    margin-top: 12px;
+  }
+}
+@media (max-width: 1300px) {
   html:not(.mobile) #hud.show-help #radio:not(.hidden) ~ #action-hint { visibility: hidden; }
 }
 @media (max-width: 810px) {
-  html:not(.mobile) #nav-hud { max-width: calc(100vw - var(--beside-map) - 255px); }
+  html:not(.mobile) #nav-hud { max-width: calc(100% - var(--beside-map) - 255px); }
   html:not(.mobile) #foot-ammo.driving { bottom: 154px; right: 14px; }
 }
 @media (max-width: 759px) {
@@ -175,20 +189,23 @@ html:not(.mobile) #radio:not(.hidden, .compact) ~ #action-hint {
   html:not(.mobile) #speedo #speed-num { font-size: 33px; }
   html:not(.mobile) #speedo small { font-size: 11px; }
   html:not(.mobile) #radio:not(.hidden, .compact) ~ #action-hint {
-    max-width: calc(100vw - 434px);
+    max-width: calc(100% - 434px);
     font-size: 12px;
   }
 }
 @media (max-width: 580px) {
   html:not(.mobile) { --radar-size: 100px; }
-  html:not(.mobile) #hud .car-camera-hint { top: 146px; }
-  html:not(.mobile) #place-hud { flex-direction: column; max-width: 44vw; }
-  #place-hud .pl-town:not(:empty) + .pl-street::before { content: none; }
-  html:not(.mobile) #place-hud :is(.pl-town,.pl-street) { max-width: 100%; }
-  html:not(.mobile) #atc-net { bottom: 162px; }
-  html:not(.mobile) #nav-hud { bottom: 166px; left: 16px; max-width: 44vw; }
-  html:not(.mobile) #radio:not(.hidden, .compact) ~ #action-hint { bottom: 240px; max-width: 76vw; }
-  html:not(.mobile) #hud.show-help #controls-hint { bottom: 51vh; }
+}
+@media (max-width: 640px), (max-height: 380px) {
+  html:not(.mobile) #hud > .atc-fullscreen:not([hidden]) { width: 38px; padding: 0; }
+  html:not(.mobile) #hud > .atc-fullscreen span { display: none; }
+}
+@media (max-height: 220px) {
+  html:not(.mobile) #hud.show-help #controls-hint {
+    bottom: 146px;
+    padding: 4px 8px;
+    line-height: 1.3;
+  }
 }
 
 /* The route uses the gap above the joystick, not the mobile speed readout. */

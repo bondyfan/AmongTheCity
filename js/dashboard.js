@@ -7,6 +7,8 @@ import { panelGeometry } from './instruments.js';
 import { classicCabin } from './classic-gauges.js';
 import { roadsterDoor, roadsterDash, roadsterYoke } from './roadster-cabin.js';
 import { classicDashboard } from './classic-dashboard.js';
+import { phoneHolder, phoneParts } from './phone-holder.js';
+import { phoneDisplay } from './dashboard-phone.js';
 import { octaviaCabin } from './octavia-display.js';
 import { octaviaDash, octaviaDoor } from './octavia-cabin.js';
 import { octaviaWheel } from './octavia-wheel.js';
@@ -182,8 +184,10 @@ export function buildDashboard(s, type, wx) {
     return { fascia:parts.build(), instruments:panelGeometry([panel]), steering:roadsterYoke(kit(),s.wheelR,type), wx };
   }
   if (classicCabin(s.kind)) {
-    const fascia = classicDashboard(s,wx,parts,panels);
-    return { fascia, instruments: panelGeometry(panels), steering: steering(s,type), wx };
+    classicDashboard(s,wx,parts,panels);
+    const frame=phoneHolder(s,wx,parts);
+    const phone=phoneParts(frame,kit,()=>panelGeometry([phoneDisplay]));
+    return { fascia:parts.build(), instruments: panelGeometry(panels), steering: steering(s,type), wx, phone };
   }
   const { put, block, build } = parts;
   const { kind, beltY:y, dashZ:z, cowlZ, iwF:w } = s;

@@ -1,6 +1,18 @@
 // Some coaches batch the upholstery, inner panels and exterior paint into
 // one mesh. Keep outdoor shading on that mesh up to the cabin boundary.
 export const TRAIN_BODY = 113;
+export const TRAIN_GLASS = 114;
+
+// One cone for the leading pair. The shared lamps sit outside both LODs.
+// The front is local +X and the lens bounds follow the banking coach.
+export function trainBeam(lights,mesh,centre,eye) {
+  const x=centre.x-eye.x, y=centre.y-eye.y, z=centre.z-eye.z;
+  if(x*x+y*y+z*z>=85*85) return;
+  const m=mesh.matrixWorld.elements;
+  // Start just behind the bezel so the combined source doesn't paint a
+  // third hotspot in the middle of the grille.
+  lights.push({x:x-.09*m[0],y:y-.09*m[1],z:z-.09*m[2],dx:m[0],dy:m[1],dz:m[2],trainBeam:true});
+}
 
 export function packTrain(data,start,u,eye) {
   const m=u.train.matrixWorld.elements;

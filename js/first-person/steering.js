@@ -28,7 +28,7 @@ export class Steering {
         const m = hand.morphTargetInfluences;
         m[4] *= 1-weight;
         m[5] *= 1-weight;
-        m[1] = weight*(action.grasp-action.trigger);
+        m[action.phone ? 6 : 1] = weight*(action.grasp-action.trigger);
         m[2] = weight*(1-action.grasp);
         m[3] = weight*action.trigger;
         hand.scale.x = side*MathUtils.lerp(thickness,size,weight);

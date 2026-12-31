@@ -1,4 +1,5 @@
 import { VenueData, venueOf } from './venue-data.js';
+import { TRAIN_GLASS, trainBeam } from './train-light.js';
 import { IndoorPeople } from './indoor-people.js';
 import { WindowViews } from './window-views.js';
 import { beacon, carShade } from './city-light.js';
@@ -226,6 +227,8 @@ export class SceneDraws {
         const source=o.boundingSphere!==undefined ? o : o.geometry;
         if (!source.boundingSphere) source.computeBoundingSphere();
         sphere=this.worldBounds.copy(source.boundingSphere).applyMatrix4(o.matrixWorld);
+        // A locomotive outside the view can still light track in the view.
+        if (this.dark && o.userData.trainBeam) trainBeam(this.tails,o,sphere.center,camera.position);
       }
       const inView = !o.frustumCulled || (o.isSprite ? this.cameraView.intersectsSprite(o) : this.cameraView.intersectsSphere(sphere));
       const shadow = vehicle || (casts && (pool || (sphere ? this.shadowView.intersectsSphere(sphere) : this.shadowView.intersectsObject(o))));
@@ -720,6 +723,8 @@ export class SceneDraws {
     let atlas=0;
     if (o.userData.exhaustJet) {
       packExhaust(out,k,o.userData.exhaustJet,this.tails);
+    } else if (m.userData.trainGlazing) {
+      out[k+27]=TRAIN_GLASS;
     } else if (m.userData.rainPool) {
       out[k+27]=RAIN_POOL;
       out[k+24]=-o.position.y;

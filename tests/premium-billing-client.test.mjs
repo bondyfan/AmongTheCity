@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PRICES, hasPremium, premiumStatus, onPremiumChange, bindPremiumAccount,
+  PRICES, hasPremium, premiumStatus, onPremiumChange, bindPremiumAccount, bindProfilePremium,
   refreshPremium, startCheckout, openBillingPortal,
 } from '../js/premium/access.js';
 import { request, account, restoreAccount } from '../js/account.js';
@@ -44,6 +44,41 @@ test('the verified game profile binds Premium, logout revokes, legacy and guest 
   await leaving;
   assert.equal(account(), null);
   assert.equal(await openBillingPortal(), false);
+});
+
+test('only a fresh verified owner profile grants complimentary Premium, without a billing request', async t => {
+  const calls = [];
+  let ms = 0;
+  const owner = {uid,devModeMs:3600000};
+  t.mock.method(globalThis,'fetch',async path=>{
+    calls.push(path);
+    if (path === '/account/login') return Response.json(owner);
+    if (path === '/account/profile') return Response.json({uid,devModeMs:ms});
+    return Response.json({});
+  });
+  t.after(()=>request('logout'));
+  await bindProfilePremium(owner);
+  assert.equal(hasPremium(),false);
+  await request('login');
+  assert.equal(hasPremium(),false);
+  for (ms of [-1,0,'1000',42.5,12*3600000+1]) {
+    await request('profile');
+    assert.equal(hasPremium(),false);
+  }
+  ms=3600000;
+  await request('profile');
+  assert.equal(hasPremium(),true);
+  const state=premiumStatus();
+  assert.equal(state.plan,'admin');
+  assert.equal(await startCheckout('monthly'),false);
+  assert.equal(await openBillingPortal(),false);
+  assert.equal((await refreshPremium()).active,true);
+  assert.ok(calls.every(path=>!path.includes('premium')));
+  const cached=account();
+  t.mock.method(Date,'now',()=>state.expiresAt+1);
+  assert.equal(hasPremium(),false);
+  await bindProfilePremium(cached);
+  assert.equal(hasPremium(),false);
 });
 
 test('late status and checkout responses cannot follow a changed account, even after switching back', async t => {

@@ -285,6 +285,19 @@ export function initOrtho(terrain = null) {
     return pxFor(Math.floor(cx / S2), Math.floor(cz / S2));
   }
 
+  // Wait for photos the visible chunks have requested, including the last
+  // GPU upload strip. A failed request already has its ground fallback.
+  function pendingInView(point, radius) {
+    const x = Math.floor(point.x / CHUNK), z = Math.floor(point.z / CHUNK);
+    for (let sx = Math.floor((x-radius)/S); sx <= Math.floor((x+radius)/S); sx++) {
+      for (let sz = Math.floor((z-radius)/S); sz <= Math.floor((z+radius)/S); sz++) {
+        const entry = tiles.get(sx + ',' + sz + '@' + pxFor(sx, sz));
+        if (entry && entry.mat.map !== entry.tex) return true;
+      }
+    }
+    return false;
+  }
+
   // Reserve the best tier needed along a route. The old map on a sharper
   // material is a placeholder until pump() uploads that entry's own image.
   function holdTiles(cells, path) {
@@ -336,7 +349,7 @@ export function initOrtho(terrain = null) {
     };
   }
 
-  return { orthoGroundMesh, plan, setFocus, tierOf, pump, holdTiles };
+  return { orthoGroundMesh, plan, setFocus, tierOf, pump, holdTiles, pendingInView };
 }
 
 /**

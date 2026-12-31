@@ -5,7 +5,11 @@ import { readMap } from './mapcodec.js';
 import { withRoadPatches } from './roadpatches.js';
 import { workTurn } from './tilework.js';
 
-const LIMIT = 40; // bounded window, moves with the driver on longer trips
+// Pardubice to Ostrava takes 70 files. The old 40-file window ended at
+// Olomouc even with a complete overview. Give a connected corridor a larger
+// budget than a speculative search without an overview route.
+const LOCAL_LIMIT = 40;
+const CORRIDOR_LIMIT = 192;
 const pause = () => globalThis.scheduler?.yield?.() ?? new Promise(r => setTimeout(r, 0));
 
 // Use the streamer's queue so a GPS insert cannot interleave with a sliced
@@ -23,9 +27,13 @@ async function run(steps) {
 }
 
 function corridor(city, x, z, dest, coarse) {
-  const size = city.tile, wanted = new Set();
+  const size = city.tile, wanted = new Map();
+  const startX = Math.floor(x / size), startZ = Math.floor(z / size);
+  const endX = Math.floor(dest.x / size), endZ = Math.floor(dest.z / size);
+  const near = (t, tx, tz) => Math.abs(t.tx - tx) <= 1 && Math.abs(t.tz - tz) <= 1;
   const far = Math.hypot(x - dest.x, z - dest.z) > 3 * size;
   const via = far && coarse?.route(x, z, dest.x, dest.z);
+  const limit = via ? CORRIDOR_LIMIT : LOCAL_LIMIT;
   const margin = far ? size / 16 : size / 4;
   // Sample even straight legs: overview vertices can be several tiles apart.
   for (const [bx, bz] of [...(via?.pts ?? []), [dest.x, dest.z]]) {
@@ -35,14 +43,20 @@ function corridor(city, x, z, dest, coarse) {
       for (let tx = Math.floor((u - margin) / size); tx <= Math.floor((u + margin) / size); tx++)
         for (let tz = Math.floor((v - margin) / size); tz <= Math.floor((v + margin) / size); tz++) {
           const t = city.tileAt(tx, tz);
-          if (t?.f && !t.state) wanted.add(t);
-          if (wanted.size === LIMIT) return wanted;
+          if (!t?.f || t.state || wanted.has(t)) continue;
+          // Both ends need local access roads, including neighbouring tiles.
+          wanted.set(t, !via || near(t, startX, startZ) || near(t, endX, endZ));
+          if (wanted.size === limit) return wanted;
         }
     }
     x = bx; z = bz;
   }
   return wanted;
 }
+
+// A former through tile can become the new pin. Refresh it before snapping
+// so that its driveways and parking entrances are available.
+const keep = (wanted, t, data) => wanted?.has(t) && (!wanted.get(t) || data.full);
 
 export class RoadTiles {
   constructor(nav) {
@@ -53,7 +67,7 @@ export class RoadTiles {
   known(x, z) {
     const { city } = this.nav;
     const t = city.tileAt(Math.floor(x / city.tile), Math.floor(z / city.tile));
-    return t && (t.state >= 2 || this.extra.has(t));
+    return t && (t.state >= 2 || this.extra.get(t)?.full === true);
   }
 
   // When the real tile arrives its smoothed ways replace the preview,
@@ -76,7 +90,7 @@ export class RoadTiles {
   *prune(wanted) {
     const roads = [];
     for (const [t, data] of this.extra) {
-      if (wanted?.has(t)) continue;
+      if (keep(wanted, t, data)) continue;
       this.extra.delete(t);
       for (const r of data.roads) roads.push(r);
     }
@@ -99,7 +113,7 @@ export class RoadTiles {
     // Completing a batch triggers a new search. Do not retry its failed
     // files immediately just because other files in the batch succeeded.
     if ((this.pending || !retry) && this.wanted?.size === wanted.size &&
-        [...wanted].every(t => this.wanted.has(t))) return;
+        [...wanted].every(([t, full]) => this.wanted.get(t) === full)) return;
     this.controller?.abort();
     this.wanted = wanted;
     const { signal } = this.controller = new AbortController();
@@ -114,9 +128,9 @@ export class RoadTiles {
     // Finish that removal before checking what is already in memory.
     if (this.pending) await this.pending;
     if (signal.aborted) return;
-    let changed = [...this.extra.keys()].some(t => !wanted.has(t));
+    let changed = [...this.extra].some(([t, data]) => !keep(wanted, t, data));
     if (changed) await run(this.prune(wanted));
-    for (const t of wanted) {
+    for (const [t, local] of wanted) {
       if (signal.aborted) return;
       if (t.state || this.extra.has(t)) continue;
       try {
@@ -124,9 +138,13 @@ export class RoadTiles {
         if (!response.ok) continue;
         const data = await readMap(response, t.f);
         if (data.tx !== t.tx || data.tz !== t.tz || signal.aborted || t.state) continue;
+        // Avoid indexing every car park on long trips. Keep residential
+        // and unclassified links, which carry through traffic near Olomouc.
+        // As the trip gets shorter, only refresh tiles approaching a snap.
+        const full = local || wanted.size <= LOCAL_LIMIT;
         const roads = withRoadPatches(data.roads ?? [], t.tx, t.tz, (t.slot + 1) * (1 << 20))
-          .filter(r => r.d === 1);
-        await run(this.add(t, { roads, water: data.water, waterways: data.waterways }, signal));
+          .filter(r => r.d === 1 && (full || r.t !== 'service'));
+        await run(this.add(t, { roads, full, water: data.water, waterways: data.waterways }, signal));
         changed = true;
       } catch (error) {
         if (!signal.aborted) console.warn('[navigation] missing roads:', t.f, error.message);

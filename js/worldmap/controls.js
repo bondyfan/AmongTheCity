@@ -1,10 +1,12 @@
 import { HALL } from '../anti-strike/hall-site.js';
 import { drawMark } from '../mapmarks.js';
 import { mountLegend, legendStyles } from './legend.js';
+import { searchBox, searchStyles, mountSearch } from './search.js';
 
 const choices = [
   ['atm','Bankomaty','#65edce'],
-  ['arena',HALL.label,'#ff994f'], ['stores','Podniky','#fb9eca'], ['fuel','Pumpy','#87b7fe'],
+  ['arena',HALL.label,'#ff994f'], ['stores','Podniky','#fb9eca'], ['fuel','Benzínky','#87b7fe'],
+  ['cemetery','Hřbitovy','#dfebd1'], ['public','Veřejné služby','#ffdb70'],
 ];
 
 export function toolbar(czech) {
@@ -13,6 +15,7 @@ export function toolbar(czech) {
   return `<div class="atc-map-head">
     <h2>MAPA</h2>
     <div class="map-zoom">${scale(.5,'Oddálit','−')}${scale(2,'Přiblížit','+')}</div>
+    ${searchBox}
     <span class="atc-map-stat"></span>
     ${czech ? `<button class="map-layers-toggle" aria-expanded="true" aria-controls="map-layers">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -38,13 +41,14 @@ export function toolbar(czech) {
 
 export function mountControls(m, refresh) {
   const root = m.root, cv = m.cv;
+  m.search = mountSearch(m,refresh);
   m.scales = [...root.querySelectorAll('.map-scale')];
   for (const b of m.scales) b.onclick = () => m._zoomAt(cv.width/2,cv.height/2,Number(b.dataset.factor));
   root.querySelector('.atc-map-center').onclick = () => m._centerOnPlayer();
   root.querySelector('.atc-map-close').onclick = () => m.toggle(false);
   const panel = root.querySelector('#map-layers');
   const arena = root.querySelector('.atc-map-arena');
-  m.layers = Object.fromEntries(choices.map(([id]) => [id,!!panel || id === 'stores' || id === 'fuel']));
+  m.layers = Object.fromEntries(choices.map(([id]) => [id,!!panel || (id!=='atm' && id!=='arena')]));
   m.layers.landscape = !!panel;
   m.crop = 'all';
   if (!panel) return;
@@ -188,4 +192,5 @@ export const styles = `
   #atc-map .atc-map-close { margin-left:auto; }
 }
 ${legendStyles}
+${searchStyles}
 `;

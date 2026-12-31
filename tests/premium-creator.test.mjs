@@ -6,7 +6,7 @@ import { setCatalog } from '../js/characters/cast.js';
 import { creatorLook, creatorOptions, decodeLook, encodeLook, loadMyLook, saveMyLook,
   selectLookSlot, withCut } from '../js/characters/appearance.js';
 import { neutralFace } from '../js/characters/face-code.js';
-import { FREE_PRESETS, allowedChoice, freeIdentities, starterLook } from '../js/premium/creator/model.js';
+import { FREE_PRESETS, WOMEN_PRESETS, availableIdentities, allowedChoice, freeIdentities, starterLook } from '../js/premium/creator/model.js';
 import { authorizeCharacterLook } from '../js/premium/creator/authorize.js';
 import { bindPremiumAccount, hasPremium, refreshPremium } from '../js/premium/access.js';
 import { parse, serialize } from '../js/savegame.js';
@@ -24,18 +24,21 @@ const styled = withCut(edited,'wave');
 
 beforeEach(() => setCatalog([legacy,...hg]));
 
-test('eight fixed HG adults, four of each sex and all four builds and tones, with detail and morph assets', () => {
+test('eight men for free and four Premium women, all with complete morph assets', () => {
   const people = freeIdentities();
   assert.deepEqual(people.map(a=>a.id),FREE_PRESETS);
   assert.equal(new Set(FREE_PRESETS).size,8);
-  for (const sex of ['m','f']) {
-    const group = people.filter(a=>a.sex===sex);
-    assert.equal(group.length,4);
+  const women = availableIdentities(true).filter(a=>a.sex==='f');
+  assert.deepEqual(new Set(women.map(a=>a.id)),new Set(WOMEN_PRESETS));
+  assert.equal(women.length,4);
+  assert.ok(people.every(a=>a.sex==='m'));
+  for (const group of [people,women]) {
     for (const key of ['build','tone']) assert.equal(new Set(group.map(a=>a[key])).size,4);
     for (const a of group) {
       for (const file of [a.file,a.detail,a.atlas]) assert.ok(existsSync(new URL('people/'+file,assets)),file);
       assert.ok(existsSync(new URL('creator/morph/'+a.id+'.bin',assets)));
-      assert.ok(allowedChoice(base(a.id),null,false));
+      assert.equal(allowedChoice(base(a.id),null,false),a.sex==='m');
+      assert.ok(allowedChoice(base(a.id),null,true));
     }
   }
 });
@@ -48,19 +51,21 @@ test('partial banks and reordered catalogs never unlock other identities', () =>
   setCatalog([...hg].reverse());
   assert.deepEqual(seeds.map(s=>starterLook(s,false)),picks);
   setCatalog(hg.filter(a=>['hg_zoey','hg_petra'].includes(a.id)));
-  assert.equal(starterLook('u',false),base('hg_petra'));
+  assert.equal(starterLook('u',false),'');
+  assert.equal(starterLook('u',true),base('hg_petra'));
   assert.equal(allowedChoice(base('hg_owen'),null,false),false);
   setCatalog(hg.filter(a=>a.id==='hg_zoey'));
   assert.equal(starterLook('u',false),'');
-  assert.equal(starterLook('u',true),base('hg_zoey'));
+  assert.equal(starterLook('u',true),'');
 });
 
 test('only exact unedited presets and this slot’s original are Free, including after expiry', () => {
-  for (const {id} of creatorOptions().identities) {
+  for (const {id,sex} of creatorOptions().identities) {
     assert.equal(allowedChoice(base(id),null,false),FREE_PRESETS.includes(id));
-    assert.equal(allowedChoice(base(id),null,true),true);
+    assert.equal(allowedChoice(base(id),null,true),sex==='m'||WOMEN_PRESETS.includes(id));
+    assert.equal(allowedChoice(base(id),base(id),false),true);
   }
-  for (const value of ['4-frank',base('hg_zoey'),edited,styled,encodeLook({body:'hg_gwen',face}),
+  for (const value of ['4-frank',base('hg_gwen'),edited,styled,encodeLook({body:'hg_gwen',face}),
     encodeLook({body:'hg_petra',proportions:[1,0,0,0]}),withCut('4-frank','crop')]) {
     assert.equal(creatorLook(value),value);
     assert.equal(allowedChoice(value,null,true),true);
@@ -72,6 +77,23 @@ test('only exact unedited presets and this slot’s original are Free, including
   for (const invalid of ['',null,'not-a-look',base('m01'),'1-hg_owen-hg_gwen','6Cmissing']) {
     assert.equal(allowedChoice(invalid,invalid,true),false);
   }
+});
+
+test('a retired female preset can still be customized with Premium in her original slot only', async () => {
+  const saved = base('hg_zoey');
+  const updated = encodeLook({body:'hg_zoey',face});
+  assert.equal(allowedChoice(saved,saved,false),true);
+  assert.equal(allowedChoice(updated,saved,false),false);
+  assert.equal(allowedChoice(updated,null,true),false);
+  assert.equal(allowedChoice(updated,base('hg_vera'),true),false);
+  assert.equal(allowedChoice(updated,saved,true),true);
+  const profile = {uid,character:{look:saved,version:4}};
+  const change = {uid,look:updated,version:4};
+  const env = {PREMIUM_ACCOUNTS:{getByName:()=>({status:async()=>({
+    uid,mode:'test',active:true,plan:'monthly',expiresAt:Date.now()+60000
+  })})}};
+  assert.equal(await authorizeCharacterLook(env,profile,change),true);
+  assert.equal(await authorizeCharacterLook({},profile,change),false);
 });
 
 test('profile guard uses only the authenticated entitlement and preserves renames, old looks and barber cuts', async () => {
@@ -100,7 +122,11 @@ test('profile guard uses only the authenticated entitlement and preserves rename
   assert.equal(await authorizeCharacterLook({},p,fresh),false);
   assert.equal(await authorizeCharacterLook({},p,{...change,look:styled}),true);
   assert.equal(await authorizeCharacterLook({}, {uid}, {look:styled}),false);
-  assert.equal(await authorizeCharacterLook({}, {uid}, {look:base('hg_vera')}),true);
+  assert.equal(await authorizeCharacterLook({}, {uid}, {look:base('hg_vera')}),false);
+  assert.equal(await authorizeCharacterLook({}, {uid}, {look:base('hg_ben')}),true);
+  const old = {uid,character:{look:base('hg_vera'),version:1}};
+  assert.ok(await authorizeCharacterLook({},old,{version:1,look:base('hg_vera')}));
+  assert.equal(await authorizeCharacterLook({},old,{version:1,look:base('hg_petra')}),false);
 });
 
 test('expired edits remain playable with the exact code, inventory, progress and scoped slot', async t => {
@@ -130,7 +156,8 @@ test('expired edits remain playable with the exact code, inventory, progress and
   selectLookSlot(false,'',key=>'B:'+key);
   assert.equal(commitLook(styled),'');
   assert.equal(loadMyLook(),'');
-  assert.equal(commitLook(base('hg_gwen')),base('hg_gwen'));
+  assert.equal(commitLook(base('hg_gwen')),'');
+  assert.equal(commitLook(base('hg_ben')),base('hg_ben'));
   selectLookSlot(false,'',key=>'A:'+key);
   assert.equal(loadMyLook(),styled);
   const profile=freeProfiles().profiles[0];

@@ -10,21 +10,60 @@ export const MARK_COLOR = {
   clothing: '#ff9aca',
   club: '#ff84bc',
   arena: '#ff9149',
-  prism: '#f065ff',
-  fuel: '#7fb6ff',
+  prism: '#eb93ff',
+  fuel: '#8ac2ff',
+  butcher: '#ff9387',
+  cemetery: '#dfebd1',
+  barber: '#ffd292',
+  hospital: '#ff717e',
+  police: '#8cafff',
+  fire_station: '#ffab62',
+  station: '#ffdb70',
   goal: '#cfe0ff',
   airport: '#b9a4ff',
   story: '#ffc860',
 };
 
+// One path per symbol on a 32-unit grid. Negative space is cut through to
+// the coloured plate, keeping counters visible on either light or dark maps.
+const icons = {
+  prism: 'M7.5 15.5 15.5 7.5A6.37 6.37 0 0 1 24.5 16.5L16.5 24.5A6.37 6.37 0 0 1 7.5 15.5Z M13.5 13.5 17.5 9.5A3.54 3.54 0 0 1 22.5 14.5L18.5 18.5Z',
+  fuel: 'M6 26V23H8V8Q8 6 10 6H18Q20 6 20 8V14Q24 14 24 18V21Q24 22 25 22Q26 22 26 21V15L23 13V10L21 8 23 6 28 11V21C28 25.8 21.5 25.8 21.5 21V18Q21.5 16.5 20 16.5V23H22V26Z M10.5 9V14H17.5V9Z',
+  butcher: 'M5 10 19 6 21 9 27 7.5 28 11 21 13 23 21 10 25Q7 21 5 10Z M9 13A1.5 1.5 0 1 0 9 10 1.5 1.5 0 1 0 9 13 M9.5 20 20 17 20.5 19 10.5 22Z',
+  cemetery: 'M6 26V23H8V13A8 8 0 0 1 24 13V23H26V26Z M14.5 9V12H11.5V15H14.5V20H17.5V15H20.5V12H17.5V9Z',
+  hospital: 'M12.5 5H19.5V12.5H27V19.5H19.5V27H12.5V19.5H5V12.5H12.5Z',
+  police: 'M16 5Q21 8 26 8C26 19 24 23 16 28 8 23 6 19 6 8Q11 8 16 5Z M16 9 18 13 22.5 13.5 19 16.5 20 21 16 19 12 21 13 16.5 9.5 13.5 14 13Z',
+  fire_station: 'M15 4C24 10 16 13 21 15Q23 13 23 10C34 28 10 33 7 21Q6 16 11 10L11 15Q16 10 15 4Z M16 15C16 19 12 20 13 23A3.5 3.5 0 0 0 20 22Q20 19 16 15Z',
+  station: 'M7 10Q7 5 16 5T25 10V19Q25 22 22 22L26 27H22L20 24H12L10 27H6L10 22Q7 22 7 19Z M10 9V15H22V9Z M12 18A1.5 1.5 0 1 0 12 21 1.5 1.5 0 1 0 12 18 M20 18A1.5 1.5 0 1 0 20 21 1.5 1.5 0 1 0 20 18',
+  barber: 'M13.5 12 16 14 24 6Q26 8 24 10L18 16 24 22Q26 24 24 26L16 18 13.5 20A4.5 4.5 0 1 1 12 18L14 16 12 14A4.5 4.5 0 1 1 13.5 12Z M9.5 8A2 2 0 1 0 9.5 12 2 2 0 1 0 9.5 8 M9.5 20A2 2 0 1 0 9.5 24 2 2 0 1 0 9.5 20',
+  car: 'M5 17 8 10Q9 8 11 8H21Q23 8 24 10L27 17V24H23V22H9V24H5Z M9 15H23L21 11H11Z M8 17V20H12V17Z M20 17V20H24V17Z',
+  showroom: 'M5 12 16 5 27 12V24H24V14L16 9 8 14V24H5Z M10 19 12 14H20L22 19V24H19V22H13V24H10Z M13 18H19L18 16H14Z',
+  clothing: 'M5 11 12 7Q16 14 20 7L27 11 25 16 22 15V25H10V15L7 16Z',
+  club: 'M11 10 24 6V20C24 26 15 26 15 21Q15 17 21 17V12L14 14V22C14 28 5 28 5 23Q5 19 11 19Z',
+  airport: 'M14 13V8Q16 2 18 8V13L27 18V21L18 18V22L21 24V26L16 25 11 26V24L14 22V18L5 21V18Z',
+};
+const paths = new Map();
+
 /** Draw one mark centred on (sx, sy). `s` is its half-size in canvas pixels. */
 export function drawMark(g, kind, sx, sy, s) {
-  if (kind === 'airport') return drawPlane(g, sx, sy, s * 1.25);
   g.fillStyle = MARK_COLOR[kind] ?? '#ffffff';
   g.strokeStyle = DARK;
-  // the pump's drop is the smallest shape here: a full-weight outline eats it
-  g.lineWidth = Math.max(1, s * (kind === 'fuel' ? 0.18 : 0.3));
+  g.lineWidth = Math.max(1, s * .23);
   g.beginPath();
+  if (Object.hasOwn(icons,kind)) {
+    let path = paths.get(kind);
+    if (!path) paths.set(kind,path = new Path2D(icons[kind]));
+    const radius = s*1.25, scale = radius/16;
+    g.arc(sx,sy,radius,0,TAU);
+    g.fill(); g.stroke();
+    g.save();
+    g.translate(sx-16*scale,sy-16*scale);
+    g.scale(scale,scale);
+    g.fillStyle = DARK;
+    g.fill(path,'evenodd');
+    g.restore();
+    return;
+  }
   if (kind === 'arena') {
     g.arc(sx,sy,s*1.35,0,TAU);
     g.fill(); g.stroke();
@@ -35,63 +74,18 @@ export function drawMark(g, kind, sx, sy, s) {
     g.stroke();
     return;
   }
-  if (kind === 'prism') {
-    for (let i=0; i<8; i++) {
-      const r=s*(i%2 ? .54 : 1.28), a=i*TAU/8;
-      g.lineTo(sx+Math.cos(a)*r, sy+Math.sin(a)*r);
-    }
-    g.closePath();
-  } else if (kind === 'club') {
-    g.save();
-    g.arc(sx, sy, s * 1.36, 0, TAU);
-    g.fill(); g.stroke();
-    g.fillStyle = DARK;
-    g.font = 'bold ' + s*2.35 + 'px Arial';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText('♫', sx, sy);
-    g.restore();
-    return;
-  } else if (kind === 'clothing') {
-    for(const [x,y] of [[-.4,-1.2],[0,-.8],[.4,-1.2],[1.45,-.66],[1.15,.06],[.76,-.1],[.76,1.15],[-.76,1.15],[-.76,-.1],[-1.15,.06],[-1.45,-.66]])
-      g.lineTo(sx+x*s,sy+y*s);
-    g.closePath();
-  } else if (kind === 'showroom') {
-    g.moveTo(sx - s * 1.3, sy + s * 0.8);
-    g.lineTo(sx - s * 1.3, sy);
-    g.lineTo(sx - s * 0.65, sy - s);
-    g.lineTo(sx + s * 0.65, sy - s);
-    g.lineTo(sx + s * 1.3, sy);
-    g.lineTo(sx + s * 1.3, sy + s * 0.8);
-    g.closePath();
-  } else if (kind === 'car') {
-    // a little house-shaped pentagon: "this one is home"
-    g.moveTo(sx, sy - s * 1.15);
-    g.lineTo(sx + s, sy - s * 0.2);
-    g.lineTo(sx + s * 0.72, sy + s);
-    g.lineTo(sx - s * 0.72, sy + s);
-    g.lineTo(sx - s, sy - s * 0.2);
-    g.closePath();
-  } else if (kind === 'story') {
+  if (kind === 'story') {
     g.moveTo(sx, sy - s * 1.3);
     g.lineTo(sx + s * 1.1, sy);
     g.lineTo(sx, sy + s * 1.3);
     g.lineTo(sx - s * 1.1, sy);
     g.closePath();
-  } else if (kind === 'fuel') {
-    g.moveTo(sx, sy - s * 1.1);
-    g.quadraticCurveTo(sx + s * 1.1, sy + s * 0.2, sx, sy + s * 0.95);
-    g.quadraticCurveTo(sx - s * 1.1, sy + s * 0.2, sx, sy - s * 1.1);
   } else {
     g.arc(sx, sy, s, 0, TAU);
   }
   g.fill();
   g.stroke();
-  if (kind === 'showroom') {
-    g.fillStyle = DARK;
-    g.fillRect(sx - s * 0.8, sy, s * 0.5, s * 0.4);
-    g.fillRect(sx + s * 0.3, sy, s * 0.5, s * 0.4);
-  }
-  if (kind === 'goal' || kind === 'story' || kind === 'prism') {
+  if (kind === 'goal' || kind === 'story') {
     g.beginPath();
     g.arc(sx, sy, s * 0.34, 0, TAU);
     g.fillStyle = DARK;
@@ -119,39 +113,4 @@ export function drawRimMark(g, kind, dx, dz, R, a) {
   g.fill();
   g.stroke();
   g.restore();
-}
-
-// An airport: a lavender disc with a dark aircraft on it, nose up (north).
-function drawPlane(g, sx, sy, s) {
-  g.beginPath();
-  g.arc(sx, sy, s, 0, TAU);
-  g.fillStyle = MARK_COLOR.airport;
-  g.strokeStyle = DARK;
-  g.lineWidth = Math.max(1, s * 0.16);
-  g.fill();
-  g.stroke();
-  const u = s * 0.78;
-  g.beginPath();
-  // fuselage, wings swept back, tailplane
-  g.moveTo(sx, sy - u);
-  g.lineTo(sx + u * 0.12, sy - u * 0.62);
-  g.lineTo(sx + u * 0.12, sy - u * 0.18);
-  g.lineTo(sx + u * 0.86, sy + u * 0.22);
-  g.lineTo(sx + u * 0.86, sy + u * 0.4);
-  g.lineTo(sx + u * 0.12, sy + u * 0.2);
-  g.lineTo(sx + u * 0.1, sy + u * 0.62);
-  g.lineTo(sx + u * 0.36, sy + u * 0.82);
-  g.lineTo(sx + u * 0.36, sy + u * 0.94);
-  g.lineTo(sx, sy + u * 0.84);
-  g.lineTo(sx - u * 0.36, sy + u * 0.94);
-  g.lineTo(sx - u * 0.36, sy + u * 0.82);
-  g.lineTo(sx - u * 0.1, sy + u * 0.62);
-  g.lineTo(sx - u * 0.12, sy + u * 0.2);
-  g.lineTo(sx - u * 0.86, sy + u * 0.4);
-  g.lineTo(sx - u * 0.86, sy + u * 0.22);
-  g.lineTo(sx - u * 0.12, sy - u * 0.18);
-  g.lineTo(sx - u * 0.12, sy - u * 0.62);
-  g.closePath();
-  g.fillStyle = DARK;
-  g.fill();
 }

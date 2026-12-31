@@ -28,6 +28,7 @@ import * as THREE from 'three';
 import { SPAWN, CITY_DATA_URL, CAR_COLORS, CAR, START_PLACES, FLEET_STRIDE, HOSPITALS } from './config.js';
 import { nearestHospital, tilesReady } from './startplace.js';
 import { hospitalReturn, underHospitalCanopy } from './hospital-pardubice/exit.js';
+import { prefetchHospital, showHospitalLoad } from './hospital-pardubice/preload.js';
 import './hospital-pardubice/return.css';
 import { region, regionHref, regionKey, unproject, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
 import { manifestUrl, legacyFallback, needsLegacyAt, arrivalChoice, regionStartPoint } from './regionboot.js';
@@ -68,6 +69,9 @@ import { isLocked, unlock } from './carlocks.js';
 import { carControls, parkMotion } from './carcontrol.js';
 import { DriverlessCars } from './driverless.js';
 import { DriverActions } from './driver-pose/actions.js';
+import { PhonePlacement } from './driver-pose/phone.js';
+import { playRatchet } from './driver-pose/phone-ratchet.js';
+import { classicCabin } from './classic-gauges.js';
 import { passengerActions, passengerRide } from './driver-pose/passenger.js';
 import { Vehicles, driveStep, kindOf, lampMats, carLabel, carSubtitle, eyeAnchor, cabinSpec,
   attachCabin, detachCabin, setVehicleEventSink, pickCarColor, warmTransitBody, warmCabin } from './vehicles.js';
@@ -891,6 +895,10 @@ function showReturn(destination) {
   screen.innerHTML = '<div class="destination"></div><button type="button">Přeskočit</button>';
   screen.firstElementChild.textContent = destination.name;
   screen.lastElementChild.onclick = hospitalExit.skip;
+  if (hospitalExit.load) {
+    showHospitalLoad(screen.firstElementChild, loading.country(), destination.name, hospitalExit.load);
+    screen.lastElementChild.hidden = true;
+  }
   document.body.append(screen);
   chatter?.silence();
 }
@@ -1072,6 +1080,7 @@ const BASE_FOV = 55;
 // A vehicle has its own switch. Walking preferences survive the ride,
 // and an indoor override lasts until the player steps outside.
 let fpView = false;
+let pendingPhoneCar = null;
 const FP_FOV = 68;
 const driverView = makeDriverView();
 const firstPerson = new FirstPerson();
@@ -1115,7 +1124,8 @@ function fpHideSelf(hide) {
 }
 
 // ---- the interior, grafted onto exactly the car being looked out of ----
-// WHEN, not whether: on the C toggle, not on boarding. Three reasons, in
+// Only attach for a cabin view (including the phone glance) or an open door.
+// Avoid keeping interiors on other cars for three reasons, in
 // order of weight. (1) The cabin is not culled away when you are outside the
 // car — the glass is transparent and the trim is FrontSide facing IN, so a
 // dashboard left attached shows through the windscreen from the chase cam as
@@ -1257,7 +1267,14 @@ function updateCamera(dt) {
     camInit = true;
     return;
   }
-  const fpCar = fpView ? fpVehicle() : null;
+  // A short glance down for the actual insertion. Never change the player's
+  // camera preference, or hold the view against steering or manual look.
+  const insertion = game.car && player.driverAction?.car===game.car && player.driverAction.phone;
+  if (insertion && (drag.x || drag.y || Math.abs(game.car.speed) > 1 ||
+      Math.abs(game.car.steer) > .05 || input.mouse.right || player.exiting || document.body.dataset.panelOpen))
+    insertion.glance=false;
+  const glance = insertion?.glance;
+  const fpCar = fpView ? fpVehicle() : glance ? game.car : null;
   // A seat is lost without anybody pressing E often enough to matter: the car
   // is wrecked, the net layer reclaims the slot, the vehicle streams out. The
   // mode drops itself here instead of in each of those paths, so first person
@@ -1336,7 +1353,7 @@ function updateCamera(dt) {
     const c = fpCar;
     const free = !input.mouse.right && performance.now() * .001 - _lastLookT > 1.6;
     const view = driverView(c, dt, -drag.x * sens, free);
-    camYaw = view.yaw;
+    if (fpView) camYaw = view.yaw;
     const a = eyeAnchor(c, game.car === c ? 0 : (player.seat ?? 1));
     armSeat = a;
     armSeat.driver = game.car === c;
@@ -1350,11 +1367,13 @@ function updateCamera(dt) {
       minimap, placeFinder?.street, tod(), sky?.nightK, radio.car === c ? radio : null);
     camInit = true;
     camShake();
-    const pitch = fpPitch + view.pitch + focus*.10 + (c._gp ?? 0) * Math.cos(camYaw - c.heading);
+    const yaw = glance ? c.heading + insertion.yaw : camYaw;
+    const pitch = glance ? insertion.pitch :
+      fpPitch + view.pitch + focus*.10 + (c._gp ?? 0) * Math.cos(yaw - c.heading);
     const cp = Math.cos(pitch);
-    camera.lookAt(camera.position.x - Math.sin(camYaw) * cp * 12,
+    camera.lookAt(camera.position.x - Math.sin(yaw) * cp * 12,
                   camera.position.y + Math.sin(pitch) * 12,
-                  camera.position.z - Math.cos(camYaw) * cp * 12);
+                  camera.position.z - Math.cos(yaw) * cp * 12);
     applyLens(dt, FP_FOV + Math.min(1, Math.abs(c.speed) / CAR.vmax) * 3, FP_NEAR);
     return;
   }
@@ -2558,6 +2577,7 @@ input.onKey('KeyE', () => {
           return;
         }
         game.car = car;
+        if (classicCabin(car.kind)) pendingPhoneCar=car;
         if (car.armourKind) {
           car.armourTheft=false;
           camInit=false; fpView=false; camYaw=car.heading; camPitch=.23;
@@ -2867,6 +2887,7 @@ input.onKey('KeyC', () => {
     return;
   }
   fpView = !fpView;
+  if (player.driverAction?.phone) player.driverAction.phone.glance=false;
   if (game.car) carCameraHint.switched(v);
   // Come up looking down the ROAD on both axes. Pitch alone was not enough:
   // camYaw carries whatever bearing the chase cam was orbiting at, and the FP
@@ -3027,6 +3048,7 @@ function combatInput(dt) {
     !player.boarding && !player.exiting && !player.doorAnim && !player.ragdoll ? game.car : null;
   const passenger = passengerRide(player);
   const current = player.driverAction;
+  if (pendingPhoneCar!==game.car) pendingPhoneCar=null;
   if (current?.car !== (car ?? passenger) || (current && current.passenger?.seat !== (passenger ? player.seat : undefined))) {
     if (player.driverAction) {
       player.driverAction.detach();
@@ -3037,6 +3059,11 @@ function combatInput(dt) {
       !passenger ? null : passenger.pillion ? passengerActions(player,passenger) :
       passenger.rotorSpeed!==undefined ? passengerActions(player,passenger,localSeatAnchor(passenger,player.seat)) :
       passengerActions(player,passenger,eyeAnchor(passenger,player.seat),cabinSpec(passenger.kind));
+    if (car && car===pendingPhoneCar) {
+      const driver=player.driverAction;
+      driver.phone=new PhonePlacement(driver.eye,driver.spec,()=>playRatchet(audioGraph()));
+      pendingPhoneCar=null;
+    }
   }
   const pressed = input.takeLeftPressed();
   if (pressed && game.car?.gunAim) fireCannon();
@@ -3506,10 +3533,11 @@ function updateHorizon(dt, deferUploads) {
   // 200 m/s jet; on the ground a short cooldown between chunk STARTS keeps
   // build work from monopolising every frame (each build is now sliced over
   // frames by the streamer, so the gap no longer needs to hide whole hitches)
-  if (game.mode === 'play') world.buildCooldownMs = game.jet || alt > 20 ? 0 : 60;
-  world.workersFirst = game.mode === 'play' && !game.jet && !(alt > 20);
+  const loadingHospital = hospitalExit?.load && !hospitalExit.load.revealed;
+  if (game.mode === 'play') world.buildCooldownMs = game.jet || alt > 20 || loadingHospital ? 0 : 60;
+  world.workersFirst = game.mode === 'play' && !game.jet && !(alt > 20) && !loadingHospital;
   world.landBytes = cruising ? 9e5 : game.mode === 'play' ? 1.4e6 : Infinity;
-  world.conformBudgetMs = cruising ? 1.8 : game.mode === 'play' ? 3 : Infinity;   // earthworks in slices: _warmRoads in js/city.js
+  world.conformBudgetMs = loadingHospital ? 10 : cruising ? 1.8 : game.mode === 'play' ? 3 : Infinity;
   world.city.indexSliceMs = cruising ? 2 : game.mode === 'play' ? 4 : Infinity; // a tile's indexing in slices: geo.js drainSliced
   world.vergeBudgetMs = world.workersFirst ? 1.5 : 0;            // verges ahead of the chunk specs: _warmVerges in js/city.js
   // The aerial photo picks its resolution from distance to the same LOOK-AHEAD
@@ -5140,14 +5168,19 @@ async function boot(graphicsReady, memoryLoan) {
   // would switch off bloom, god rays and — at night — the emissive street
   // lamps, for the length of the death card. vitals.down() is a flag; the
   // world keeps running underneath it and only INPUT is taken away.
-  let deathTimer;
-  vitals.onRevive(() => {
+  let deathTimer, hospitalTiles;
+  function cancelTransfer() {
     clearTimeout(deathTimer);
+    hospitalTiles?.release();
+    hospitalTiles = null;
+  }
+  vitals.onRevive(() => {
+    cancelTransfer();
     resetPoliceSpeech();
     if (player.ragdoll?.fatal) player.endRagdoll();
   });
   vitals.onDown((cause) => {
-    clearTimeout(deathTimer);
+    cancelTransfer();
     resetPoliceSpeech();
     finishHospitalExit();
     traders?.close();
@@ -5196,11 +5229,14 @@ async function boot(graphicsReady, memoryLoan) {
       return;
     }
     deathTimer = setTimeout(() => {
+      cancelTransfer();
       if (game.mode !== 'play') return;
       // a campaign that came up meanwhile has its own way back: no bed, no fee
       if (inStory()) { if (vitals.down()) failStory('death'); return; }
       hospital();
     }, 4000);
+    // Schedule the transfer first. Speculative work must never strand a patient.
+    hospitalTiles = prefetchHospital(world, nearestHospital(player.pos.x, player.pos.z));
   });
 
   function hospital() {
@@ -5633,6 +5669,14 @@ function tick(src) {
     } else if (!drawn) {
       renderer.render(scene, camera);
     }
+    const arrival = hospitalExit?.load;
+    if (arrival && !arrival.revealed && !fromInterval && !document.hidden && !needsLandscape) {
+      arrival.present(graphics, drawn);
+      if (arrival.revealed) {
+        hospitalExit.screen.classList.add('arriving');
+        hospitalExit.screen.lastElementChild.hidden = false;
+      }
+    }
     if (drawn && welcome?.filming && !document.hidden && !fromInterval && (mobileStart?.opening || !$id('enter-overlay'))) {
       if (nativeDisplay?.onPresented) nativeDisplay.onPresented(() => welcome?.presented());
       else welcome.presented();
@@ -5897,7 +5941,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   }
   {
     if (hospitalExit && !walkingFrame) finishHospitalExit();
-    if (hospitalExit && !hospitalExit.waiting && !hospitalExit.screen.classList.contains('arriving'))
+    if (hospitalExit?.police && !hospitalExit.waiting && !hospitalExit.screen.classList.contains('arriving'))
       hospitalExit.screen.classList.add('arriving');
     const walking = !shopping() && !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll && !player.transitRide;
     world.interiors?.visit.step(dt, walking ? player : null, world.interiors, camYaw,graphics.active==='webgpu');
@@ -6248,6 +6292,11 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   ambulance?.update(dt, _polCtx);
   roomAid?.tick(dt);
   combatInput(dt);
+  const mount=_cabinCar?.mesh?.userData.cabin?.userData.phone;
+  if (mount) {
+    const driver=player.driverAction?.car===_cabinCar ? player.driverAction : null;
+    mount.update(driver?.phone, !!driver || player.inCar===_cabinCar && player.seat>0);
+  }
   firstPerson.step(dt, scene, camera, player, armSeat && fpVehicle(), armSeat,
     armFoot, world.interiors, combat, footCombat, armTravel && travelView);
   updateStars();

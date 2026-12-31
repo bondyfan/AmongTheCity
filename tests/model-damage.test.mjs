@@ -400,11 +400,14 @@ test('Pardubice hospital, a guest shoots the sidelight, then a late peer returns
   const input={keys:new Set(),moveX:0,moveZ:0,touch:{}};
   const route=hospitalReturn(HOSPITALS[0],player,input);
   player.heading=route.heading;
-  peer.ready=()=>true;
+  peer.viewChunks=2;
+  peer.shellChunks=peer.farChunks=0;
+  peer.readyFull=()=>true;
   peer.walkY=peer.supportY=(x,z)=>peer.terrain.heightAt(x,z);
   for(let i=17;i<=21;i++)for(let j=0;j<=4;j++)peer.built.set(i+','+j,null);
   let frames=0,min=Infinity;
   while(route.step(1/60,peer)){
+    route.load.present({},false);
     assert.ok(++frames<800);
     min=Math.min(min,Math.hypot(player.pos.x-door.x,player.pos.z-door.z));
     assert.ok(!peer.collide({...player.pos},.33,{interior:true,yLo:y-1.1,yHi:y+.1,aboveY:y-1.3}));

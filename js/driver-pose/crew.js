@@ -175,7 +175,9 @@ export class StreetCrew {
       if (!f) {
         if (!attached) turnWheel(data,car.steer);
         const action = player?.driverAction;
-        rig?.update(data.steering,frame,action?.car===car && driver===player._cit ? action : null);
+        const local=action?.car===car && driver===player._cit ? action : null;
+        if(!attached) data.phone?.update(local?.phone);
+        rig?.update(data.steering,frame,local);
       }
       entry.openings = boardingDoors(entry);
       root.matrix.copy(car.mesh.userData.body.matrixWorld);

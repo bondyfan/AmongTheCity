@@ -1,5 +1,7 @@
-// The account module supplies identity only. No preference, URL, save or login
-// response is proof of payment. Shared actions recheck the account server-side.
+import { takeOwnerAccess } from '../account-profile.js';
+
+// Only the private, cookie-verified profile can carry the owner's lease.
+// Dev mode, local preferences and the login response do not grant access.
 export const PRICES = Object.freeze({ monthly: 99 });
 const empty = ready => ({ active: false, ready, checkoutAvailable: false, plan: null, expiresAt: null });
 let state = Object.freeze(empty(false)), uid = null, version = 0, pending, action;
@@ -61,7 +63,7 @@ function schedule(ms) {
 }
 
 export function refreshPremium() {
-  if (!uid) return Promise.resolve(state);
+  if (!uid) return Promise.resolve(premiumStatus());
   if (pending) return pending;
   const start = version, time = performance.now();
   pending = post('status').then(data => {
@@ -100,6 +102,25 @@ function reset(next, ready) {
 
 // An unverified account must not look like a confirmed free membership.
 export function invalidatePremiumAccount() { reset(null, false); }
+
+// /account/profile sets devModeMs only for the server's verified owner email.
+// Keep this independent of Stripe and the user-toggleable developer UI.
+export function bindProfilePremium(profile) {
+  const ms = takeOwnerAccess(profile);
+  if (!ms) {
+    return bindPremiumAccount(profile?.uid, profile?.premiumBilling === 'test');
+  }
+  // Invalidate any outstanding checkout or status from a previous identity
+  // without publishing a transient downgrade during a normal profile refresh.
+  version++;
+  clearTimeout(timer);
+  uid = pending = action = null;
+  deadline = performance.now() + ms;
+  timer = setTimeout(premiumStatus, ms);
+  timer.unref?.();
+  publish({ ...empty(true), active:true, plan:'admin', expiresAt:Date.now() + ms });
+  return Promise.resolve(state);
+}
 
 // Called only after checking the profile cookie. Servers without the
 // optional billing route cause no requests or polling.

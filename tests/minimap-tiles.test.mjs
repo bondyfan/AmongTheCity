@@ -30,7 +30,7 @@ globalThis.document ??= {
 
 const { viewRadiusFor, tilePpm, roadStyle, roadWidthM, VIEW_NEAR, VIEW_FAR, MAP } = await import('../js/mapstyle.js');
 const { gatherTile, paintTile, MapTiles, TILE_M, tilePx, bleedPx } = await import('../js/maptiles.js');
-const { MapWindow } = await import('../js/mapwindow.js');
+const { MapWindow, WINDOW_N } = await import('../js/mapwindow.js');
 const { uprightAngle } = await import('../js/minimaplabels.js');
 const { Minimap } = await import('../js/minimap.js');
 const { laneHalf, Navigation } = await import('../js/navigation.js');
@@ -221,6 +221,25 @@ test('only the vehicle display paints the route and turn on the shared tiles', (
   assert.ok(!strokes().includes('#2f8cff'), 'a cleared pin immediately hides the old route');
   // backing store follows CSS size × DPR (no window here: DPR 1, size 220)
   assert.equal(canvas.width, 220);
+});
+
+test('the portrait phone shows side streets and stays inside the cached map at speed', () => {
+  const log = [];
+  const phone = { width: 165, height: 330, getContext: () => recCtx(log) };
+  const mm = new Minimap({width:220, height:220, getContext:()=>recCtx([])}, cityOf([]));
+  mm.update(0, 0, 0, [], null, null);
+  const heading = .8;
+  for (const radius of [VIEW_NEAR, VIEW_FAR]) {
+    mm._viewR = radius;
+    log.length = 0;
+    assert.ok(mm.drawDashboard(phone, { x: 0, z: 0, heading }));
+    const [cx, cy] = log.find(e => e[0] === 'translate')[4];
+    const k = log.find(e => e[0] === 'scale')[4][0] * mm.win.ppm;
+    assert.equal(log.find(e => e[0] === 'rotate')[4][0], heading);
+    assert.ok(cx / k > 60, 'at least 60 metres of map on each side');
+    assert.ok(cy > phone.height / 2 && cy < phone.height * .8);
+    assert.ok(Math.hypot(cx, cy) / k <= (WINDOW_N - 1) * TILE_M / 2 + 1e-6);
+  }
 });
 
 test('nothing of the route behind the car reaches the dashboard', () => {

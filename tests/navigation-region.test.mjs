@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { loadCity } from '../js/geo.js';
 import { Navigation } from '../js/navigation.js';
 import { CoarseRoutes } from '../js/coarseroute.js';
+import { mapResource } from '../js/mapcodec.js';
 import { drawNavRoute } from '../js/maproute.js';
 import { mapUrl, REGIONS } from '../js/regions.js';
 
@@ -129,6 +130,57 @@ test('real Pardubice fields, streamed neighbours, missed turn and a distant map 
   await nav._tiles.pending;
   assert.equal(nav._tiles.extra.size, 0);
   assert.equal(nav._tiles.pending, null);
+});
+
+test('Pardubice station to Ostrava reaches a real street beyond Olomouc while parked', async t => {
+  const root = new URL('../public/', import.meta.url);
+  let deny = true;
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.match(url, /^\/?data\//);
+    if (deny && url.endsWith('/tiles/32_7.atc')) return new Response(null, { status: 503 });
+    return new Response(await readFile(new URL(url.replace(/^\//, ''), root)));
+  });
+  const city = await loadCity(mapUrl('manifest', REGIONS.cz));
+  await city.ensureTiles(...station);
+  const homeCount = city.roads.length;
+  const { places } = await mapResource(mapUrl('places', REGIONS.cz));
+  const pin = name => places.find(p => p.t === 'city' && p.n === name).p;
+  const ostrava = pin('Ostrava'), olomouc = pin('Olomouc');
+  const nav = new Navigation(city, { overview: mapUrl('overview', REGIONS.cz) });
+  choose(nav, station, ostrava);
+  await nav._coarseP;
+  nav.update(.016, ...station);
+  await nav._tiles.pending;
+  nav.update(.016, ...station);
+  assert.ok(nav._tiles.known(...ostrava), 'destination loaded despite a missing intermediate tile');
+  assert.equal(nav.partial, true, 'the overview cannot bridge the missing roads');
+  assert.equal(nav.coarseFrom, -1);
+  assert.ok(distance(nav.route.at(-1), ostrava) > 20000);
+
+  deny = false;
+  nav.update(31, ...station);
+  await nav._tiles.pending;
+  nav.update(.016, ...station);
+  complete(nav, ostrava, 200000, 300000);
+  assert.equal(nav.stats.capped, false);
+  assert.ok(nav.route.some(p => distance(p, olomouc) < 8000));
+  assert.ok(nav._joints.some(j => j.street === 'Kostelní' && j.s > 200000));
+  const hold = {}, g = { beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} };
+  drawNavRoute(g, nav, { cx:0, cy:0, k:.002, c:1, s:0, ox:0, oz:0 }, 3, hold, ...station, 30);
+  assert.ok(distance([hold.end.x, hold.end.z], ostrava) < 60);
+  assert.equal(city.roads.length, homeCount, 'the world stayed in Pardubice');
+
+  // A through tile becomes a local destination, with entrances restored.
+  const middle = city.tileAt(Math.floor(olomouc[0] / city.tile), Math.floor(olomouc[1] / city.tile));
+  assert.equal(nav._tiles.extra.get(middle).roads.some(r => r.t === 'service'), false);
+  choose(nav, station, olomouc);
+  await nav._tiles.pending;
+  nav.update(.016, ...station);
+  assert.ok(nav._tiles.extra.get(middle).roads.some(r => r.t === 'service'));
+  assert.equal(nav.partial, false);
+  nav.clear();
+  await nav._tiles.pending;
+  assert.equal(nav._tiles.extra.size, 0);
 });
 
 test('disconnected service roads at both ends are not compulsory access points', () => {

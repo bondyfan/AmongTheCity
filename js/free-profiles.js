@@ -8,6 +8,8 @@ import { FREE_LOOK_KEY, LOOK_KEY, creatorLook, loadMyLook, validLook } from './c
 import { welcomeStore } from './welcome/return.js';
 import { freeStart, replayChoice } from './welcome/free-menu.js';
 import { placeOf } from './startplace.js';
+import { hasPremium } from './premium/access.js';
+import { allowedChoice } from './premium/creator/model.js';
 
 const storeFor = (local, id) => local ? welcomeStore() : soloStore(regionKey(freeSlot(id)));
 
@@ -63,7 +65,7 @@ export function nameFreeProfile(profile, value) {
 export function createFreeCharacter(value, code, realistic, owner) {
   const name = characterName(value);
   const look = creatorLook(code);
-  if (!name || !look || regionId() !== 'cz' || owner !== soloKey('')) return null;
+  if (!name || !allowedChoice(look,null,hasPremium()) || regionId() !== 'cz' || owner !== soloKey('')) return null;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
   const store = storeFor(false,id);
   // A committed identity can be reopened even if the player leaves during

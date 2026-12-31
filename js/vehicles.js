@@ -74,6 +74,7 @@ import { fleets, turnWheel } from './driver-pose/wheel.js';
 import { cabinMaterial } from './cabin-light.js';
 import { buildDashboard, dashboardMaterial } from './dashboard.js';
 import { makeInstruments } from './instruments.js';
+import { fitPhone } from './phone-holder.js';
 import { seatParts, benchParts, cabinVariant, SEATS } from './cabinkit.js';
 import { setCabinLookup } from './carglass.js';
 import { hookScene, setCarInstancing, carInstancingOn, carInstanceStats } from './carinstances.js';
@@ -2877,6 +2878,9 @@ export function makeCabinShell(car, instruments = false) {
   if (instruments) {
     g.userData.panel = makeInstruments(cab.instruments, car);
     g.add(g.userData.panel.mesh);
+  }
+  if(cab.phone && (instruments || car.seats?.[0])) {
+    g.userData.phone=fitPhone(g,cab.phone,g.userData.panel);
   }
   if (cab.badge) {
     const b = cab.badge;

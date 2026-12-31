@@ -69,6 +69,7 @@ export function makeStage(canvas) {
     cache.clear();
   }, {once:true});
   return {
+    rewind(previous, duration) { renderer?.rewind(previous, duration); },
     async canShape(id) {
       const bank = await faceBank(id);
       const av = avatar(id);

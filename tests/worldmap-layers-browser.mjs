@@ -5,11 +5,13 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'vite';
 import { HALL } from '../js/anti-strike/hall-site.js';
+import { checkDetail } from './worldmap-detail-browser.mjs';
 
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const out = process.argv[2];
 const touch = process.env.TOUCH === '1';
+const detail = process.env.MAP_DETAIL === '1';
 if (out) mkdirSync(out,{recursive:true});
 const errors = [], requests = [];
 let server, browser, page;
@@ -20,7 +22,7 @@ const click = selector => page.locator('#atc-map '+selector).click();
 const layer = id => click('[data-layer="'+id+'"]');
 const ready = () => wait(() => {
   const m = __atc.worldMap;
-  return m.open && m.bs && m._zr >= 0 && !m._rt && ![...m.atlas.entries.values()].some(e=>e.abort) &&
+  return m.open && m.bs && m._zr >= 0 && !m._rt && !m.detailTiles.pending && ![...m.atlas.entries.values()].some(e=>e.abort) &&
     m.stat.textContent && !m._justOpened;
 });
 const gpu = () => page.evaluate(() => {
@@ -43,6 +45,7 @@ async function shot(name) {
 async function setView(x,z,span) {
   await page.evaluate(([x,z,span])=>{
     const m = __atc.worldMap;
+    m._inspect();
     m.cx=x; m.cz=z; m.zoom=m.cv.width/(span*m.k0); m._schedule(0);
   },[x,z,span]);
   await ready();
@@ -70,12 +73,12 @@ try {
     if (u.includes('/map-land/')) requests.push(u);
     return r.continue();
   });
-  await page.addInitScript(()=>{
+  await page.addInitScript(detail=>{
     Object.defineProperty(navigator,'hardwareConcurrency',{value:2});
     localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',v:2,preset:'medium',
       resScale:.7,volume:0,season:'summer',weather:'clear',mouseLook:false,chatter:false,chatVoice:false}));
     sessionStorage.setItem('atc-region-arrival',JSON.stringify({v:1,t:Date.now(),to:'cz',from:'cz',
-      pose:{x:2380,z:5150,heading:0},carry:{devPlace:'Mikulovice',live:{name:'Host',choice:{
+      pose:detail ? {x:25,z:-122,heading:0} : {x:2380,z:5150,heading:0},carry:{devPlace:detail?'Pardubice':'Mikulovice',live:{name:'Host',choice:{
         mode:'single',freeroam:true,realistic:true,start:null}}}}));
     const proto = GPUCanvasContext.prototype, config = proto.configure, get = proto.getCurrentTexture;
     window.paints=0;
@@ -87,7 +90,7 @@ try {
       if (this.canvas.id==='atc-webgpu') window.paints++;
       return get.apply(this,args);
     };
-  });
+  },detail);
   await page.goto(url+'?devmode&loanCar=off',{waitUntil:'domcontentloaded'});
   await wait(()=>window.__atc?.game.mode==='play' && __atc.graphicsApi==='webgpu' && window.paints>3 &&
     __atc.world.ready(__atc.player.pos) && !document.getElementById('enter-overlay'),null,240000);
@@ -108,7 +111,9 @@ try {
   });
   await page.keyboard.press('m');
   await wait(()=>__atc.worldMap.open && __atc.worldMap.ov);
-  if (touch) {
+  if (detail) {
+    await checkDetail({page,wait,shot,setView,ready,touch});
+  } else if (touch) {
     await ready();
     assert.ok(await page.evaluate(()=>document.documentElement.classList.contains('mobile')));
     const r=await page.locator(canvas).boundingBox();
@@ -315,7 +320,8 @@ try {
     assert.deepEqual((await position()).wp,HALL.door);
     await setView(HALL.door.x,HALL.door.z,4100);
     await shot('polabska');
-    assert.ok(await page.evaluate(()=>__atc.worldMap.land.shapes.length>5 && __atc.worldMap._noDetail));
+    assert.ok(await page.evaluate(()=>__atc.worldMap.land.shapes.length>5 &&
+      __atc.worldMap.detailTiles.packs.length>0 && !__atc.worldMap.detailTiles.failed));
     await page.mouse.move(mx,my); await page.mouse.down(); await page.mouse.move(2,2); await page.mouse.up();
     assert.ok(await page.evaluate(()=>__atc.worldMap.open));
     await page.evaluate(()=>{

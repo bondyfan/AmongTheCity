@@ -7,10 +7,10 @@ import { deferSheet } from '../loading/mobile-sheet.js';
 const prints = [
   'symbol','carrier','comfort','rail','regio','pendolino','1','2',
   '362 159-6','193 205-2','384 001-5','1216 233','681 003-0','682 003-9',
-  '80-90 019-1','80-91 004-2','BISTRO','RESTAURANT','INFO','BUSINESS',
+  '80-90 019-1','80-91 004-2','BISTRO','RESTAURANT','INFO','D-ELOC   91 80 6 193 205-2',
   'CZ-ČD   73 54   20-91    230   RIC   51 t','CZ-RJ   61 81   19-90    200   RIC',
   '1. TŘÍDA','2. TŘÍDA','RELAX','STANDARD','JÍDELNÍ VŮZ','RODINNÝ ODDÍL',
-  'KOLA  /  BIKES','menu','i     Wi-Fi     230 V','SC  PENDOLINO',
+  'KOLA  /  BIKES','menu','i     Wi-Fi     230 V','EUROPEAN LOCOMOTIVE LEASING',
 ];
 function logo(ctx,x,y,w) {
   ctx.save();
@@ -76,19 +76,32 @@ function paintPrints(c) {
       c.font = 'bold 85px Arial'; c.fillStyle = '#1194d0'; c.fillText('Comfort',174,57,326);
       c.fillStyle = '#192e57'; c.fillText('Jet',409,57,142);
     } else if (name==='regio') {
-      c.fillStyle = '#de231a'; c.fillRect(10,29,9,195); c.fillRect(27,29,9,195);
-      c.fillStyle = '#13317c'; c.fillRect(44,29,6,195);
-      c.fillStyle = '#c61917'; c.fillText('REGIO',194,143,267);
-      c.fillStyle = '#1c297c'; c.fillText('JET',416,143,165);
+      // Match the twin slashes to the cap height of the wordmark.
+      c.transform(1,0,-.05,1,6,0);
+      c.fillStyle='#dd2021';
+      c.fillRect(13,57,15,144); c.fillRect(40,57,15,144);
+      c.font='bold 199px Arial, sans-serif';
+      c.fillText('REGIO',205,142,264);
+      c.fillStyle='#202960'; c.fillText('JET',417,142,160);
     } else {
       if (name==='pendolino') c.font = 'italic bold 170px Arial';
       c.fillText(name,256,141,490);
     }
     c.restore();
   });
+  // The unprinted panels of a distant locomotive sample a white swatch
+  // above the RegioJet decal, outside its UV rectangle.
+  c.fillStyle='#fff';
+  c.fillRect(240,260,32,32);
 }
 
+const whiteUV=[256/2048,1-276/2048];
 export class Labels extends Batch {
+  face(color,a,b,c,d,rect) {
+    if(rect) return super.face(color,a,b,c,d,rect);
+    super.face(color,a,b,c,d);
+    for(let i=0;i<(d?4:3);i++) this.uv.push(...whiteUV);
+  }
   add(name,x,y,z,w,h,color,side,axis='z',slope=0) {
     const i = prints.indexOf(name);
     if (i<0) throw new Error('Unknown train marking '+name);

@@ -38,7 +38,7 @@ export async function freePortrait(canvas, signal, failed) {
   const device = await adapter.requestDevice();
   if (signal.aborted) { device.destroy(); return; }
   const main = {canvas,context:canvas.getContext('webgpu'),rows:[]};
-  let tile, person, frame, drag, disposed = false, yaw = -.30, face = false;
+  let tile, person, frame, drag, rewindFrame, disposed = false, yaw = -.30, face = false;
   const camera = new PerspectiveCamera(28,1,.05,12);
   camera.coordinateSystem = WebGPUCoordinateSystem;
   const light = new OrthographicCamera(-1,1,1,-1,.1,4.1);
@@ -51,6 +51,7 @@ export async function freePortrait(canvas, signal, failed) {
     disposed = true;
     resize.disconnect();
     cancelAnimationFrame(frame);
+    cancelAnimationFrame(rewindFrame);
     person?.dispose();
     main.context?.unconfigure();
     tile?.context.unconfigure();
@@ -260,16 +261,19 @@ export async function freePortrait(canvas, signal, failed) {
     schedule();
   }, {signal});
   canvas.addEventListener('lostpointercapture', () => { drag = null; }, {signal});
-  let current, outfit, updateFace;
+  let current, outfit, updateFace, returningTo;
   function show(code, closeup, worn) {
     if (disposed) return;
     try {
       const look = current !== code && decodeLook(code);
       if (look && updateFace && person.avatar.id === look.body && person.preset===look.preset && outfit === worn) {
         person.haircut(look.cut);
-        updateFace(look.face,look.proportions);
+        if (returningTo) returningTo = look;
+        else updateFace(look.face,look.proportions);
         current = code;
       } else if (current !== code || outfit !== worn) {
+        cancelAnimationFrame(rewindFrame);
+        returningTo = null;
         const next = model(code,worn);
         person?.dispose();
         person = next;
@@ -310,5 +314,37 @@ export async function freePortrait(canvas, signal, failed) {
       return tile.canvas.toDataURL();
     } finally { actor.dispose(); }
   }
-  return {show,thumbnail};
+  // Only the portrait sees fractional morph weights. Storage, gameplay and
+  // network packets always use the selected character's canonical code.
+  function rewind(previous, duration) {
+    const from = decodeLook(previous), to = current && decodeLook(current);
+    if (disposed || !updateFace || !from || !to || from.body !== to.body || from.preset !== to.preset) return;
+    cancelAnimationFrame(rewindFrame);
+    const start = performance.now();
+    returningTo = to;
+    // Let a new slider respond immediately while the previous one eases back.
+    function blend(key,t) {
+      const a = from[key], b = returningTo[key], base = to[key];
+      return (a || b)?.map((_,i) => {
+        const target = b?.[i] ?? 0;
+        if (target !== (base?.[i] ?? 0)) return target;
+        return (a?.[i] ?? 0)*(1-t) + target*t;
+      });
+    }
+    function tick(now) {
+      if (disposed) return;
+      const u = Math.min(1,Math.max(0,(now-start)/duration));
+      const t = u*u*(3-2*u);
+      if (u < 1) {
+        updateFace(blend('face',t),blend('proportions',t));
+        rewindFrame = requestAnimationFrame(tick);
+      } else {
+        updateFace(returningTo.face,returningTo.proportions);
+        returningTo = null;
+      }
+      schedule();
+    }
+    tick(start);
+  }
+  return {show,thumbnail,rewind};
 }

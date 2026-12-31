@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { finish, BACKLIT } from './dashboard-finish.js';
+import { radioLCD } from './classic-gauges.js';
 
 const padded=finish(0x323234,.79), black=finish(0x101112,.72), plastic=finish(0x242427,.52);
 const rim=finish(0x5e6165,.45,.33), slot=finish(0x050608,.88);
 const amber=finish(0xffad73,.43,0,BACKLIT), red=finish(0xf44924,.41,0,BACKLIT);
 const cool=finish(0x667dac,.47,0,BACKLIT);
 
-// The radio LCD and four analogue gauges share the normal instrument
-// atlas. All the remaining pieces are solid, in one fascia draw.
-export function classicDashboard(s, wx, {put,block,build}, panels) {
+// The radio, phone and four analogue gauges share the instrument atlas.
+// All the remaining pieces are solid, in one fascia draw.
+export function classicDashboard(s, wx, parts, panels) {
+  const {put,block}=parts;
   const {beltY:y,dashZ:z,iwF:w} = s;
   const depth=z-s.cowlZ;
   block(padded,2*w,.246,depth+.025,0,y-.123,z-depth/2,.027);
@@ -73,7 +75,7 @@ export function classicDashboard(s, wx, {put,block,build}, panels) {
   block(slot,.236,.084,.026,0,y-.163,z+.093,.008);
   block(plastic,.224,.077,.022,0,y-.163,z+.097,.006);
   block(slot,.136,.007,.005,0,y-.132,z+.109,.002);
-  panels.push({x:0,y:y-.154,z:z+.112,w:.114,h:.033,tilt:0,centre:true});
+  panels.push({x:0,y:y-.154,z:z+.112,w:.114,h:.033,atlas:radioLCD});
   for(let i=0;i<6;i++) {
     const x=(i-2.5)*.021;
     block(black,.019,.012,.009,x,y-.186,z+.112,.002);
@@ -102,5 +104,4 @@ export function classicDashboard(s, wx, {put,block,build}, panels) {
     black,0,floor+.038+i*.017,z+.24);
   block(padded,.057,.058,.064,0,floor+.126,z+.24,.026);
   block(plastic,.041,.007,.041,0,floor+.153,z+.24,.003);
-  return build();
 }

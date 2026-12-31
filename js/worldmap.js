@@ -1,25 +1,14 @@
 import { MOBILE } from './mobile.js';
 import { outside } from './varin/backdrop.js';
-import { clothingPlaces } from './stores/clothing.js';
-import { showPlaces } from './stores/showplaces.js';
+import { markerLegend, paintMarkerLegend } from './worldmap/legend.js';
+import { PlacePins } from './worldmap/pins.js';
+import { mapPlaces, placeNames } from './worldmap/places.js';
 import { mapResource } from './mapcodec.js';
-// ---- WorldMap: the whole region on one screen (M) ----
-// The HUD minimap answers "what is around the next corner"; this answers
-// "where in the region am I, and where am I heading". It is a REGION map: the
-// world is ~45 km across and STREAMS IN as tiles, so nothing here may assume a
-// fixed extent — the bounds are recomputed from the LIVE city arrays on every
-// offscreen render, exactly the way Minimap._bounds does it, and the very same
-// per-feature bbox cache (`_mmbb`) is shared with the minimap, so whichever
-// module scans a feature first is the only one that pays for it.
-//
-// The one decision that makes a 45 km map affordable: geometry is NEVER drawn
-// per frame. An offscreen bitmap holds the rasterized region around the current
-// view; a frame is ONE drawImage of a window of that bitmap plus the labels and
-// markers — those are drawn per frame in screen space precisely so they stay
-// crisp at any zoom, while the vector work never repeats. The bitmap is
-// re-rendered only when something invalidates it (the map opening, a tile
-// landing, the view leaving the padded window, a zoom step that needs more
-// resolution than the bitmap holds) and always debounced, never from _draw().
+// World map (M). The manifest sets the bounds before any tiles arrive.
+// Live features share their bounding boxes with the minimap. MapDetail
+// supplies the remaining visible geometry without activating the 3D world.
+// Rasterize a padded window after a view or data change. Every frame blits
+// that window and draws crisp labels and interactive markers in screen space.
 //
 // Frame convention (ARCHITECTURE.md): x east, z SOUTH, y up. Because +z is
 // south, world z maps STRAIGHT onto canvas y and north is up for free — the
@@ -36,6 +25,8 @@ import { mapResource } from './mapcodec.js';
 import { CHUNK } from './config.js';
 import { MAP, greenFill, roadStyle, AERO_CLASS } from './mapstyle.js';
 import { MapAtlas } from './worldmap/atlas.js';
+import { MapDetail } from './worldmap/detail.js';
+import { mountRoute } from './worldmap/itinerary.js';
 import { LandPaint } from './worldmap/land.js';
 import { toolbar, styles, mountControls, hallHit, reserveHall, drawHall } from './worldmap/controls.js';
 import { gestures } from './worldmap/gestures.js';
@@ -62,12 +53,8 @@ const TAU = Math.PI * 2;
 // cap behind it is only a backstop against a degenerate k0.
 const ZOOM_MIN = 1, ZOOM_HARD = 4000;
 const VIEW_MIN = 140;        // m across the canvas at the deepest zoom
-// Opening the map on the whole region answers "where am I in the country",
-// which is the question you ask once. Every other time you open it you are
-// driving somewhere and the answer you want is the next few junctions — so
-// the map now OPENS at street-legible scale around the player and zooms OUT
-// to the region, rather than the other way round.
-const HOME_RADIUS = 2000;    // m — half the span the first view covers
+// Start at street scale once. Subsequent opens keep the chosen zoom.
+const HOME_RADIUS = 2000;
 
 // ---- windowed feature access --------------------------------------------
 // The city keeps its own CHUNK-metre spatial index (geo.js buckets every
@@ -79,12 +66,8 @@ const HOME_RADIUS = 2000;    // m — half the span the first view covers
 // two orders of magnitude; above it, the empty-cell lookups outnumber the
 // features and the flat scan is the cheaper answer again.
 const CELL_MAX = 40000;      // ≈ a 24 km window at CHUNK = 120 m
-// The base layer is a 4096 px raster of a 290 km region — 71 m per pixel. Blown
-// up past this multiple it is a smear, and a smear is exactly what "the other
-// city doesn't load" looks like: there IS no streamed detail out there and
-// never will be until you drive to it, but the overview's own vectors (the
-// motorway web, the rivers, the built-up blocks) are geometry and stay crisp at
-// any scale. So past this ratio the base layer is drawn, not blitted.
+// Only use a cached raster for the country view. Draw regional views from
+// vectors and fetch local streets and buildings for the settled map camera.
 const OV_SHARP = 1.5;
 const OV_PX = MOBILE ? 1536 : 4096;          // long side of the cached base-layer raster
 // The base layer is immutable — a file, loaded once, never streamed — so it can
@@ -92,11 +75,8 @@ const OV_PX = MOBILE ? 1536 : 4096;          // long side of the cached base-lay
 // live layers' chunk walk. Cells are coarse because its features are: a
 // motorway run is kilometres long and a built-up block is 200 m.
 const OV_CELL = 2000;        // m
-const OV_CELL_MAX = 1600;    // cells before the flat scan is the cheaper answer
-// …and past this much window the vectors stop being a saving at all: nearly
-// every feature survives, so drawing them IS the 421 ms the raster exists to
-// avoid. Wider than this the blit wins, blur and all.
-const OV_VEC_MAX = 26000;    // m of bitmap window
+const OV_CELL_MAX = 6400;    // cells before the flat scan is the cheaper answer
+const OV_VEC_MAX = 220000;   // m of bitmap window
 // Bitmap budget. 4096 px is the safe texture-ish ceiling for a 2D canvas on
 // weak GPUs; the pixel cap is the memory one (9 Mpx ≈ 36 MB of backing store).
 const OFF_MAX_SIDE = MOBILE ? 1536 : 4096;
@@ -239,14 +219,8 @@ const MAP_BG = MAP.land, VOID_BG = MAP.void;
 const BLD_FILL = MAP.buildingEdge;
 const BLD_WASH = 'rgba(95,116,143,.32)';
 
-// data/overview.json is the whole world at map fidelity: motorway→secondary
-// roads, main railway lines, big water, big forests, and built-up area as runs
-// of 200 m cells (scripts/build-region.mjs writes it). It exists because the map
-// draws the LIVE city arrays, and over a 110 km world that means Prague is not
-// on the map until you have personally driven there — open it in Pardubice and
-// two thirds of the country is blank olive. Three megabytes buys a permanent
-// base layer that live detail then paints over. Same graceful-failure contract
-// as places: no file, no base layer, map still works.
+// Major roads, rail, water, forests and 200 m built-up cells form the base
+// while the more detailed data for the current view is in flight.
 let _ovP = null;
 function loadOverview() {
   if (!_ovP) {
@@ -256,7 +230,7 @@ function loadOverview() {
         water: d?.water ?? [], green: d?.green ?? [], urban: d?.urban ?? [],
       }))
       .catch(err => {
-        console.warn('[worldmap] overview.json unavailable, map shows only streamed data:', err.message);
+        console.warn('[worldmap] regional overview unavailable:', err.message);
         return null;
       });
   }
@@ -319,6 +293,13 @@ const CSS_TEXT = `
 .atc-map-hint { margin-left: auto; opacity: 0.62; }
 .atc-map-hint b { color: #cfe0ff; font-weight: bold; }
 ${styles}
+#atc-map .atc-map-trip {
+  position:absolute; top:9px; right:9px; height:36px; border-color:#64aaff;
+  background:#0b2548f5; color:#e4f2ff; box-shadow:0 2px 6px #0006;
+  font-variant-numeric:tabular-nums;
+}
+#atc-map .atc-map-trip[hidden] { display:none; }
+#atc-map .atc-map-trip::before { content:'↗'; font-size:17px; color:#8dc8ff; }
 `;
 
 export class WorldMap {
@@ -333,6 +314,7 @@ export class WorldMap {
     // Gameplay marks (your car, pumps), by reference from
     // js/career.js. Same array the minimap reads, same glyphs (js/mapmarks.js).
     this.markers = null;
+    this.poi = new PlacePins();
     this.nav = null;              // js/navigation.js: the route still ahead (setRoute)
     this._navRt = {};             // its scratch (js/maproute.js drawNavRoute)
     this._navT = { cx: 0, cy: 0, k: 1, c: 1, s: 0, ox: 0, oz: 0 };
@@ -366,7 +348,8 @@ export class WorldMap {
 
     this._open = false;
     this._justOpened = false;
-    this._homed = false;          // has the home view ever been applied?
+    this._homed = false;
+    this._playerCentered = false;
     this._rt = 0;                 // pending debounced render timer
     // 0, not 1: _layout() only rebuilds the font strings when the DPR CHANGES,
     // so seeding this with a plausible DPR meant that on any ordinary 1× display
@@ -404,7 +387,9 @@ export class WorldMap {
     this._ovPick = []; this._ovv = 0; this._ovCells = false;
     this._ocx0 = 0; this._ocz0 = 0; this._ocx1 = -1; this._ocz1 = -1;
     this._bkey = null;            // memo key for _computeBounds
-    this._noDetail = false;       // is the view outside every streamed tile?
+    this.detailTiles = new MapDetail(this, () => {
+      if (!this._rt) this._schedule(100);
+    });
     // last status values — the head line is rebuilt only when one of them
     // changes. _fk starts null rather than '' so the very first _status()
     // cannot compare equal to "not following anybody" and skip its paint.
@@ -415,7 +400,8 @@ export class WorldMap {
       this.land = new LandPaint();
     }
     this._buildDom();
-    loadPlaces().then(list => { this.places = list; if (this._open) this._schedule(0); });
+    this.placesReady = loadPlaces();
+    this.placesReady.then(list => { this.places = list; if (this._open) this._schedule(0); });
     // The national overview is shared with navigation. Fetch it on first
     // use, leaving the full road network out of a normal street-level boot.
     this._requestedOverview = false;
@@ -438,6 +424,7 @@ export class WorldMap {
     if (want === this._open) return this._open;
     this._open = want;
     if (want) {
+      void mapPlaces();
       if (!this._requestedOverview) {
         this._requestedOverview = true;
         loadOverview().then(ov => {
@@ -452,20 +439,22 @@ export class WorldMap {
       // main does not immediately grab it back on the next click.
       document.exitPointerLock?.();
       document.body.dataset.panelOpen = '1';
+      // Do not flash the old canvas or request its tiles before the next
+      // update supplies the current position, including a moving vehicle.
       this._justOpened = true;
+      this.cv.style.visibility = 'hidden';
       this._computeBounds();
       this._layout();
-      // Render AFTER the browser has painted the panel: the first region
-      // render is the expensive one (every road in the loaded world), and
-      // doing it inside the keydown handler would look like a freeze. One
-      // frame of delay is enough for the empty panel to appear first.
-      this._schedule(16);
     } else {
       if (this.legend?.open) this.legend.close();
+      this.search.close();
       this._endDrag();
       this._resetGestures();
       this._inspect();
       this.atlas?.close();
+      this.detailTiles.close();
+      this._stN = 0;
+      this._stRoad.fill(null);
       this.land?.clear();
       this.hallPin = null;
       this._labelCount = 0;
@@ -512,19 +501,10 @@ export class WorldMap {
     this._hz = heli ? heli.z : null;
     this._heliMine = !!(heli && player && player.inCar === heli);
     if (this._justOpened) {
+      if (!car && !player) return;
       this._justOpened = false;
-      // Opening keeps the view you left behind — but only while you are still
-      // ON it. The first open, and every one where you have since driven off
-      // the view, snap back to the home view: centred on the player at
-      // HOME_RADIUS, which is street scale, and zoom out from there. Dropping
-      // somebody on a region overview (or on a rectangle of country they left
-      // ten minutes ago) is not an answer to "where am I".
-      //
-      // _homed is what makes the FIRST open home even when the player happens
-      // to be standing inside the initial region fit — at zoom 1 everybody is.
-      if (this._px !== undefined && (!this._homed || !this._inView(this._px, this._pz))) {
-        this._homed = this._homeView();
-      }
+      this._centerOnPlayer();
+      this.cv.style.visibility = '';
     }
     this._draw();
   }
@@ -551,12 +531,7 @@ export class WorldMap {
           ${this._key(BLD_FILL, 'Zástavba')}
           ${this._key(PEER_FALLBACK, 'Hráči')}
           <span class="atc-map-key" style="color:${FRIEND}">★ Přátelé</span>
-          ${this._key(MARK_COLOR.car, 'Tvoje auto')}
-          ${this._key(MARK_COLOR.showroom, 'Autosalon')}
-          ${this._key(MARK_COLOR.clothing, 'Oblečení')}
-          ${region().id === 'cz' ? this._key(MARK_COLOR.club, 'Hudební klub') : ''}
-          ${this._key(MARK_COLOR.prism, '✧ Dealer LSD')}
-          ${this._key(MARK_COLOR.fuel, 'Pumpa')}
+          ${markerLegend(region().id)}
           <span class="atc-map-hint"><b>táhni</b> posun · <b>kolečko / gesto</b> měřítko ·
             <b>klik</b> cíl · <b>klik na hráče</b> sledovat · <b>další klik</b> zrušit ·
             <b>M</b>/<b>Esc</b> zavřít</span>
@@ -566,14 +541,17 @@ export class WorldMap {
     this.root = root;
     this.frame = root.querySelector('.atc-map-frame');
     this.stat = root.querySelector('.atc-map-stat');
-    this.cv = root.querySelector('canvas');
+    this.cv = root.querySelector('.atc-map-body canvas');
+    paintMarkerLegend(root);
     this.g = this.cv.getContext('2d', { alpha: false });
     outside(root, el => el === root, () => this.toggle(false));
     this.body = root.querySelector('.atc-map-body');
     this.detail = root.querySelector('.atc-map-detail');
+    this.updateRouteButton = mountRoute(this);
     mountControls(this, () => {
       this._inspect();
       this.land?.clear();
+      this.poi.count = 0;
       this.hallPin = null;
       this._schedule(0);
     });
@@ -592,6 +570,7 @@ export class WorldMap {
         }
         return;
       }
+      if (this.search.keydown(e)) return;
       if (e.target?.closest?.('#atc-map button, #atc-map input') && (e.code === 'Space' || e.code === 'Enter')) {
         e.stopPropagation();
         return;
@@ -650,7 +629,9 @@ export class WorldMap {
     // zoom ceiling is derived from it — so a view that was legal a moment ago
     // may now be past the floor.
     this.zoom = clamp(this.zoom, ZOOM_MIN, this._zoomMax());
-    this._clampView();
+    // A redraw or resize must keep an explicitly centered view, even
+    // when the whole country fits on screen or the player is at its edge.
+    if (!this._playerCentered) this._clampView();
     this._limits();
   }
 
@@ -667,21 +648,6 @@ export class WorldMap {
     const w = this.cv.width;
     if (!w || !this.k0) return ZOOM_HARD;
     return clamp(w / (this.k0 * VIEW_MIN), ZOOM_MIN, ZOOM_HARD);
-  }
-
-  // Centre on the player at HOME_RADIUS — the view the map opens with. The
-  // shorter canvas axis is the one fitted, so the radius is a real promise in
-  // both directions rather than one that only holds across the wide side.
-  _homeView() {
-    if (this._px === undefined) return false;
-    this.cx = this._px; this.cz = this._pz;
-    const cv = this.cv;
-    const kWant = Math.min(cv.width, cv.height) / (HOME_RADIUS * 2);
-    this.zoom = clamp(kWant / this.k0, ZOOM_MIN, this._zoomMax());
-    this._clampView();
-    this._limits();
-    this._schedule(16);
-    return true;
   }
 
   // ------------------------------------------------------------- bounds ----
@@ -789,6 +755,7 @@ export class WorldMap {
   // Per axis: if the view is WIDER than the region there is nothing to pan —
   // pin it to the region centre; otherwise keep the view rectangle inside.
   _clampView() {
+    this._playerCentered = false;
     const cv = this.cv, k = this.k0 * this.zoom;
     if (!cv.width || !k) return;
     const vw = cv.width / k, vh = cv.height / k;
@@ -810,8 +777,14 @@ export class WorldMap {
     if (this._px === undefined) return;
     this._inspect();
     this.cx = this._px; this.cz = this._pz;
-    this._clampView();
-    this._schedule(RENDER_MS);
+    this._playerCentered = true;
+    if (!this._homed) {
+      const k = Math.min(this.cv.width, this.cv.height) / (HOME_RADIUS * 2);
+      this.zoom = clamp(k / this.k0, ZOOM_MIN, this._zoomMax());
+      this._limits();
+      this._homed = true;
+    }
+    this._schedule(0);
   }
 
   // Canvas DEVICE pixels for a mouse event (the CSS box and the backing store
@@ -830,10 +803,10 @@ export class WorldMap {
   _inspect(e) {
     if (!this.detail) return;
     let text = '';
-    if (e && this.land) {
+    if (e) {
       const sx = this._evX(e), sy = this._evY(e);
       text = hallHit(this,sx,sy) ? HALL.label+' · '+HALL.town+', '+HALL.street+' · Klikni pro navigaci'
-        : this.land.detail(this,sx,sy);
+        : this.poi?.detail(sx,sy) || this.land?.detail(this,sx,sy) || '';
     }
     if (text !== this.detail.textContent) this.detail.textContent = text;
     this.detail.hidden = !text;
@@ -888,9 +861,15 @@ export class WorldMap {
       this.setWaypoint(HALL.door.x,HALL.door.z);
       return;
     }
-    // A direct selection of another player takes priority over a fixed pin.
+    // Let players switch directly to a different visible destination.
+    const place = !hit && this.poi?.hit(sx,sy);
+    if (place && (this.waypoint?.x !== place.x || this.waypoint?.z !== place.z)) {
+      this.setWaypoint(place.x,place.z);
+      return;
+    }
     if (this.waypoint && (!hit || hit.uid === this.followUid)) {
       this.setWaypoint(null);
+      this._inspect();
       return;
     }
     if (hit) {
@@ -1037,7 +1016,7 @@ export class WorldMap {
   // that rescheduled every frame would push its own deadline forever, so only
   // discrete events (open, tile, pan, zoom, resize) may schedule one.
   _schedule(ms) {
-    if (!this._open) return;     // a closed map renders on its next open, not now
+    if (!this._open || this._justOpened) return;
     clearTimeout(this._rt);
     this._rt = setTimeout(() => { this._rt = 0; this._render(); }, ms);
   }
@@ -1083,7 +1062,11 @@ export class WorldMap {
     this._wx0 = x0 - 200; this._wz0 = z0 - 200;
     this._wx1 = x0 + ow / s + 200; this._wz1 = z0 + oh / s + 200;
     this._cellWindow();
-    this._noDetail = !this._viewHasTile();
+    this._localScale = this.detailTiles.view(this.cx,this.cz,vw,vh);
+    const regional = !this._localScale && Math.max(vw,vh)<=80000
+      ? {x0:this.cx-vw/2,z0:this.cz-vh/2,x1:this.cx+vw/2,z1:this.cz+vh/2} : null;
+    const view = this.atlas?.view({x0,z0,x1,z1},this.layers,regional);
+    this._regionalRoads = !!view?.roads?.length;
 
     const g = this.offg, city = this.city;
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -1094,6 +1077,22 @@ export class WorldMap {
     // The world base layer goes down FIRST, so streamed detail paints over it
     // wherever it exists and the rest of the country is still a country.
     const vector = this._baseLayer(g, x0, z0, s, ow, oh);
+    // At regional scale show the same road classes across the entire map.
+    // Drawing the player's street network here made a patch of the country
+    // look much denser than the rest, with a hard edge at the streaming limit.
+    if (!this._localScale && city.tileAt && this.ov) {
+      if (view) this.land.paint(this,view);
+      if (this._regionalRoads) {
+        g.save();
+        g.globalAlpha = .68;
+        for (const roads of view.roads) this._roads(g,roads,x0,z0,s);
+        g.restore();
+      }
+      if (vector) this._overviewLines(g,x0,z0,s);
+      this._stN = 0;
+      this._zr = -1;
+      return;
+    }
 
     // Same layer order as the minimap so the two read as one map: greens and
     // paved surfaces, then water, then the built fabric, then rails, then the
@@ -1103,16 +1102,23 @@ export class WorldMap {
     // forest big enough to navigate by. Below POLY_S they are noise you pay
     // for, so they wait until you are zoomed in enough to read them.
     if (s >= POLY_S) {
+      this.detailTiles.draw('green');
       this._polys(this._win('green', city.green),
         f => greenFill(f.t));
+      g.fillStyle = MAP.paved;
+      this.detailTiles.draw('paved');
       this._polys(this._win('paved', city.paved),
         () => MAP.paved);
     }
+    g.fillStyle = MAP.water;
+    this.detailTiles.draw('water');
     this._polys(this._win('water', city.water), () => MAP.water);
     // waterways are polylines (the Chrudimka arms, mill races). One batched
     // stroke at a nominal 5 m: their real `w` varies by a metre or two, which
     // is invisible here and not worth a stroke call per stream.
     g.strokeStyle = MAP.water;
+    g.lineWidth = Math.max(1, 5 * s);
+    this.detailTiles.draw('waterways',true);
     g.beginPath();
     let any = false;
     for (const f of city.waterways ?? []) {
@@ -1121,18 +1127,18 @@ export class WorldMap {
       this._line(g, f.p, x0, z0, s);
       any = true;
     }
-    if (any) { g.lineWidth = Math.max(1, 5 * s); g.stroke(); }
+    if (any) g.stroke();
 
-    if (this.atlas) {
-      const view = this.atlas.view({x0,z0,x1,z1},this.layers);
-      this.land.paint(this,view);
-    }
+    if (view) this.land.paint(this,view);
     if (vector) this._overviewLines(g,x0,z0,s);
+    g.fillStyle = s >= 0.06 ? BLD_FILL : BLD_WASH;
+    this.detailTiles.draw('buildings');
     this._buildings(g, this._win('buildings', city.buildings), x0, z0, s);
 
     // rails: one thin dark thread — the station corridors are a landmark
     g.strokeStyle = MAP.rail;
     g.lineWidth = Math.max(0.8, 2.2 * s);
+    this.detailTiles.draw('rails',true);
     g.beginPath();
     any = false;
     for (const f of this._win('rails', city.rails)) {
@@ -1143,27 +1149,21 @@ export class WorldMap {
     }
     if (any) g.stroke();
 
-    this._roads(g, this._win('roads', city.roads), x0, z0, s);
+    const roads = this._win('roads', city.roads);
+    this._roads(g, roads, x0, z0, s, this.detailTiles);
     // Street-label candidates are picked HERE, with the geometry, and not per
     // frame: the region holds hundreds of thousands of ways and the frame loop
     // may only ever touch the few hundred that survive this pass. They are
     // clipped to the BITMAP window rather than the view, so the small pans and
     // the one zoom step the bitmap already absorbs keep their names too.
-    this._collectStreets(this._win('roads', city.roads), x0, z0, x1, z1, k);
+    this._collectStreets(roads, x0, z0, x1, z1, k);
+    for (const {tile,data} of this.detailTiles.packs)
+      if (tile.state !== 3 && !tile.res) this._collectStreets(data.streets,x0,z0,x1,z1,k,true);
     this._zr = -1;               // force the status line to repaint the zoom
   }
 
-  // The overview is IMMUTABLE — it is a file, it never streams, it never grows.
-  // Drawing it per render cost 421 ms of the map's 508 (measured at spawn), all
-  // of it rasterising one path holding 14 421 built-up rectangles, and that is
-  // the whole of "the game freezes when I open the map". So it is rasterised
-  // ONCE into its own canvas covering the region, and every render after that
-  // is a single drawImage.
-  //
-  // Resolution is capped on the long side; at 110 km that is ~27 m per pixel,
-  // which is far finer than the base layer is ever asked to be — by the time
-  // you are zoomed in enough to see it soften, the live streamed detail is
-  // drawn on top of it anyway.
+  // Cache a single country-wide raster for distant views. Closer views
+  // switch to vectors in _baseLayer before roads become visibly blurred.
   _overviewBitmap() {
     if (this._ovBmp || !this.ov) return this._ovBmp;
     const w = Math.max(1, this.rx1 - this.rx0), h = Math.max(1, this.rz1 - this.rz0);
@@ -1191,25 +1191,15 @@ export class WorldMap {
     return this._ovBmp;
   }
 
-  // The base layer, by whichever route is honest at this scale.
-  //
-  // The cached raster is 4096 px over a 290 km region — 71 m per pixel. That is
-  // ample when the whole country is on screen, and it is why the map opens in
-  // a frame instead of half a second. Zoom in on a town nobody has driven to,
-  // though, and there is no streamed detail to paint over it: you are looking
-  // at that raster magnified thirty times, which is a grey-green smear and
-  // reads as "the map is broken". The overview is VECTORS underneath — the
-  // motorway web, the railways, the rivers, the built-up blocks — so past
-  // OV_SHARP it is drawn at the bitmap's own resolution instead. Far fewer
-  // features survive a window that small, so it costs less than the blit saved.
+  // Keep the overview sharp while the detailed tiles arrive.
   _baseLayer(g, x0, z0, s, ow, oh) {
     if (!this.ov) return;
     // The scale test is answered WITHOUT building the raster: opening the map
     // straight into a 2 km home view would otherwise pay half a second to
     // rasterise a base layer this render is not going to use.
     const blurry = s > this._ovScale() * OV_SHARP;
-    const narrow = (this._wx1 - this._wx0) <= OV_VEC_MAX;
-    if (blurry && narrow) {
+    const narrow = Math.max(ow,oh) / s <= OV_VEC_MAX;
+    if (this._localScale || this._regionalRoads || (blurry && narrow)) {
       this._overview(g, x0, z0, s, true);
       return true;
     }
@@ -1219,22 +1209,6 @@ export class WorldMap {
   // px per metre the cached base-layer raster is (or would be) built at
   _ovScale() {
     return OV_PX / Math.max(1, this.rx1 - this.rx0, this.rz1 - this.rz0);
-  }
-
-  // Is any tile that has actually STREAMED overlapping the bitmap window? The
-  // answer drives one line of status text, because "there are no buildings
-  // here" and "the map is broken" look identical otherwise. Manifest tiles are
-  // in the low hundreds and this runs once per render, not per frame.
-  _viewHasTile() {
-    const mt = this.city.manifestTiles, T = this.city.tile;
-    if (!T || !Array.isArray(mt)) return true;      // legacy: it is all resident
-    for (const t of mt) {
-      if (t.state < 2) continue;                    // 0 idle / 1 in flight
-      if ((t.tx + 1) * T < this._wx0 || t.tx * T > this._wx1) continue;
-      if ((t.tz + 1) * T < this._wz0 || t.tz * T > this._wz1) continue;
-      return true;
-    }
-    return false;
   }
 
   // Blit the window of the pre-rendered base layer that this bitmap covers.
@@ -1267,7 +1241,8 @@ export class WorldMap {
     // built-up area: runs of 200 m cells that hold at least one building. At
     // region zoom this is what makes a town look like a town — the same wash
     // _buildings paints when a real footprint is under a pixel.
-    this._polys(this._ovWin('urban', ov.urban), () => BLD_WASH);
+    if (!this._regionalRoads && (!this._localScale || this.detailTiles.pending || this.detailTiles.failed))
+      this._polys(this._ovWin('urban', ov.urban), () => BLD_WASH);
     if (!deferLines) this._overviewLines(g,x0,z0,s);
   }
 
@@ -1339,6 +1314,8 @@ export class WorldMap {
           const f = list[i];
           if (f._wmov === stamp) continue;
           f._wmov = stamp;
+          if (this._localScale && kind !== 'urban' && (kind !== 'green' || this.bs >= POLY_S)
+              && this.detailTiles.hasOwner((f.p ?? f.o)[0])) continue;
           out.push(f);
         }
       }
@@ -1421,8 +1398,7 @@ export class WorldMap {
       for (const f of arr) {
         // a feature and its holes MUST share one path or the hole has nothing
         // to punch through — so the flush only ever happens between features
-        this._ring(g, f.o, this._signOf(f) < 0, ox, oz, s);
-        for (const h of f.i ?? []) this._ring(g, h, ringArea(h) > 0, ox, oz, s);
+        this._polygon(g, f, ox, oz, s);
         if (++n >= FLUSH_N) { g.fill(); g.beginPath(); n = 0; }
       }
       if (n) g.fill();
@@ -1435,6 +1411,11 @@ export class WorldMap {
     let s = f._wmSign;
     if (s === undefined) s = f._wmSign = ringArea(f.o);
     return s;
+  }
+
+  _polygon(g, f, ox, oz, s) {
+    this._ring(g, f.o, this._signOf(f) < 0, ox, oz, s);
+    for (const h of f.i ?? []) this._ring(g, h, ringArea(h) > 0, ox, oz, s);
   }
 
   _ring(g, r, reverse, ox, oz, s) {
@@ -1490,8 +1471,12 @@ export class WorldMap {
   // 70 000). Per-way widths from the data are dropped on purpose: at map scale
   // the difference between a 5.5 m and a 6.5 m residential street is far under
   // a pixel, and one stroke per class is what makes a region render fast.
-  _roads(g, list, ox, oz, s) {
-    if (!list || !list.length) return;
+  _roadClass(type) {
+    return Object.hasOwn(ROAD_STYLE,type) ? type : 'residential';
+  }
+
+  _roads(g, list, ox, oz, s, detail) {
+    if (!list?.length && !detail?.packs.length) return;
     const buckets = this._buckets;
     for (const arr of buckets.values()) arr.length = 0;
     for (const f of list) {
@@ -1499,17 +1484,19 @@ export class WorldMap {
       if (st && st.foot && s < FOOT_S) continue;   // pavements: only when zoomed in
       const bb = this._bb(f, f.p);
       if (!bb || !this._visBB(bb)) continue;
-      const key = st ? f.t : 'residential';        // unknown class → the minimap's fallback
+      const key = this._roadClass(f.t);
       let arr = buckets.get(key);
       if (!arr) buckets.set(key, arr = []);
       arr.push(f);
     }
     for (const cls of ROAD_ORDER) {
       const arr = buckets.get(cls);
-      if (!arr || !arr.length) continue;
       const st = ROAD_STYLE[cls];
+      if (st.foot && s < FOOT_S) continue;
       g.strokeStyle = st.foot ? MAP.path : AERO_CLASS.test(cls) ? MAP.aero : roadStyle(cls).fill;
       g.lineWidth = Math.max(st.min, st.w * s);
+      detail?.draw(cls,true);
+      if (!arr?.length) continue;
       g.beginPath();
       let n = 0;
       for (const f of arr) {
@@ -1546,13 +1533,12 @@ export class WorldMap {
           (x0 - sx) * f, (y0 - sy) * f, (x1 - x0) * f, (y1 - y0) * f);
     }
 
-    // Settlements first, streets into the boxes they left over, markers on top
-    // of both — the priority the map is read in.
-    if (this.layers?.stores !== false && k >= .14*this._dpr)
-      this.traders?.drawMap(g, this.cx, this.cz, W, H, k, this._dpr, this._pfont);
+    // Reserve city names and the icons first, then fit street names around them.
     drawCircuit(g,{cx:W/2,cy:H/2,k,ox:this.cx,oz:this.cz},this._testDrive);
     if (this.waypoint) this._drawRoute(g,W,H,k);
-    this._used = this._drawStreets(g, W, H, k, this._drawLabels(g, W, H, k));
+    this._used = this._drawLabels(g, W, H, k);
+    if (k < .25*this._dpr) this.poi.layout(this,W,H,k);
+    this._used = this._drawStreets(g, W, H, k, this._used);
     this.land?.draw(this,g,W,H,k);
     this._drawMarkers(g, W, H, k);
     this._status();
@@ -1578,6 +1564,18 @@ export class WorldMap {
       boxes[4*n+2] = x+14*dpr; boxes[4*n+3] = y+14*dpr;
       n++;
     }
+    if (this.waypoint && !this.followUid && this.nav) {
+      boxes[4*n] = W-205*dpr; boxes[4*n+1] = 0;
+      boxes[4*n+2] = W; boxes[4*n+3] = 50*dpr;
+      n++;
+    }
+    // At street scale let the actual shop win over a neighbourhood's
+    // centre dot. For example, Polabiny III is on a butcher's door.
+    if (k >= .25*dpr) {
+      this._used = n;
+      this.poi.layout(this,W,H,k);
+      n = this._used;
+    }
     g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
     g.lineJoin = 'round';
@@ -1596,7 +1594,10 @@ export class WorldMap {
       if (p._wmF !== wantFont) { p._wmW = g.measureText(p.n).width; p._wmF = wantFont; }
       const fs = RANK_FONT[r] * dpr, dot = RANK_DOT[r] * dpr, pad = 3 * dpr;
       const bx0 = sx - p._wmW / 2 - pad, bx1 = sx + p._wmW / 2 + pad;
-      const by1 = sy - dot - 2 * dpr, by0 = by1 - fs;   // the name sits above its dot
+      const onPin = this.waypoint && Math.abs(p.p[0]-this.waypoint.x)*k < p._wmW/2+8*dpr &&
+        Math.abs(p.p[1]-this.waypoint.z)*k < 12*dpr;
+      const by1 = onPin ? Math.min(sy,H/2+(this.waypoint.z-this.cz)*k)-20*dpr : sy-dot-2*dpr;
+      const by0 = by1 - fs;
       // A name sliced in half by the canvas edge is worse than no name: reject
       // it and let the collision budget go to a place that fits. (The earlier
       // cull only skipped places far outside — this catches the ones straddling
@@ -1637,8 +1638,8 @@ export class WorldMap {
   // can stop at the first STREET_MAX that fit and know it stopped on the most
   // important ones. Nothing here allocates — the candidate arrays were built
   // once and are rewritten in place.
-  _collectStreets(list, x0, z0, x1, z1, k) {
-    this._stN = 0;
+  _collectStreets(list, x0, z0, x1, z1, k, append = false) {
+    if (!append) this._stN = 0;
     if (this.zoom < STREET_ZOOM) return;         // contract: from 3× in
     if (!list || !list.length) return;
     // Cheap pre-filter before the run scan: a name is roughly half its font
@@ -1873,29 +1874,19 @@ export class WorldMap {
       }
     }
 
-    // City scale and closer. Labels need street-level zoom in dense clusters.
-    if (k >= .045 * dpr && this.layers?.stores !== false) {
-      for (const group of [showPlaces().places,clothingPlaces()]) for (const m of group) {
-        const sx = W / 2 + (m.x - this.cx) * k, sy = H / 2 + (m.z - this.cz) * k;
-        if (!this._claim(sx,sy,9*dpr,9*dpr)) continue;
-        drawMark(g, m.kind, sx, sy, 6 * dpr);
-        if (k >= .21 * dpr && m.label) this._markLabel(g,m,sx+11*dpr,sy);
-      }
-    }
+    this.poi.draw(this,g,k);
     // Draw gameplay marks under the waypoint flag.
     const marks = this.markers;
     if (marks) {
       const ms = 5.2 * dpr;
       for (let i = 0; i < marks.length; i++) {
         const m = marks[i];
-        if (m.kind === 'showroom' || m.kind === 'clothing') continue; // already drawn from the regional index
-        if (m.kind === 'arena' || (m.kind === 'fuel' && (this.layers?.fuel === false || k < .035*dpr))) continue;
-        if (m.kind === 'club' && (this.layers?.stores === false || k < .045 * dpr)) continue;
+        if (Object.hasOwn(placeNames,m.kind) || m.kind==='showroom' || m.kind==='clothing' ||
+            m.kind==='arena' || m.kind==='club') continue;
         const sx = W / 2 + (m.x - this.cx) * k, sy = H / 2 + (m.z - this.cz) * k;
         if (sx > -20 && sx < W + 20 && sy > -20 && sy < H + 20) {
-          if ((m.kind === 'fuel' || m.kind === 'club') && !this._claim(sx,sy,9*dpr,9*dpr)) continue;
           drawMark(g, m.kind, sx, sy, ms);
-          if (m.label && (m.kind !== 'fuel' || k >= .16*dpr)) this._markLabel(g,m,sx+11*dpr,sy);
+          if (m.label) this._markLabel(g,m,sx+11*dpr,sy);
         }
       }
     }
@@ -2041,16 +2032,17 @@ export class WorldMap {
   // when their rounded value changes — string building is an allocation, and
   // this runs every frame the map is open.
   _status() {
+    this.updateRouteButton?.();
     const zr = Math.round(this.zoom * 10);
     let dr = -1;
-    if (this.waypoint && this._px !== undefined)
+    if (this.waypoint && this._px !== undefined && (this.followUid || !this.nav))
       dr = Math.round(Math.hypot(this.waypoint.x - this._px, this.waypoint.z - this._pz));
     const pn = this._peers ? this._peers.length : 0;
     // The chase is part of the memo key, or picking a friend to follow would
     // leave the head line advertising the previous destination until the
     // distance happened to tick over.
     const fk = (this.followUid ? this.followUid + '|' + this.followName : '')
-      + (this._noDetail ? '|nd' : '') + '|' + this._away + '|' + this._missing;
+      + '|' + this._away + '|' + this._missing;
     if (zr === this._zr && dr === this._dr && pn === this._pr && fk === this._fk) return;
     this._zr = zr; this._dr = dr; this._pr = pn; this._fk = fk;
     // A multiplier stopped being a readable number the moment the ceiling
@@ -2058,7 +2050,7 @@ export class WorldMap {
     // fact in the unit the player is actually driving in.
     const vw = this.k0 * this.zoom ? this.cv.width / (this.k0 * this.zoom) : 0;
     let txt = this.bs > 0
-      ? (vw >= 1000 ? (vw / 1000).toFixed(1) + ' km' : Math.round(vw) + ' m') + ' napříč'
+      ? (vw >= 1000 ? (vw / 1000).toFixed(1).replace('.',',') + ' km' : Math.round(vw) + ' m') + ' napříč'
       : 'vykresluji mapu…';
     if (this.zoom <= ZOOM_MIN) txt += ' · celý region';
     else if (this.zoom >= this._zoomMax()) txt += ' · největší přiblížení';
@@ -2069,12 +2061,8 @@ export class WorldMap {
       txt += ' · ' + (this.followUid ? 'sleduješ · ' + (this.followName || 'hráč') + ' ' : 'cíl ')
         + (m >= 1000 ? (m / 1000).toFixed(1) + ' km' : m + ' m');
     }
-    // The world streams around the PLAYER, not around the map view: a town
-    // nobody has driven to has no buildings and no side streets, and never
-    // will until somebody goes there. Without saying so, panning to Prague and
-    // finding only the trunk roads looks exactly like a map that failed to
-    // load — which is what it was reported as.
-    if (this._noDetail) txt += ' · místní ulice se načtou po příjezdu';
+    if (this.detailTiles?.pending) txt += ' · načítám ulice…';
+    else if (this.detailTiles?.failed) txt += ' · část mapy se nepodařilo načíst';
     if (this.atlas && this.layers.landscape && Math.max(this.cv.width,this.cv.height) / (this.k0*this.zoom) * OFF_PAD > 18500) txt += ' · pro plodiny přibliž mapu';
     // the head count belongs on the map itself: this is where a player looks
     // to find out where everyone is, so it is also where "everyone" is counted

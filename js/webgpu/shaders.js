@@ -7,7 +7,7 @@ import { mudWGSL } from '../mud-surface.js';
 import { tankPaint } from './tank-paint.js';
 import { roomFields, roomLight } from './room-light.js';
 import { venueShader, venueVertex } from './venue-shader.js';
-import { TRAIN_BODY, trainShader } from './train-light.js';
+import { TRAIN_BODY, TRAIN_GLASS, trainShader } from './train-light.js';
 import { windowShader } from './window-pass.js';
 import { passageShader } from './passage.js';
 import { wetlandWGSL } from '../water/wetland-light.js';
@@ -1283,6 +1283,29 @@ fn shade(v:Varying, front:bool) -> vec4f {
       emitted+=vec3f(.887,.922,1.)*on*v.finish.z*frame.lamps.x
         +vec3f(1.,.0116,.0052)*tail+vec3f(1.,.023,.01)*brake;
     ${paneFinish}
+    } else if (kind == ${TRAIN_GLASS}.) {
+      // The visible normal points towards the eye on both sides. Use the
+      // car centre to distinguish looking out from looking into the train.
+      let outside=dot(v.position-item.model[3].xyz,n)>0.;
+      if (outside) {
+        let city=cityReflection(v.position,refl,skyColor,34.);
+        let facing=clamp(dot(n,eye),0.,1.);
+        let sheen=.16+.39*pow(1.-facing,3.)+.062*frame.weather.y;
+        rgb=base*lit*.34+city*vec3f(.78,.93,1.)*sheen+sun*spec*.15;
+        if (blended) {
+          alpha=mix(.25,item.color.a+.14,1.-night)+.28*fresnel;
+        } else {
+          // Beyond the furniture LOD retain the occlusion of seat backs
+          // and warm ceiling spill, instead of seeing through an empty car.
+          let edge=abs(v.uv.x-.5);
+          let seats=smoothstep(.15,.31,v.uv.y)*(1.-.53*smoothstep(.36,.51,edge));
+          let glow=mix(vec3f(.058,.034,.018),vec3f(.22,.164,.099),v.uv.y);
+          rgb=rgb*.66+glow*seats*night*frame.iris.z*min(1.,frame.iris.y);
+        }
+      } else {
+        rgb=base*lit*.37;
+        alpha=.105;
+      }
     } else if (kind == 8.) {
       let coat=select(rgb,v.tint.rgb,front && item.more.z>256.);
       let window=glazing(v.position,n,v.uv,pixel,item.surface.y,item.more.z,front,skyColor,refl,coat,item.glow.rgb,item.glow.w<0.);

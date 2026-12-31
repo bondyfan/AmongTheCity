@@ -14,6 +14,6 @@ export async function authorizeCharacterLook(env, profile, change) {
   // only the cut must work even when the subscription service is unavailable.
   if (sameIdentity(look,saved?.look)) return true;
   if (allowedChoice(look,null,false)) return true;
-  if (!allowedChoice(look,null,true)) return false;
+  if (!allowedChoice(look,saved?.look,true)) return false;
   return verifiedPremium(env,uid);
 }

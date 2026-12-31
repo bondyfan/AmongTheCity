@@ -182,8 +182,16 @@ export class LandPaint {
     let count = 0;
     if (m.layers.atm && k/d >= .06) {
       g.font = 'bold '+10*d+'px system-ui';
-      for (const atm of this.atms) {
+      // ATMs often come in rows. At city scale keep a representative
+      // terminal per block, leaving room for the rest of the map.
+      const gap = k/d < .4 ? 98*d : 36*d;
+      atms: for (const atm of this.atms) {
         const x = W/2+(atm.p[0]-m.cx)*k, y = H/2+(atm.p[1]-m.cz)*k;
+        if (x<0 || y<0 || x>W || y>H) continue;
+        for (let i=0;i<count;i++) {
+          const dx = x-this.pins[i].x, dy = y-this.pins[i].y;
+          if (dx*dx+dy*dy < gap*gap) continue atms;
+        }
         if (!m._claim(x,y,12*d,11*d)) continue;
         const pin = this.pins[count++] ??= {};
         pin.x=x; pin.y=y; pin.atm=atm;

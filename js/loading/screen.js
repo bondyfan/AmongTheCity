@@ -4,7 +4,7 @@ import { startArtwork } from './artwork.js';
 import { bootProgress } from './progress.js';
 import { mobileStart } from './mobile-start.js';
 
-let work, root, chart, label, percent, placeName, stopArt;
+let work, root, chart, label, percent, placeName, stopArt, country;
 let animation, visible = 0, catalogueReady = false;
 const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function mount() {
@@ -14,7 +14,10 @@ function mount() {
   label = root.querySelector('#enter-label');
   percent = root.querySelector('#load-percent');
   placeName = root.querySelector('.load-place');
-  root.querySelector('.menu-splash')?.remove();
+  // Keep the landing artwork for transfers without retaining the movie.
+  country = root.querySelector('.menu-splash');
+  country?.remove();
+  country?.querySelector('.load-scene')?.remove();
   root.querySelector('.loading-footer').hidden = false;
 }
 
@@ -134,6 +137,7 @@ function fail(error) {
 
 export const loading = {
   begin, enter, phase, step, destination, fail,
+  country: () => country?.cloneNode(true),
   progress: () => work?.value() ?? 0,
   catalogueLoaded() { catalogueReady = true; step('people'); },
   hide, complete,

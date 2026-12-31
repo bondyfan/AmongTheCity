@@ -34,6 +34,63 @@ Pro trvalé úpravy budov proto používej stabilní prostorový klíč.
   soubory zůstávají v pracovním adresáři pro regresní testy. Vite je vynechá
   při kopírování do distribuce. Mahé a nouzový `pardubice.json` zůstávají dostupné.
 
+## Detail mapy, hledání a navigace
+
+Rozhoduje delší strana viditelného výřezu mapy M. Při záběru do 20 km
+se ulice, domy, zeleň a voda načítají podle výřezu. Mapa použije dostupné
+místní objekty a pro vzdálená místa přečte samostatné 2D cesty ze stejných
+dlaždic. Posun mapy neaktivuje fyziku ani 3D scénu v cíli. Zavření mapy
+uvolní vzdálený detail. Při záběru nad 20 km až do 80 km doplňuje český
+přehled o vedlejší silnice ze 77 balíčků v `map-roads/`. Při větším oddálení
+zůstává celostátní přehled.
+
+Pole pro hledání (Ctrl+F nebo Cmd+F) přijímá i části názvů bez diakritiky.
+Výběr výsledku nastaví cíl. Index ulic `map-streets.bin` se načte při prvním
+dotazu. Český balík má 89 741 bodů, každý na skutečném úseku pojmenované
+ulice nebo cesty. Ulice bez přiřazené obce lze najít jen podle názvu.
+Čísla domů index neobsahuje.
+
+Tlačítko **Celá trasa** přizpůsobí výřez zbývající cestě včetně oklik.
+Navigace s dálkovou trasou z přehledové mapy načítá až 192 souborů podél
+cesty. Na začátku a u cíle zahrne také obslužné komunikace. Pro plánování
+bez známé dálkové trasy zůstává limit 40 souborů.
+
+Po změně silnic zkontroluj `map-roads/` a při změně dat přidej `--write`.
+Průzkum ulic rovnou přepíše indexy všech čtyř regionů a potřebuje stejných
+sedm stránek RÚIAN Obec jako průzkum míst níže.
+
+```sh
+"$HOME/.local/bin/atc-heavy" --status
+"$HOME/.local/bin/atc-heavy" -- node --max-old-space-size=3072 scripts/survey-map-roads.mjs
+"$HOME/.local/bin/atc-heavy" --status
+"$HOME/.local/bin/atc-heavy" -- node --max-old-space-size=3072 scripts/survey-map-streets.mjs cesta/obce*
+```
+
+## Místa na velké mapě a na minimapě
+
+Obě mapy i vyhledávání používají regionální soubor `map-places.json`.
+Obsahuje jen polohy a popisky. Na velké mapě se tak zobrazí i cíle
+v oblasti, kde ještě hráč nebyl. Česká verze z 31. 12. 2026 obsahuje
+18 903 míst včetně 797 vchodů do [řeznictví](BUTCHERS.md), 6 129 ploch
+hřbitovů a 3 143 čerpacích stanic. U hřbitovů leží bod uvnitř plochy
+mimo vyříznuté otvory. Sousední části stejného typu se při oddálení
+zobrazují společně. Veřejné služby zahrnují nádraží, nemocnice,
+policii a hasiče. [Pouliční dealeři](PRISM.md) mají samostatné trasy.
+
+Po změně dlaždic, poloh provozoven nebo hřbitovů lze seznam zkontrolovat
+ze stejných sedmi stránek RÚIAN Obec jako v průzkumu tras. Volba `--write`
+obnoví jen soubory `map-places.json`. Před každou kontrolou ověř volný slot.
+
+```sh
+"$HOME/.local/bin/atc-heavy" --status
+"$HOME/.local/bin/atc-heavy" -- node --max-old-space-size=3072 scripts/survey-map-places.mjs cesta/obce*
+"$HOME/.local/bin/atc-heavy" --status
+"$HOME/.local/bin/atc-heavy" -- node --max-old-space-size=2048 --test --test-concurrency=1 tests/map-places.test.mjs
+```
+
+Podklady © [přispěvatelé OpenStreetMap](https://www.openstreetmap.org/copyright),
+ODbL 1.0, a ČÚZK, RÚIAN Obec ze dne 20. 12. 2026.
+
 ## Obnova a další země
 
 `scripts/fetch-world.mjs` je český postup. Ukládá nové soubory nejprve do

@@ -43,7 +43,8 @@ async function snapshot(name, width, height) {
     const cluster = [];
     for (const node of document.querySelectorAll(
       '#minimap, #hud-help, #controls-hint, #radio, #nav-hud, #place-hud, #car-model, #fuel, ' +
-      '#car-name, #speedo, #action-hint, .cd-details, .touch-actions, .touch-pad, #status-hud, #atc-net, .car-camera-hint')) {
+      '#car-name, #speedo, #action-hint, .cd-details, .touch-actions, .touch-pad, #status-hud, #atc-net, .car-camera-hint, ' +
+      'html:not(.mobile) :is(#fps-meter, #atc-gear, #hud > .atc-fullscreen)')) {
       const box = node.getBoundingClientRect(), style = getComputedStyle(node);
       if (!box.width || !box.height || +style.opacity === 0 || style.visibility === 'hidden') continue;
       const id = node.id || node.className;
@@ -55,7 +56,8 @@ async function snapshot(name, width, height) {
       }
       cluster.push([id, box]);
     }
-    return {box:[r.left,r.top,r.width,r.height], collisions, label:el.getAttribute('aria-label'),
+    const radar = document.getElementById('minimap').getBoundingClientRect();
+    return {box:[r.left,r.top,r.width,r.height], radar:radar.width, collisions, label:el.getAttribute('aria-label'),
       text:el.innerText, parts:Object.fromEntries([...el.querySelectorAll('[data-part][data-level]')]
         .filter(p=>p.dataset.level).map(p=>[p.dataset.part,p.dataset.level]))};
   });
@@ -84,11 +86,12 @@ try {
     return route.continue();
   });
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'hardwareConcurrency', {value:2});
     for (const k of ['atc-settings','atc-settings-mobile']) localStorage.setItem(k, JSON.stringify({
-      preset:'low',graphicsApi:'webgpu',mouseLook:false,weather:'clear',season:'summer',volume:0,v:2,
+      preset:'low',graphicsApi:'webgpu',showFps:k==='atc-settings',mouseLook:false,weather:'clear',season:'summer',volume:0,v:2,
     }));
     localStorage.setItem('atc-save-free', JSON.stringify({
-      v:3,money:3000,played:150,savedAt:10,look:'1-m06-m06',pos:{x:25,z:-122,h:Math.PI},
+      v:3,money:3000,played:150,savedAt:10,look:'1-m06-m06',freeCharacter:{name:'Řidič'},pos:{x:25,z:-122,h:Math.PI},
     }));
     window.checkGPU = () => {
       const canvas = document.getElementById('atc-webgpu');
@@ -106,6 +109,10 @@ try {
   await wait(() => window.__atc?.graphicsApi === 'webgpu' && document.querySelector('#atc-webgpu')?.width &&
     __atc.game.mode === 'play' && !document.getElementById('enter-overlay'), 240000);
   console.log('Active GPU', await page.evaluate(() => checkGPU()));
+  if (!touch) {
+    await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
+    await page.locator('#fps-meter').waitFor({state:'visible'});
+  }
   await wait(() => {
     checkGPU();
     window.target = __atc.parked.find(c => c.parkOrigin === 'loan' && c.color === 0x2061aa &&
@@ -145,7 +152,7 @@ try {
     await page.locator('#radio.tuning').waitFor({state:'hidden',timeout:6000});
   }
   const sizes = touch ? [[844,390],[568,320],[390,844],[320,568]] :
-    [[1366,768],[1101,700],[1024,640],[768,540],[640,480],[390,844]];
+    [[1366,768],[1101,700],[1024,640],[768,540],[640,480],[536,293],[320,240],[320,180],[920,280],[390,844]];
   for (const [w,h] of sizes) {
     const heavy = await snapshot('heavy',w,h);
     assert.equal(heavy.parts.engine,'major');
@@ -156,6 +163,14 @@ try {
     if (!touch) {
       assert.equal(await page.locator('#car-model').isVisible(), true);
       assert.equal(await page.locator('#radio output').isVisible(), false);
+      if (h <= 300) {
+        assert.ok(heavy.radar > 0 && heavy.radar <= h / 3, 'Minimap fills too much of the window');
+        const full = page.locator('#hud > .atc-fullscreen');
+        assert.equal(await full.locator('span').isVisible(), false);
+        await full.click({trial:true});
+        await page.locator('#atc-gear').click({trial:true});
+        await page.mouse.move(10,10);
+      }
       await page.keyboard.down('F1');
       await snapshot('keys',w,h);
       assert.equal(await page.locator('#controls-hint').isVisible(), true);
@@ -188,6 +203,7 @@ try {
   await page.evaluate(() => { checkGPU(); shoot(0); });
   await hud.waitFor({state:'visible'});
   const flat = await snapshot('flat',viewport.width,viewport.height);
+  assert.equal(flat.radar,light.radar);
   assert.deepEqual(flat.parts,{fl:'major'});
   await interact();
   await wait(() => !__atc.game.car && !__atc.player.inCar && !__atc.player.exiting && !__atc.player.doorAnim);

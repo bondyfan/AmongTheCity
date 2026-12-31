@@ -90,7 +90,8 @@ function hand(pose) {
     wide = pose === 'release' || pose === 'slide';
   const trigger = pose === 'trigger',
     wheel = pose === 'wheel' || pose === 'slide';
-  const handle = pose === 'grip' || trigger || wheel || wide;
+  const phone = pose === 'phone';
+  const handle = pose === 'grip' || trigger || wheel || wide || phone;
   // Wrist bones, heel, thenar eminence, metacarpals and scalloped knuckles.
   const knuckle = handle ? 30 : 17;
   const palm = [
@@ -147,6 +148,13 @@ function hand(pose) {
         [-17 - i * 2, -43 + i * 4],
         [-31, -35 + i * 6],
       ];
+    else if (phone)
+      joints = [
+        [32,-5],
+        [17,-24],
+        [-8,-26],
+        [-34+i*3,-24],
+      ];
     else if (trigger && !i)
       joints = [
         [33, -4],
@@ -184,6 +192,14 @@ function hand(pose) {
       [-19, 31, 18],
       [-30, 16, 6],
       [-30, -5, 2],
+    ];
+  else if (phone)
+    thumb = [
+      [9,12,54],
+      [1,26,38],
+      [-9,33,23],
+      [-20,31,15],
+      [-31,24,12],
     ];
   else if (loose)
     thumb = [
@@ -226,7 +242,7 @@ function hand(pose) {
 // One indexed draw per hand, no bone or geometry allocation during animation.
 export function handGeometry() {
   const g = hand('rest');
-  for (const pose of ['fist', 'grip', 'release', 'trigger', 'wheel', 'slide']) {
+  for (const pose of ['fist', 'grip', 'release', 'trigger', 'wheel', 'slide', 'phone']) {
     const target = hand(pose);
     for (const attr of ['position', 'normal']) {
       const a = target.attributes[attr];
@@ -303,6 +319,23 @@ export function sleeveGeometry(upper = false) {
   return s.finish();
 }
 
+// The pocket mouth runs diagonally down the outer thigh. Fold the fabric
+// back underneath the lip to leave a dark opening and a raised double seam.
+function pocket(shape,side) {
+  const rows=[[-99,-2,.6],[-94,3,.84],[-90,5,.96],[-86,4,.72],[-81,5,.89],
+    [-32,7,.82],[-15,9,.85],[-11,10,.53],[-8,10,1.08],[-4,11,.72],
+    [0,12,1.14],[2,11,.86],[3,4,.24],[8,-4,.17]];
+  shape.tube(28,rows.length,(j,a,i)=>{
+    const [offset,r,shade]=rows[j];
+    const f=i<=14 ? i/14 : (28-i)/14, angle=.13+f*1.36;
+    const z=-210+f*90+offset;
+    const d=i>14 ? -12 : i===0 || i===14 ? -3 : r;
+    const taper=Math.max(0,Math.min(1,(-z-140)/140));
+    return [side*(92-.072*z+(90+d-6*taper)*Math.cos(angle)),
+      -525+(82+d-8*taper)*Math.sin(angle),z,shade*(i===1 || i===13 ? .67 : 1)];
+  },side>0);
+}
+
 // Looking down and sideways from a seat exposes the shoulder sockets.
 // Continue the same cloth into the torso, thighs and bent knees. Keep
 // the neckline behind the near plane and the knees below the bottom rim.
@@ -362,6 +395,7 @@ export function seatedBody() {
       },
       true,
     );
+  for (const side of [-1,1]) pocket(shape,side);
   const geo = shape.finish();
   const shade = geo.attributes.color.array.slice();
   const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98 }));

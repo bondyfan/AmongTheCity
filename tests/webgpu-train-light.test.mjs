@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import './car-canvas.mjs';
 import { consist } from '../js/railfleet/fleet.js';
-import { TRAIN_BODY } from '../js/webgpu/train-light.js';
+import { TRAIN_BODY, TRAIN_GLASS, trainBeam } from '../js/webgpu/train-light.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
 const T=await import('three');
 const { makeCoach }=await import('../js/railcoach.js');
 const { trainPassengers }=await import('../js/trainpeople.js');
 const { SceneDraws,STRIDE }=await import('../js/webgpu/scene.js');
+const { nearby,frameSize }=await import('../js/webgpu/lighting.js');
 const { ResourceCache }=await import('../js/webgpu/geometry.js');
 const { venueOf,VENUE }=await import('../js/webgpu/venue-data.js');
 const { personLight }=await import('../js/webgpu/indoor-people.js');
@@ -26,7 +27,7 @@ test('coach shadow boxes never enter the colour pass and still cast a shadow',t=
   });
   const gpu={limits:{maxBufferSize:1<<24,maxStorageBufferBindingSize:1<<24},
     createBuffer:({size,usage})=>({size,usage,destroy(){}}),queue:{writeBuffer(){}}};
-  for(const spec of [undefined,consist('rychlik')[4]]){
+  for(const spec of [undefined,consist('rychlik')[4],...consist('regiojet').slice(0,2)]){
     const coach=makeCoach({spec});
     coach.lod(2);
     const proxy=coach.model.getObjectByProperty('castShadow',true);
@@ -41,6 +42,94 @@ test('coach shadow boxes never enter the colour pass and still cast a shadow',t=
     }
     coach.dispose?.();
   }
+});
+
+test('RegioJet glazing reflects outdoors separately from the lit passenger compartment',()=>{
+  const d=new SceneDraws();
+  d.count=0;
+  for(const spec of consist('regiojet')){
+    const coach=makeCoach({spec,first:!spec.index});
+    coach.lod(20);
+    const mesh=name=>coach.model.getObjectByName(name);
+    const glass=mesh('windows'),paint=mesh('shell');
+    assert.ok(glass.material.transparent && !glass.material.depthWrite);
+    assert.ok(glass.material.roughness<paint.material.roughness);
+    for(const surface of [glass,paint,mesh('markings'),mesh('door')].filter(Boolean)){
+      assert.equal(surface.receiveShadow,true);
+    }
+    const start=d.count*STRIDE;
+    d.instance(glass,glass.geometry,glass.material,0,new T.Vector3());
+    assert.equal(d.instances[start+27],TRAIN_GLASS);
+    assert.equal(d.instances[start+39],1);
+    assert.equal(profile(glass),null);
+    const clear=glass.material;
+    coach.lod(80);
+    if(spec.passenger){
+      assert.equal(glass.material.transparent,false);
+      assert.equal(mesh('distant windows').visible,false);
+      coach.lod(130);
+      assert.equal(mesh('distant windows').visible,true);
+      assert.equal(mesh('distant windows').material,glass.material);
+      assert.equal(mesh('distant windows').geometry.attributes.uv.count,spec.bays.length*8);
+      coach.lod(10);
+      assert.equal(mesh('distant windows').visible,false);
+    }
+    assert.equal(glass.material,clear);
+    coach.dispose();
+  }
+});
+
+test('the 193 has two clear windscreens and unobstructed running lights in both LODs',()=>{
+  const v=makeCoach({family:'regiojet',index:0});
+  const mesh=name=>v.model.getObjectByName(name);
+  const visible=(distance,y,z)=>{
+    const eye=v.model.localToWorld(new T.Vector3(distance,1.42,z));
+    const target=v.model.localToWorld(new T.Vector3(8.5,y,z));
+    const ray=new T.Raycaster(eye,target.sub(eye).normalize());
+    const meshes=[];
+    v.model.traverseVisible(o=>{if(o.isMesh && o.material.colorWrite)meshes.push(o);});
+    return ray.intersectObjects(meshes,false)[0]?.object.name;
+  };
+  for(const distance of [21,130]){
+    v.lod(distance);
+    v.model.updateWorldMatrix(true,true);
+    v.lamps(false);
+    assert.equal(visible(distance,3.21,0),'top lamp');
+    for(const side of [-1,1]){
+      assert.equal(visible(distance,.907,side*1.071),'lamps');
+      if(v.whole) assert.equal(visible(distance,2.52,side*.62),'windows');
+    }
+    v.lamps(true);
+    assert.equal(mesh('top lamp').visible,false);
+    assert.ok(mesh('lamps').material.color.r>10*mesh('lamps').material.color.g);
+  }
+  v.dispose();
+});
+
+test('the night beam follows the leading 193 and releases its light slot on reversal',()=>{
+  const coach=makeCoach({family:'regiojet'}), lamps=coach.model.getObjectByName('lamps');
+  const eye=new T.Vector3(134000,212,-23000), frame=new Float32Array(frameSize);
+  const pools={_on:1,pools:{visible:false},beams:{visible:false}};
+  coach.group.position.copy(eye);
+  coach.group.rotation.y=-Math.PI/2;
+  coach.body.rotation.z=.08;
+  coach.group.updateMatrixWorld(true);
+  const centre=lamps.geometry.boundingSphere.center.clone().applyMatrix4(lamps.matrixWorld);
+  function collect(camera) {
+    const lights=[];
+    if(lamps.userData.trainBeam) trainBeam(lights,lamps,centre,camera);
+    return lights;
+  }
+  const lights=collect(eye);
+  assert.equal(nearby(frame,pools,eye,lights),1);
+  assert.ok(Math.abs(frame[80]-(centre.x-eye.x))<.1);
+  assert.ok(Math.abs(frame[81]-(centre.y-eye.y))<.001);
+  assert.ok(frame[88]>.99 && Math.abs(frame[90])<.001 && frame[91]>0);
+  assert.equal(nearby(frame,{...pools,_on:0},eye,lights),0);
+  assert.equal(collect(eye.clone().addScalar(100)).length,0);
+  coach.lamps(true);
+  assert.equal(nearby(frame,pools,eye,collect(eye)),0);
+  coach.dispose();
 });
 
 test('each passenger car lights only near solid surfaces, using the fixture layout of that car',()=>{

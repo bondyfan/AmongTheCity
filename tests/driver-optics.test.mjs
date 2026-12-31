@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { classicCabin } from '../js/classic-gauges.js';
 import './car-canvas.mjs';
 register(new URL('./three-alias.mjs', import.meta.url));
 
@@ -42,18 +43,34 @@ test('pane meets both pillars and the cowl, including raked and upright windscre
       const up=new THREE.Vector3(0,s.roofY-s.scrY,s.hdrZ-s.cowlZ);
       assert.ok(Math.abs(up.dot(u.normalIn.value))<1e-6);
       assert.ok(Math.abs(up.length()-u.pane.value.x)<1e-6);
-      let pieces=0;
+      const mount=screen.parent.userData.phone;
+      assert.equal(!!mount,classicCabin(kind),kind);
+      let pieces=0, jaws=0, phones=0;
       screen.parent.traverse(m=>{
         if(m.material!==dashboardMaterial)return;
-        pieces++;
         const a=m.geometry.attributes;
         for(const name of ['position','uv','pbr','normal']){
           assert.equal(a[name].count,a.position.count);
           assert.ok(a[name].array.every(Number.isFinite),kind+' '+name);
         }
-        assert.ok(new Set(a.pbr.array).size>4,kind);
+        if(mount?.jaws.includes(m)){
+          // Both clamp jaws have two non-metallic finishes, rubber and plastic.
+          const roughness=new Set();
+          for(let i=0;i<a.pbr.count;i++){
+            assert.equal(a.pbr.getY(i),0,kind);
+            roughness.add(a.pbr.getX(i));
+          }
+          assert.equal(roughness.size,2,kind);
+          jaws++;
+        }else{
+          assert.ok(new Set(a.pbr.array).size>4,kind);
+          if(m===mount?.phone)phones++;
+          else pieces++;
+        }
       });
       assert.equal(pieces,4);
+      assert.equal(phones,mount ? 1 : 0,kind);
+      assert.equal(jaws,mount ? 2 : 0,kind);
       detachCabin(car);
     }
   } finally {seat(null)}

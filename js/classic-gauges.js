@@ -111,7 +111,9 @@ export function classicReadings(car,drive) {
   return { kph, rpm, tank:frac(car), condition:clamp(1-(car.damage??0)) };
 }
 
-export function classicGauges(g,car,drive,time,radio,radar) {
+export const radioLCD={x:520,y:58,w:368,h:108};
+
+export function classicGauges(g,car,drive,time,radio) {
   const {kph,rpm,tank,condition}=classicReadings(car,drive);
   const off=car.ignition==='off', starting=car.ignition==='cranking';
   g.fillStyle='#080709'; g.fillRect(0,0,1024,224);
@@ -120,20 +122,26 @@ export function classicGauges(g,car,drive,time,radio,radar) {
   needle(g,revs,rpm/8000);
   needle(g,fuel,off ? 0 : tank);
   needle(g,health,off ? 0 : condition);
-  if(off) return;
-  text(g,Math.round(kph),speed.x,163,19,amber);
-  text(g,time,revs.x,163,16,amber);
-  if(starting || tank<.13) disk(g,fuel.x,192,6,'#ff912a');
-  if(starting || condition<.35) disk(g,health.x,192,6,red);
-  // Amber single-DIN LCD. A turn prompt can temporarily replace the station.
-  g.fillStyle='#3f170c'; g.fillRect(520,8,496,208);
-  const next=radar?.waypoint && radar.nav?.nextTurn;
-  const nav=next && (next.dir==='left'||next.dir==='right') && next.dist<1000;
-  const channel=radio?.station?.name ?? 'FM';
-  const display=nav ? (next.dir==='left'?'↰ ':'↱ ')+Math.round(next.dist)+' m' : channel;
-  text(g,display,767,87,83,amber,440);
-  const gear=car.speed<-.1 ? 'R' : kph<.5 ? 'N' : drive?.gear!=null ? drive.gear+1 : '';
-  text(g,gear,574,177,49,ivory);
-  text(g,time,909,177,48,ivory);
-  if(radio) text(g,radio.volume+'%',730,177,46,amber,133);
+  if(off) {
+    // The receiver can already be on when the driver gets in.
+    g.fillStyle='rgba(0,0,0,.76)'; g.fillRect(0,0,512,224);
+    if(!radio) return;
+  } else {
+    text(g,Math.round(kph),speed.x,163,19,amber);
+    text(g,time,revs.x,163,16,amber);
+    if(starting || tank<.13) disk(g,fuel.x,192,6,'#ff912a');
+    if(starting || condition<.35) disk(g,health.x,192,6,red);
+  }
+  // Keep the bottom row away from the driver's sleeve on either side.
+  const {x,y,w,h}=radioLCD;
+  g.fillStyle='#3f170c'; g.fillRect(x,y,w,h);
+  text(g,radio?.station?.name || 'FM OFF',x+w/2,y+39,61,amber,w-72);
+  text(g,time,x+(radio ? 264 : w/2),y+87,32,ivory,86);
+  if(radio) {
+    text(g,radio.volume+'%',x+102,y+87,32,ivory,73);
+    for(let i=0;i<10;i++) {
+      g.fillStyle=i*10<radio.volume ? amber : '#692e18';
+      g.fillRect(x+146+i*7,y+94-i*1.6,5,5+i*1.6);
+    }
+  }
 }

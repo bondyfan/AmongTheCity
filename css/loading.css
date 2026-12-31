@@ -1,8 +1,10 @@
 /* The landing page can be painted while the menu modules are in flight. */
-#enter-overlay {
+#enter-overlay, .hospital-return {
   --ink: #090e14;
   --paper: #fffaf3;
   --orange: #ff924a;
+}
+#enter-overlay {
   position: fixed;
   inset: 0;
   z-index: 40;

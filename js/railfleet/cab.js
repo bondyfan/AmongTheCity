@@ -2,9 +2,9 @@ import { sides, rubber, steel, charcoal } from './geometry.js';
 import { buffers } from './gear.js';
 
 const blue = 0x126ed2, navy = 0x1e396f, white = 0xf1f4f3, zinc = 0xc3cdd2;
-const sun = 0xffd21a, aqua = 0x00a8cb, yellow = 0xffc510, mask = 0x222e3b;
+const sun = 0xffd21a, aqua = 0x00a8cb, mask = 0x222e3b;
 const serial = { '681':'681 003-0','682':'682 003-9','362':'362 159-6','384':'384 001-5',
-  '1216':'1216 233','193':'193 205-2','Afmpz':'80-90 019-1','Afmpz 890':'80-91 004-2' };
+  '1216':'1216 233','Afmpz':'80-90 019-1','Afmpz 890':'80-91 004-2' };
 
 // Each station is height, setback from coupling plane, half-width of
 // the flat face and paint up to the following station. The quarter-rounds
@@ -28,10 +28,10 @@ function profile(s) {
       [3.45,1.76,0.75,navy],[3.53,2.23,0.69,navy],
     ];
     default: {
-      const rj = s.family==='regiojet', base = rj ? yellow : s.passenger ? blue : white;
-      return [[0.08,0.78,1.15,charcoal],[0.69,0.6,1.18,base],[1.48,0.55,1.18,rj?yellow:s.passenger?white:blue],
-        [1.95,0.6,1.15,rj?zinc:navy],[3.19,1.13,1.09,rj?zinc:navy],
-        [3.39,1.39,1.01,rj?steel:navy],[3.53,1.78,0.9,navy]];
+      const base = s.passenger ? blue : white;
+      return [[0.08,0.78,1.15,charcoal],[0.69,0.6,1.18,base],[1.48,0.55,1.18,s.passenger?white:blue],
+        [1.95,0.6,1.15,navy],[3.19,1.13,1.09,navy],
+        [3.39,1.39,1.01,navy],[3.53,1.78,0.9,navy]];
     }
   }
 }
@@ -43,7 +43,7 @@ export function cab(k,s,d) {
   const {b,far,labels,lamps,high} = k;
   const X = distance => d*(s.front-distance);
   const pend = s.family==='pendolino', eso = s.family==='rychlik', rail = s.family==='railjet';
-  const reg = s.family==='regiojet', vectron = !pend && !eso && !rail;
+  const vectron = !pend && !eso && !rail;
   const length = cabLength(s), half = s.width/2, profileRows = profile(s);
   function offset(y) {
     let a = profileRows[0];
@@ -87,7 +87,7 @@ export function cab(k,s,d) {
       const A=corner(a,t), B=corner(c,t);
       b.strip(paint,A.slice(0,-1),B.slice(0,-1));
       let side = paint;
-      if (vectron && a[0]>=0.69 && a[0]<1.95) side = reg?yellow:s.passenger?blue:white;
+      if (vectron && a[0]>=0.69 && a[0]<1.95) side = s.passenger?blue:white;
       if (pend && a[0]===1.3) side = zinc;
       b.strip(side,A.slice(-2),B.slice(-2));
     }
@@ -164,15 +164,15 @@ export function cab(k,s,d) {
     if (!eso && !pend) {
       const curve = (m,y) => [X(m), y,t*(half+0.004)];
       const line = (m,y,h,M,Y,H,c) => b.face(c,curve(m,y),curve(M,Y),curve(M,H),curve(m,h));
-      const stripe = reg ? yellow : s.passenger ? blue : rail ? 0x1366b5 : white;
+      const stripe = s.passenger ? blue : rail ? 0x1366b5 : white;
       const start = rail ? 1.58 : 1.32;
       line(start,0.69,1.47,2.17,0.787,1.94,stripe);
       line(2.17,0.787,1.94,length,1.12,2.49,stripe);
       line(start,1.47,1.95,2.17,1.94,2.66,white);
       line(2.17,1.94,2.66,length,2.49,2.714,white);
-      line(start,0.39,0.69,2.17,0.39,0.787,reg?yellow:navy);
-      line(2.17,0.39,0.787,length,0.39,1.12,reg?yellow:navy);
-      if(!reg) b.face(white,[X(2.49),0.411,t*(half+0.009)],[X(length),0.411,t*(half+0.009)],
+      line(start,0.39,0.69,2.17,0.39,0.787,navy);
+      line(2.17,0.39,0.787,length,0.39,1.12,navy);
+      b.face(white,[X(2.49),0.411,t*(half+0.009)],[X(length),0.411,t*(half+0.009)],
         [X(length),1.021,t*(half+0.009)],[X(2.49),0.57,t*(half+0.009)]);
     }
     const a = pend ? 3.9 : eso ? 0.99 : rail ? 2.04 : 1.85;
@@ -200,9 +200,9 @@ export function cab(k,s,d) {
   if (far) return;
   const logo = pend ? 1.5 : eso ? 1.325 : rail ? 1.47 : 1.716;
   const color = eso || (s.passenger && !pend && !rail) ? navy : pend ? aqua : white;
-  labels.add(rail?'rail':reg?'regio':'symbol',X(offset(logo)-0.065),logo,0,rail||reg ? 1.04:0.51,0.32,color,d,'x',pend?-d*1.12:0);
+  labels.add(rail?'rail':'symbol',X(offset(logo)-0.065),logo,0,rail ? 1.04:0.51,0.32,color,d,'x',pend?-d*1.12:0);
   const y = pend ? 1.086 : eso ? 0.933 : rail ? 0.848 : 1.805;
   const z = eso||pend?0:rail?0.51*d:-0.642*d;
   if (eso) b.box(X(offset(y)-0.05),y,z,0.045,0.195,0.78,0xad251d);
-  if (!reg) labels.add(serial[s.type],X(offset(y)-0.083),y,z,0.693,0.168,pend?aqua:color===navy && !eso ? navy:white,d,'x',pend?-d*0.56:0);
+  labels.add(serial[s.type],X(offset(y)-0.083),y,z,0.693,0.168,pend?aqua:color===navy && !eso ? navy:white,d,'x',pend?-d*0.56:0);
 }

@@ -46,7 +46,17 @@ export function running(b,s,far,roof) {
   const loco = !s.passenger;
   for (const d of sides) {
     const x = s.mid+d*s.bogie;
-    if (far) b.box(x,-0.16,0,3.55,0.77,2.1,charcoal);
+    if (far && s.family==='regiojet') {
+      const r=loco?.59:.378;
+      b.box(x,r-.51,0,3.42,.325,2.1,rubber);
+      for(const t of sides) for(const end of sides){
+        const hub=x+end*(loco?1.47:1.24);
+        const rim=z=>Array.from({length:10},(_,i)=>[hub+r*Math.cos(i*Math.PI/5),
+          r-.6+r*Math.sin(i*Math.PI/5),t*z]);
+        b.strip(0x606468,rim(.68),rim(.84),true);
+        b.disc(hub,r-.6,t*.84,2*r,2*r,charcoal,'z',10);
+      }
+    } else if (far) b.box(x,-0.16,0,3.55,0.77,2.1,charcoal);
     else bogie(b,x,loco);
   }
   const span = 2*s.bogie-4;

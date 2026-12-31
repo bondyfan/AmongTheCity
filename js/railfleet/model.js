@@ -7,6 +7,13 @@ import { coachLight } from './light.js';
 
 const common={vertexColors:true,side:THREE.DoubleSide};
 const enamel=new THREE.MeshPhongMaterial({...common,specular:0x242c35,shininess:39});
+const coachPaint=new THREE.MeshStandardMaterial({...common,roughness:.58});
+const tintedGlass=new THREE.MeshStandardMaterial({...common,roughness:.24,transparent:true,
+  opacity:.46,depthWrite:false});
+tintedGlass.userData.trainGlazing=true;
+tintedGlass.forceSinglePass=true;
+const distantGlass=new THREE.MeshStandardMaterial({...common,roughness:.24});
+distantGlass.userData.trainGlazing=true;
 const distant=new THREE.MeshLambertMaterial(common);
 const glow=new THREE.MeshBasicMaterial(common);
 const furnishing=new THREE.MeshLambertMaterial(common);
@@ -58,16 +65,18 @@ textile.onBeforeCompile = shader => {
 };
 
 function geometry(s,far) {
-  const b = new Batch(), labels = new Labels(), glass = new Batch();
+  // Keep the distant logo and paint in one draw even with both lamp sets on.
+  const labels = new Labels(), b = far && s.type==='193' ? labels : new Batch(), glass = new Batch();
   const lamps = new Batch(), high = new Batch();
   shell({b,far,labels,glass,lamps,high},s);
-  const out = {body:b.finish()};
+  const out = {body:b.finish(),glass:glass.finish()};
   if (far) {
     out.lamps=lamps.finish(); out.high=high.finish();
-    out.shade=new THREE.BoxGeometry(s.pitch-(s.role==='cab'?3:1.2),3.12,s.width-0.18);
+    // Keep the caster behind both sloping windscreens, even at their tops.
+    const inset=s.type==='193'?2.62:s.role==='cab'?3:1.2;
+    out.shade=new THREE.BoxGeometry(s.pitch-inset,3.12,s.width-0.18);
     out.shade.translate(s.mid,1.49,0);
   } else {
-    out.glass=glass.finish();
     if (s.passenger) {
       const room=new Batch(), glow=new Batch(), seats=new Batch();
       interior({b:room,seats,labels,glow},s);
@@ -109,21 +118,30 @@ export function fleetCoach(spec,destination,first,last) {
   model.position.set(0,spec.rise,spec.mid);
   const G=parts(spec);
   const light=spec.passenger && coachLight(model,spec);
-  const far=add(model,G.far.body,distant,'distant');
+  const reg=spec.family==='regiojet', paint=reg?coachPaint:enamel;
+  const farPaint=spec.type==='193' ? printMaterial()??paint : reg?paint:distant;
+  const far=add(model,G.far.body,farPaint,'distant');
+  far.receiveShadow=reg;
+  const panes=add(model,G.far.glass,distantGlass,'distant windows');
   const lowBeam=add(model,G.far.lamps,head,'lamps');
   const highBeam=add(model,G.far.high,head,'top lamp');
   const proxy=add(near,G.far.shade,shadow,'shadow');
   proxy.castShadow=true;
   const leaves=[];
-  let boards, closed=1, side=0, enabled, built=false;
+  let boards, windows, closed=1, side=0, enabled, built=false;
   function show() {
     if (built) return;
     built=true;
     const g=G.near;
-    const shell=add(near,g.body,enamel,'shell');
-    add(near,g.labels,printMaterial(),'markings');
-    const glass=add(near,g.glass,glazing,'windows');
-    if(glass) glass.renderOrder=2;
+    const shell=add(near,g.body,paint,'shell');
+    const markings=add(near,g.labels,printMaterial(),'markings');
+    windows=add(near,g.glass,reg?tintedGlass:glazing,'windows');
+    if(reg) {
+      shell.receiveShadow=true;
+      if(markings) markings.receiveShadow=true;
+      if(windows) windows.receiveShadow=true;
+    }
+    if(windows) windows.renderOrder=2;
     add(room,g.room,furnishing,'saloon'); add(room,g.seats,textile,'seats'); add(room,g.glow,glow,'lighting');
     if(light) {
       shell.trainLight=light;
@@ -131,7 +149,8 @@ export function fleetCoach(spec,destination,first,last) {
     }
     for (const [j,x] of spec.doors.entries()) {
       for (const [i,t] of sides.entries()) {
-        const leaf=add(near,g.doors[i].leaf,enamel,'door');
+        const leaf=add(near,g.doors[i].leaf,paint,'door');
+        leaf.receiveShadow=reg;
         leaf.trainLight=light;
         const step=add(near,g.doors[i].step,distant,'steps');
         step.position.x=x;
@@ -154,7 +173,10 @@ export function fleetCoach(spec,destination,first,last) {
   }
   function lamps(flip) {
     const leading=first!==!!flip;
-    if(lowBeam) lowBeam.material=leading?head:tail;
+    if(lowBeam) {
+      lowBeam.material=leading?head:tail;
+      if(spec.type==='193') lowBeam.userData.trainBeam=leading;
+    }
     if(highBeam) highBeam.visible=leading;
   }
   near.visible=false;
@@ -168,6 +190,10 @@ export function fleetCoach(spec,destination,first,last) {
       if(whole) show();
       near.visible=whole; far.visible=!whole;
       room.visible=d<(room.visible?62:51);
+      if(panes) {
+        panes.visible=!whole;
+        if(whole) windows.material=room.visible?tintedGlass:distantGlass;
+      }
       return whole;
     },
     get whole() {return near.visible;},

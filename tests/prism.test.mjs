@@ -12,24 +12,27 @@ import * as wallet from '../js/wallet.js';
 
 const file = (region,name='prism.json')=>readFileSync(new URL('../public/data/regions/'+region+'/'+name,import.meta.url));
 const rows=JSON.parse(file('cz'));
-test('one per complete 10,000, minimum one for a documented municipality',()=>{
+test('one dealer per municipality, two from 20,000 inhabitants even in a capital',()=>{
   for(const [pop,n] of [[undefined,1],[null,1],[-1,1],[0,1],[9999,1],[10000,1],[10001,1],
-    [19999,1],[20000,2],[20001,2],[88520,8],[1275406,127]]) assert.equal(dealerCount(pop),n);
+    [19999,1],[20000,2],[20001,2],[88520,2],[1275406,2]]) assert.equal(dealerCount(pop),n);
 });
 test('one administrative code per town, no subdivisions or namesake merges',()=>{
   const pardubice=decodeMap(gunzipSync(file('cz','places.atc'))).places.filter(p=>p.n==='Pardubice');
   assert.ok(pardubice.some(p=>p.t==='neighbourhood'));
   assert.ok(pardubice.some(p=>p.t==='city' && p.pop===88520));
-  assert.deepEqual(rows.filter(r=>r[1]==='Pardubice').map(r=>[r[0],r[2],r[3].length]),[[555134,88520,8]]);
+  assert.deepEqual(rows.filter(r=>r[1]==='Pardubice').map(r=>[r[0],r[2]]),[[555134,88520]]);
   assert.deepEqual(rows.filter(r=>r[1]==='Sezemice').map(r=>r[0]),[575640,599573]);
   assert.equal(rows.filter(r=>r[2]===null).length,35);
-  for (const [region,towns,count] of [['cz',6254,6608],['be-liege',15,46],['mahe',1,1]]) {
+  for (const [region,towns,count] of [['cz',6254,6313],['be-liege',15,23],['mahe',1,1]]) {
     const data=JSON.parse(file(region));
     assert.equal(data.length,towns);
     assert.equal(new Set(data.map(r=>r[0])).size,towns);
-    assert.equal(data.reduce((s,r)=>s+r[3].length,0),count);
-    for(const [,,pop,paths] of data) for(const points of paths) {
-      assert.equal(paths.length,dealerCount(pop));
+    const active = new Map();
+    for (const cell of new RouteIndex(data).cells.values()) for (const r of cell) active.set(r.id,r);
+    assert.equal(active.size,count);
+    for (const [code,,pop,paths] of data) for (let i=0; i<dealerCount(pop); i++) {
+      const points=paths[i];
+      assert.equal(active.get(code+'-'+i).points,points);
       let length=0;
       for(let j=1;j<points.length;j++){
         const d=Math.hypot(points[j][0]-points[j-1][0],points[j][1]-points[j-1][1]);

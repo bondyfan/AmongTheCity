@@ -48,6 +48,8 @@ export class DriverActions {
   }
 
   detach() {
+    this.phone?.cancel();
+    this.phone=null;
     this.hide();
     this.parking?.group.removeFromParent();
   }
@@ -114,6 +116,10 @@ export class DriverActions {
     }
     this.parking?.move(smoothstep(this.brake,1,2));
     this.pose(foot,dt);
+    if (this.phone) {
+      if (away) this.phone.cancel();
+      if (away || !this.phone.step(dt,this)) this.phone=null;
+    }
     if (this.passenger && this.raise) this.passenger.pose(this,foot.hands);
     if (!gun || !enabled) return;
     const ready=canAim && !this.waitRelease && this.raise===1;
@@ -194,6 +200,7 @@ export class DriverActions {
     position.lerp(this.position,this.weight);
     // Clear the rim as the wrist opens, then drop onto the grip.
     position.z+=.082*Math.sin(this.weight*Math.PI);
+    if (this.phone) position.x+=this.side*.079*Math.sin(this.weight*Math.PI);
     rotation.slerp(this.rotation,this.weight);
   }
 

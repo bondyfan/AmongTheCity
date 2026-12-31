@@ -20,7 +20,8 @@ test('all pricing previews have a passive label and a free alternative', async (
   assert.match(fleet.benefit, /10 aut/);
   assert.match(fleet.free, /protiúčet.*zvlášť/);
   assert.match(offerCopy('homes').benefit, /garsonka/);
-  assert.match(offerCopy('creator').free, /8 postav/);
+  assert.match(offerCopy('creator').free, /8 mužů/);
+  assert.match(offerCopy('creator').benefit, /4 ženské postavy/);
   assert.match(offerCopy('style').free, /dvě místa/);
   assert.match(offerCopy('rooms').free, /veřejném/);
   assert.match(offerCopy('routes').free, /pozvánku/);

@@ -42,14 +42,18 @@ export function shapeEditor(box, draft, body, changed) {
   menu.setAttribute('aria-label','Části obličeje');
   const list = el('div','atc-face-list');
   const rows = [];
-  function apply(values) {
-    draft.values=values;
-    for (const refresh of rows) refresh();
-    changed(values);
+  function refresh() {
+    for (const show of rows) show();
   }
-  const random = () => apply(randomFace(draft.values,locks));
-  const reset = () => apply(draft.values.map((v,i)=>locks.has(i) ? v : 0));
-  actions.append(button(body ? 'Náhodné proporce' : 'Náhodná tvář',random),button('Vynulovat',reset));
+  function apply(values, event) {
+    draft.values=values;
+    refresh();
+    changed(values,event?.currentTarget);
+  }
+  const random = event => apply(randomFace(draft.values,locks),event);
+  const reset = event => apply(draft.values.map((v,i)=>locks.has(i) ? v : 0),event);
+  if (!body) actions.append(button('Náhodná tvář',random));
+  actions.append(button('Vynulovat',reset));
   host.append(actions);
   if (!body) host.append(menu);
   const groups = body ? bodyGroups : faceGroups;
@@ -83,7 +87,7 @@ export function shapeEditor(box, draft, body, changed) {
       input.oninput = () => {
         draft.values[index]=input.valueAsNumber;
         show();
-        changed(draft.values);
+        changed(draft.values,input);
       };
       show();
       label.append(number,el('span','',text),input);
@@ -105,7 +109,7 @@ export function shapeEditor(box, draft, body, changed) {
   }
   host.append(list,el('p','atc-cr-note','Zamčené hodnoty se nezmění ani při vynulování.'));
   box.append(host);
-  if (body) return {random};
+  if (body) return {refresh};
   const scroll=box.closest('.fp-scroll,.atc-cr-list');
   const headings=[...list.querySelectorAll('.atc-face-group')];
   let active;
@@ -122,7 +126,7 @@ export function shapeEditor(box, draft, body, changed) {
   }
   scroll.addEventListener('scroll',highlight,{passive:true});
   highlight();
-  return {random,dispose:()=>scroll.removeEventListener('scroll',highlight)};
+  return {refresh,dispose:()=>scroll.removeEventListener('scroll',highlight)};
 }
 
 export function shapeDraft(look) {

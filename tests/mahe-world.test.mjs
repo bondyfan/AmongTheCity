@@ -34,6 +34,35 @@ test('island models have right-hand controls, working door anchors and finite bu
   }
 });
 
+test('right-hand drive mirrors the phone reach and seats it on the island dashboard',async()=>{
+  await import('./car-canvas.mjs');
+  const {Group}=await import('three');
+  const {attachCabin,detachCabin,cabinSpec}=await import('../js/vehicles.js');
+  const {DriverActions}=await import('../js/driver-pose/actions.js');
+  const {PhonePlacement}=await import('../js/driver-pose/phone.js');
+  for (const kind of ['miniHatch','short4x4']) {
+    const car={kind,mesh:new Group(),steer:0};
+    car.mesh.userData.body=new Group();
+    const eye=eyeAnchor(car), driver=new DriverActions(car,eye,cabinSpec(kind));
+    const {phone}=attachCabin(car).userData;
+    let clicks=0;
+    const motion=new PhonePlacement(eye,driver.spec,()=>{ clicks++; });
+    assert.ok(driver.side===-1 && motion.pocket.x<eye.x);
+    for(let i=0;i<53;i++) motion.step(1/60,driver);
+    assert.ok(driver.position.distanceTo(motion.position)<.05);
+    for(let i=53;i<91;i++) motion.step(1/60,driver);
+    phone.update(motion);
+    const contact=phone.phone.position.clone(), gap=phone.jaws[1].position.x;
+    for(let i=91;i<130;i++) motion.step(1/60,driver);
+    phone.update(null);
+    assert.equal(clicks,1);
+    assert.ok(phone.phone.position.distanceTo(contact)<.00001);
+    assert.ok(phone.jaws[1].position.x<gap);
+    driver.detach();
+    detachCabin(car);
+  }
+});
+
 test('default widths respect narrow sections, measured widths and single-lane one-ways',()=>{
   const hill={d:1,t:'primary',w:9,n:'Sans Souci Road'};
   assert.equal(islandWidth(hill),5.55);

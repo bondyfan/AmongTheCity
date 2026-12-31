@@ -24,12 +24,50 @@ class Element {
   remove(){}
   find(text){return this.textContent===text?this:this.children.map(e=>e.find(text)).find(Boolean);}
 }
-const canvas={beginPath(){},lineTo(){},closePath(){},arc(){},fill(){},stroke(){},save(){},restore(){},strokeText(){},fillText(){}};
+const canvas={beginPath(){},lineTo(){},closePath(){},arc(){},fill(){},stroke(){},save(){},restore(){},translate(){},scale(){},strokeText(){},fillText(){}};
+
+test('street bodies, minimap and world map share the two selected walks even with older city data',t=>{
+  const rows=JSON.parse(readFileSync('public/data/regions/cz/prism.json'))
+    .filter(r=>r[1]==='Praha' || r[1]==='Pardubice');
+  const scene=new THREE.Scene();
+  const street=Object.assign(Object.create(StreetTraders.prototype),{
+    scene,player:{pos:{}},world:{surfaceY:()=>({y:1})},index:new RouteIndex(rows),
+    actors:new Map(),marks:[],allowed:()=>false,
+  });
+  const original=globalThis.document, path=globalThis.Path2D;
+  t.after(()=>{
+    for (const actor of street.actors.values()) street.remove(actor);
+    street.pin?.map.dispose(); street.pin?.dispose();
+    if (original) globalThis.document=original; else delete globalThis.document;
+    if (path) globalThis.Path2D=path; else delete globalThis.Path2D;
+  });
+  globalThis.document={createElement:()=>new Element()};
+  globalThis.Path2D=class {};
+  for (const [code,town,,paths] of rows) {
+    const [x,z]=paths[0][0];
+    const found=new Set();
+    for (const path of paths.slice(0,2)) {
+      street.player.pos={x:path[0][0],z:path[0][1]};
+      street.step(.016);
+      const pins=[];
+      street.mapMarks(pins,x,z,5000,5000);
+      assert.equal(pins.length,2);
+      assert.ok(pins.every(p=>p.kind==='prism' && p.town===town));
+      for (const actor of street.actors.values()) {
+        found.add(actor.route.id);
+        assert.ok(street.marks.some(p=>p.x===actor.x && p.z===actor.z));
+        assert.ok(pins.some(p=>p.x===actor.x && p.z===actor.z));
+      }
+    }
+    assert.deepEqual(found,new Set([code+'-0',code+'-1']));
+  }
+});
+
 test('stream across the two municipalities, confirm the marks, buy, use and clean up',async t=>{
   const keys=new Map(),scene=new THREE.Scene(),player={pos:{x:1657,z:-742},y:1};
   const world={surfaceY:()=>({y:1}),scene};
   const doc={createElement:()=>new Element(),body:new Element(),querySelector:()=>null};
-  const globals={matchMedia:()=>({matches:false}),document:doc,window:new Element(),fetch:async url=>{
+  const globals={Path2D:class {},matchMedia:()=>({matches:false}),document:doc,window:new Element(),fetch:async url=>{
     const data=readFileSync(new URL('../public/'+url,import.meta.url));
     return {ok:true,json:async()=>JSON.parse(data)};
   }};
@@ -53,12 +91,10 @@ test('stream across the two municipalities, confirm the marks, buy, use and clea
     const mark=pose(a.route,street.time);
     assert.deepEqual(a.body.group.position.toArray(),[mark.x,1,mark.z]);
     assert.ok(street.marks.some(m=>m.x===mark.x && m.z===mark.z));
-    let calls=0;
-    const g={...canvas,fillText(){calls++;}};
-    street.drawMap(g,x,z,1000,600,.002,1,'12px sans-serif');
-    assert.equal(calls,0);
-    street.drawMap(g,x,z,1000,600,1,1,'12px sans-serif');
-    assert.ok(calls>0);
+    const pins=[];
+    street.mapMarks(pins,x,z,500,300);
+    assert.ok(pins.some(p=>p.kind==='prism' && p.label==='Dealer · LSD' && p.x===mark.x && p.z===mark.z));
+    assert.ok(pins.length<=2);
     Object.assign(player.pos,{x:a.x+1,z:a.z});
     world.solidAt=()=>true;
     street.step(.02);

@@ -18,8 +18,10 @@ function setup(hospital=HOSPITALS[0],fp=false) {
   p.heading = shot.heading;
   p.pos = {...shot.outside};
   const floor = ()=>205;
-  const world = {ready:()=>true, built:{has:()=>true}, terrain:{ready:()=>true},
+  const world = {viewChunks:3,shellChunks:0,readyFull:()=>true,
+    bootProgress:()=>({built:49,total:49}), terrain:{ready:()=>true},
     city:{chunkIndex:{has:()=>true}}, supportY:floor, walkY:floor, collide:()=>false};
+  shot.load.picture.host = {document:{hidden:false}};
   return {p,world,shot,input};
 }
 
@@ -36,6 +38,7 @@ for (const dt of [.05,1/60,1/144]) test('continuous descent, clear lens, half or
     camera.lookAt(p.pos.x,p.y+1.5,p.pos.z);
     const boom=eye.clone(), normal=camera.quaternion.clone();
     shot.frame(camera);
+    shot.load.present({},false);
     const {door} = HOSPITAL_EXIT;
     const depth=(eye.x-door.x)*nx+(eye.z-door.z)*nz;
     const ahead=(eye.x-p.pos.x)*nx+(eye.z-p.pos.z)*nz;
@@ -65,31 +68,49 @@ for (const dt of [.05,1/60,1/144]) test('continuous descent, clear lens, half or
   assert.fail('follow camera not reached');
 });
 
-test('the cinematic waits for neighbours, ignores hidden time and has a finite fallback',()=>{
+test('a late tile, ground rebuild or unfinished GPU submission keeps the whole descent covered',async()=>{
   const {p,world,shot}=setup();
-  world.built.has = k=>k!=='21,2';
-  for(let i=0;i<60;i++) assert.ok(shot.step(.05,world));
+  const {load} = shot;
+  const tile={tx:0,tz:0,state:1};
+  world.city={tile:4800,manifestTiles:[tile]};
+  for(let i=0;i<240;i++) assert.ok(shot.step(.05,world));
   assert.ok(shot.waiting && p.walkT===0);
-  world.built.has=()=>true;
+  tile.state=2;
+  tile.loading=Promise.resolve();
+  world.city.tilesNear=()=>[tile];
+  assert.ok(shot.step(.05,world) && shot.waiting);
+  tile.loading=null;
+  world.ground={_pending:new Set(['0,0'])};
+  assert.ok(shot.step(.05,world) && shot.waiting);
+  world.ground._pending.clear();
+  world.readyFull=()=>false;
+  assert.ok(shot.step(.05,world) && shot.waiting);
+  world.readyFull=()=>true;
   for(let i=0;i<250;i++) assert.ok(shot.step(.05,world,false));
   assert.ok(shot.waiting && p.walkT===0);
   assert.ok(shot.step(.05,world) && !shot.waiting);
+  const gpu={active:'webgpu',backend:{canvas:{isConnected:true},pending:[Promise.resolve()]}};
+  load.present(gpu,true);
+  world.bootProgress=()=>({built:48,total:49});
+  assert.ok(shot.step(.05,world) && shot.waiting);
+  await Promise.resolve();
+  world.bootProgress=()=>({built:49,total:49});
+  const next=Promise.withResolvers();
+  gpu.backend.pending=[next.promise];
+  for(let i=0;i<30;i++) {
+    assert.ok(shot.step(.05,world));
+    load.present(gpu,true);
+    assert.ok(!load.revealed && load.percent===99 && p.walkT===0);
+    assert.deepEqual(p.pos,HOSPITAL_EXIT.door);
+  }
+  next.resolve();
+  await next.promise;
+  load.present(gpu,true);
+  assert.ok(load.revealed && load.percent===100);
   const position={...p.pos};
   for(let i=0;i<200;i++) assert.ok(shot.step(.05,world,false));
   assert.deepEqual(p.pos,position);
-  p.dispose();
-  const b=setup();
-  b.world.terrain.ready=()=>false;
-  let frames=0;
-  while(b.shot.step(.05,b.world)) assert.ok(++frames<130);
-  assert.deepEqual(b.p.pos,HOSPITAL_EXIT.outside);
-  b.p.dispose();
-});
-
-test('a late outer tile keeps the whole walk and a shorter flight over loaded ground',()=>{
-  const {p,world,shot}=setup();
   const camera = new PerspectiveCamera();
-  world.built.has = k=>k!=='21,2';
   let peak=0,steps=0;
   while(shot.step(.05,world)) {
     assert.ok(++steps<260);
@@ -98,19 +119,41 @@ test('a late outer tile keeps the whole walk and a shorter flight over loaded gr
     shot.frame(camera);
     peak=Math.max(peak,camera.position.y-p.y);
   }
-  assert.ok(peak>72 && peak<85 && p.walkT>8);
+  assert.ok(peak>125 && p.walkT>8);
+  p.dispose();
+});
+
+test('a skip during GPU submission needs its own view and a new injury cancels the return',async()=>{
+  const {p,world,shot}=setup(HOSPITALS[0],true);
+  const gpu={active:'webgpu',backend:{canvas:{isConnected:true},pending:[Promise.resolve()]}};
+  assert.ok(shot.step(.05,world));
+  shot.load.present(gpu,true);
+  await Promise.resolve();
+  shot.skip();
+  assert.ok(shot.step(.05,world));
+  assert.deepEqual(p.pos,HOSPITAL_EXIT.outside);
+  shot.load.present(gpu,true);
+  assert.ok(!shot.load.revealed && shot.firstPerson===1);
+  p.lieDown();
+  assert.equal(shot.step(.05,world),false);
   p.dispose();
 });
 
 test('skip while loading or in orbit uses a safe point and cancels jump',()=>{
   for(const time of [0,2,7.5,9.5]) {
     const {p,world,shot,input}=setup(HOSPITALS[0],true);
-    for(let i=0;i<time*20;i++) assert.ok(shot.step(.05,world));
+    for(let i=0;i<time*20;i++) {
+      assert.ok(shot.step(.05,world));
+      shot.load.present({},false);
+    }
     if (!time) {
       world.terrain.ready=()=>false;
       shot.skip();
-      assert.ok(shot.step(.05,world));
+      for (let i=0;i<240;i++) assert.ok(shot.step(.05,world) && shot.waiting);
       world.terrain.ready=()=>true;
+      assert.ok(shot.step(.05,world) && !shot.load.revealed);
+      assert.deepEqual(p.pos,HOSPITAL_EXIT.outside);
+      shot.load.present({},false);
     } else input.keys.add('Space');
     assert.equal(shot.step(.05,world),false);
     assert.deepEqual(p.pos,HOSPITAL_EXIT.outside);
@@ -130,6 +173,7 @@ test('other hospitals stay at the local point, services and unrelated transfers 
         assert.ok(!shot.parking);
         let frames=0;
         while(shot.step(.05,world)) {
+          shot.load.present({},false);
           assert.ok(++frames<210);
           assert.equal(p.pos.x,h.x);
           assert.equal(p.pos.z,h.z);

@@ -4,8 +4,8 @@ import { CREATOR_CSS } from './creatorstyle.js';
 import { shapeDraft, shapeEditor } from './creator-face.js';
 import { FRANK_BODY } from './face-code.js';
 import { hasPremium, onPremiumChange, premiumStatus } from '../premium/access.js';
-import { offerPremium } from '../premium/offers.js';
-import { allowedChoice, freeIdentities } from '../premium/creator/model.js';
+import { creatorPreview } from './creator-preview.js';
+import { allowedChoice, availableIdentities, freeIdentities } from '../premium/creator/model.js';
 
 const sexName = s => s === 'm' ? 'Muž' : 'Žena';
 const builds = { slim:'Štíhlá', regular:'Střední', broad:'Robustní', full:'Plnější' };
@@ -32,9 +32,10 @@ export function creatorFields(box, initial, stage, changed, controls) {
   const free = freeIdentities(identities);
   const saved = creatorLook(controls.saved);
   const previous = describeLook(saved);
-  let status = premiumStatus();
-  let premium = status.active;
-  const roster = () => premium ? identities : free;
+  let premium = premiumStatus().active;
+  const pricing = new AbortController();
+  const paid = availableIdentities(true,identities);
+  const roster = () => premium ? paid : free;
   let current = describeLook(creatorLook(initial));
   if (!current) throw Error('Postava není k dispozici.');
   const frank = identities.find(a=>a.id===FRANK_BODY && a.sex==='m');
@@ -42,69 +43,63 @@ export function creatorFields(box, initial, stage, changed, controls) {
   const drafts = new Map();
   const {go,back,dice,cancel,finish,compact} = controls;
   const label = go.textContent;
-  let editing, step=0, disposed=false, locked=false, skip=false;
+  let editing, step=0, disposed=false, skip=false, original;
   const draft = () => drafts.get(draftKey());
   const look = () => ({head:current.body.id,body:current.body.id,preset:current.preset,
     face:draft().face.values,proportions:draft().body.values,cut:draft().cut});
   const code = () => encodeLook(look());
   const scroll = box.closest('.fp-scroll,.atc-cr-list');
-  const sections = ['Vybrat postavu','Upravit obličej','Upravit postavu'];
-  const preview = ['Vybrat postavu','Náhled obličeje','Náhled těla'];
+  const sections = ['Vybrat postavu','Obličej','Proporce'];
   const sectionName = el('span');
   const message = el('div','atc-cr-access');
   message.id = compact ? 'fp-creator-access' : 'atc-creator-access';
   message.setAttribute('role','status');
-  const restore = option('','restore',null,() => {
-    const target = fallback();
-    if (!target) return open(0);
-    const next = describeLook(target);
-    drafts.delete(next.preset ?? next.body.id);
-    // A different person needs their own morph bank before editing.
-    if (current.body.id !== next.body.id) step = 0;
-    paint(next,step!==0);
-    scroll.scrollTop=0;
-    go.focus({preventScroll:true});
-  },'atc-cr-restore');
-  go.before(restore);
-  function fallback() {
-    if (previous?.body === current.body) return saved;
-    if (free.includes(current.body)) return encodeLook({body:current.body.id});
-    return saved || (free.length ? encodeLook({body:free[0].id}) : null);
+  const trial = creatorPreview(box,stage,go,back,() => {
+    if (disposed || hasPremium() || !editing || !original) return;
+    const value = code();
+    if (value === original) return;
+    const base = shapeDraft(describeLook(original));
+    const key = step===1 ? 'face' : 'body';
+    draft()[key].values = base[key].values;
+    editing.refresh();
+    changed(code());
+    return value;
+  });
+  async function details(anchor) {
+    try {
+      const {openPricing} = await import('../premium/pricing/open.js');
+      if (disposed || !anchor.isConnected || hasPremium()) return;
+      await openPricing({feature:'creator',source:controls.source,signal:pricing.signal});
+    } catch {
+      if (!disposed) {
+        message.textContent='Ceník se nepodařilo načíst.';
+        message.hidden=false;
+      }
+    }
   }
   function sync() {
-    const value = code();
-    locked = !allowedChoice(value,saved,premium);
-    const target = fallback();
-    restore.hidden = !locked || step !== 2;
-    restore.textContent = !target ? 'Zpět k výběru' : saved === target ? 'Obnovit vzhled'
-      : free.includes(current.body) && !current.preset ? 'Bez úprav' : 'Vybrat zdarma';
-    if (step===2) go.textContent = locked ? 'Uložit s Premium' : label;
-    if (locked && step===2) go.setAttribute('aria-haspopup','dialog');
-    else go.removeAttribute('aria-haspopup');
     box.dataset.premium=String(premium);
-    sectionName.textContent = skip ? 'Potvrdit vzhled' : (premium ? sections : preview)[step];
-    message.hidden=premium;
-    if (premium) return go.removeAttribute('aria-describedby');
-    go.setAttribute('aria-describedby',message.id);
-    const intro = free.length===8 ? '8 předvoleb zdarma.' : 'Načteno '+free.length+' z 8 předvoleb.';
-    const text = step===0
-      ? intro+' Obličej a tělo si můžeš upravit na zkoušku. Vlastní úpravy uložíš s Premium.'
-      : skip ? 'Ponecháš si zvolený vzhled bez dalších úprav.'
-      : locked ? 'Náhled · Vlastní úpravy uložíš s Premium.'
-      : saved === value ? 'Uložený vzhled ti zůstává. Další úpravy uložíš s Premium.'
-      : 'Náhled · Předvolba je zdarma. Úpravy uložíš s Premium.';
-    if (text!==message.textContent) message.textContent=text;
+    sectionName.textContent = skip ? 'Potvrdit vzhled' : sections[step];
+    message.hidden=premium || step!==0;
+    if (message.hidden) {
+      message.textContent='';
+      go.removeAttribute('aria-describedby');
+    } else {
+      go.setAttribute('aria-describedby',message.id);
+      message.textContent=(free.length===8 ? '8 mužů zdarma.' : 'Načteno '+free.length+' z 8 mužů.')+' S Premium si vybereš i ze 4 žen.';
+    }
+    if (!premium && step && !skip) {
+      const offer = option('Premium','premium',null,() => details(offer),'atc-cr-premium');
+      offer.setAttribute('aria-label','O Premium');
+      offer.setAttribute('aria-haspopup','dialog');
+      sectionName.append(offer);
+    }
   }
-  async function submit() {
-    if (disposed || !box.isConnected) return;
-    const value = code(), explicitOffer = locked;
-    if (allowedChoice(value,saved,hasPremium())) return finish(value);
-    // Recheck on click, including when a suspended tab wakes past expiry.
-    if (!explicitOffer) return sync();
-    message.textContent = !status.ready ? 'Premium teď nelze ověřit. Můžeš pokračovat bez úprav.'
-      : 'Můžeš se vrátit k původnímu vzhledu nebo si přečíst o Premium.';
-    message.scrollIntoView({block:'nearest'});
-    if (status.ready) await offerPremium('creator',{source:controls.source,anchor:go});
+  function submit() {
+    const active = hasPremium();
+    if (disposed || !box.isConnected || step!==2) return;
+    const value = code();
+    if (allowedChoice(value,saved,active)) finish(value);
   }
 
   function group(label,cls) {
@@ -121,6 +116,7 @@ export function creatorFields(box, initial, stage, changed, controls) {
   }
   function gallery(items,selected) {
     const grid = group('Postavy','atc-cr-faces');
+    if (items.length <= 8) grid.classList.add('atc-cr-four');
     function add(a) {
       const title = name(a);
       const active = a === selected && !current.preset && (premium || code()===encodeLook({body:a.id}));
@@ -158,7 +154,7 @@ export function creatorFields(box, initial, stage, changed, controls) {
     paint(describeLook(encodeLook({body:a.id,preset:variant})),zoom);
   }
   function random() {
-    if (editing) return editing.random();
+    if (step!==0) return;
     if (roster().length) select(pick(roster()),false);
   }
   function whole() {
@@ -166,6 +162,13 @@ export function creatorFields(box, initial, stage, changed, controls) {
     const title = current.preset === 'frank' ? 'Frank' : name(body);
     const row = line('Pohlaví');
     for (const s of ['m','f']) {
+      if (!premium && s==='f') {
+        const women=option('Žena','sexf',null,()=>details(women),'atc-cr-women');
+        women.setAttribute('aria-haspopup','dialog');
+        women.append(el('span','','Premium'));
+        row.append(women);
+        continue;
+      }
       const first = roster().find(a => a.sex === s);
       if (first) row.append(option(sexName(s),'sex'+s,sex === s,() => s === sex ? paint(current,false) : select(first,false)));
     }
@@ -182,7 +185,8 @@ export function creatorFields(box, initial, stage, changed, controls) {
       stage.thumb(icon,frank.id,'face','frank');
     }
     box.append(detail);
-    gallery(roster().filter(a => a.sex === sex),body);
+    if (premium || sex==='m') gallery(roster().filter(a => a.sex === sex),body);
+    else box.append(el('p','atc-cr-note','Tahle postava ti zůstává i bez Premium.'));
     if (saved) {
       const keep = option('Uložený vzhled','saved',code()===saved,() => {
         drafts.delete(previous.preset ?? previous.body.id);
@@ -212,6 +216,7 @@ export function creatorFields(box, initial, stage, changed, controls) {
     };
   }
   function open(next,withoutEdits=false) {
+    if (step===0 && next!==0) original=code();
     skip=withoutEdits;
     step=next;
     render(step!==0 && !skip);
@@ -229,19 +234,19 @@ export function creatorFields(box, initial, stage, changed, controls) {
     go.disabled=false;
     go.textContent=step===2 ? label : 'Další';
     back.hidden=!step && !cancel;
-    back.onclick=step ? () => open(skip ? 0 : step-1) : cancel;
+    back.onclick=step ? () => trial.proceed(()=>open(skip ? 0 : step-1),false) : cancel;
     dice.hidden=step!==0 || !roster().length;
     controls.onStep?.(step);
     editing=null;
-    if (step===0) whole();
+    if (step===0) { original=null; whole(); }
     else if (skip) go.onclick=submit;
     else {
       const body=step===2;
-      editing=shapeEditor(box,body ? draft().body : draft().face,body,()=>{
-        sync();
+      editing=shapeEditor(box,body ? draft().body : draft().face,body,(_,input)=>{
+        if (!premium) trial.changed(input);
         changed(code());
       });
-      go.onclick=body ? submit : () => open(2);
+      go.onclick=() => trial.proceed(body ? submit : () => open(2),body);
     }
     sync();
     changed(code(),zoom);
@@ -257,10 +262,22 @@ export function creatorFields(box, initial, stage, changed, controls) {
   paint(current,false);
   const unsubscribe = onPremiumChange(next => {
     if (disposed) return;
-    status=next;
-    if (next.active===premium) return sync();
+    if (next.active===premium) return;
     premium=next.active;
-    if (step===0) paint(current,false);
+    trial.clear();
+    if (!premium) {
+      // A paid draft may include a different identity. Never interpret it as
+      // the original just because the user is already on the last page.
+      const target = [original,code(),saved].find(c => allowedChoice(c,saved,false))
+        || (free.length && encodeLook({body:free[0].id}));
+      if (!target) { cancel?.(); return; }
+      drafts.clear();
+      original=target;
+      step=0;
+      skip=false;
+      paint(describeLook(target),false);
+      scroll.scrollTop=0;
+    } else if (step===0) paint(current,false);
     else sync();
   });
   return {
@@ -269,9 +286,10 @@ export function creatorFields(box, initial, stage, changed, controls) {
     random,
     dispose() {
       disposed=true;
+      pricing.abort();
       unsubscribe();
       editing?.dispose?.();
-      restore.remove();
+      trial.dispose();
     },
   };
 }

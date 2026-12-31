@@ -6,7 +6,7 @@ import { rng } from '../seeded.js';
 import { region, regionId } from '../regions.js';
 import { worldT } from '../worldclock.js';
 import { segment, trace } from '../foot-trace.js';
-import { drawMark, MARK_COLOR } from '../mapmarks.js';
+import { drawMark } from '../mapmarks.js';
 import { makePanel } from '../panel.js';
 import { offerPanel } from './choice.js';
 import { Exchange } from './exchange.js';
@@ -17,7 +17,7 @@ import { Vision } from './vision.js';
 function pinMaterial() {
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=96;
-  drawMark(canvas.getContext('2d'),'prism',48,48,36);
+  drawMark(canvas.getContext('2d'),'prism',48,48,34);
   const map=new THREE.CanvasTexture(canvas);
   map.colorSpace=THREE.SRGBColorSpace;
   return new THREE.SpriteMaterial({map,toneMapped:false,depthWrite:false});
@@ -132,29 +132,14 @@ export class StreetTraders {
     }
     if(this.offer && !this.canReach(this.offer,8)) this.panel.close();
   }
-  // World map queries the same schedule beyond the body radius. Skip the
-  // country overview entirely and thin dense city clusters by screen cell.
-  drawMap(g,cx,cz,W,H,k,dpr,font) {
-    if(!this.index || k<.045*dpr) return;
-    const occupied=new Set(), size=15*dpr;
-    const m={}, time=this.time??worldT();
-    g.save();
-    this.index.visit(cx,cz,W/(2*k),H/(2*k),route=>{
-      pose(route,time,m);
-      const x=W/2+(m.x-cx)*k, y=H/2+(m.z-cz)*k;
-      if(x<0 || y<0 || x>W || y>H) return;
-      const tile=Math.floor(x/size)*10000+Math.floor(y/size);
-      if(occupied.has(tile)) return;
-      occupied.add(tile);
-      drawMark(g,m.kind,x,y,7*dpr);
-      if(k<.34*dpr) return;
-      g.font=font; g.textAlign='left'; g.textBaseline='middle';
-      g.strokeStyle='#160c23'; g.lineWidth=3*dpr;
-      g.strokeText('Dealer · LSD',x+11*dpr,y);
-      g.fillStyle=MARK_COLOR.prism;
-      g.fillText('Dealer · LSD',x+11*dpr,y);
+  // Beyond the body radius the map still follows the exact same schedule.
+  // Keep the map's snapshot separate from the live minimap and actor poses.
+  mapMarks(out,cx,cz,w,h) {
+    const time=this.time??worldT();
+    this.index?.visit(cx,cz,w,h,route=>{
+      const mark=pose(route,time,route.mapMark??={label:'Dealer · LSD',town:route.name});
+      if (Math.abs(mark.x-cx)<=w && Math.abs(mark.z-cz)<=h) out.push(mark);
     });
-    g.restore();
   }
   talk() {
     if(!this.canReach(this.near,3.3)) return false;

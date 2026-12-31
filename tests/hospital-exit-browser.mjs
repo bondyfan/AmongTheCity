@@ -17,7 +17,8 @@ let browser, server, page;
 const errors = [];
 const report = { route, errors };
 const wait = (fn,arg=null,timeout=30000) => page.waitForFunction(fn,arg,{timeout});
-const button = name => page.getByRole('button',{name,exact:true});
+const slow = process.env.SLOW_HOSPITAL;
+let heldGrid;
 const shot = async name => {
   await page.evaluate(()=>checkGPU());
   if (dir) await page.screenshot({path:join(dir,name+'.jpg'),quality:92,timeout:12000});
@@ -32,7 +33,7 @@ try {
   page = await browser.newPage({serviceWorkers:'block',viewport:{width:1280,height:720}});
   page.on('pageerror', e => { errors.push(e.message); console.error(e.stack?.slice(0,320)); });
   page.on('console', m => {
-    if (/^WebGPU:|GPUValidation|shader error|Chyba při načítání/.test(m.text())) console.error(m.text().slice(0,200));
+    if (/^WebGPU:|GPUValidation|shader error|Chyba při načítání|\[vitals\]/.test(m.text())) console.error(m.text().slice(0,200));
   });
   await page.routeWebSocket('**/*',ws=>ws.close());
   await page.route('**/*',r=>{
@@ -40,6 +41,7 @@ try {
     if (u.startsWith(url+'account/')) return r.fulfill({json:{}});
     if (u.includes('/dubina-v1/')) return r.fulfill({json:{top:[],best:null}});
     if (!u.startsWith(url) || r.request().method()!=='GET' || /\/(api|local-assets|assets\/loading)\//.test(u)) return r.abort();
+    if (slow && u.endsWith('/terrain/0_0.atg')) { heldGrid = r; return; }
     return r.continue();
   });
   await page.addInitScript(()=>{
@@ -47,24 +49,29 @@ try {
     localStorage.setItem('atc-settings',JSON.stringify({preset:'medium',graphicsApi:'webgpu',mouseLook:false,
       resScale:1,volume:0,season:'summer',weather:'clear',v:2}));
     localStorage.setItem('atc-look-free','1-m06-m06');
+    const live={name:'Local',choice:{mode:'single',freeroam:true,realistic:true,start:null}};
+    sessionStorage.setItem('atc-region-arrival',JSON.stringify({v:1,t:Date.now(),to:'cz',from:'cz',
+      pose:{x:-8400,z:500,heading:0},carry:{devPlace:'Pardubicko',live}}));
     window.checkGPU = () => {
       const canvas = document.getElementById('atc-webgpu');
       if (__atc.graphicsApi!=='webgpu' || !canvas?.clientWidth || !canvas.height ||
           !canvas.getContext('webgpu')?.getConfiguration()?.device) throw Error('No active WebGPU surface');
     };
   });
-  await page.goto(url,{waitUntil:'domcontentloaded'});
-  await button('Město a pravidla').click({timeout:90000});
-  await page.locator('.atc-cities input').check();
-  await button('Pardubice').click();
+  await page.goto(url+'?devmode',{waitUntil:'domcontentloaded'});
   await wait(()=>{
     if (document.getElementById('enter-label')?.textContent.startsWith('Chyba') ||
         document.getElementById('atc-api-info')?.textContent.includes('Pokračuje')) throw Error('WebGPU boot failed');
-    return window.__atc?.graphicsApi==='webgpu' && document.querySelector('.welcome-film');
+    return window.__atc?.graphicsApi==='webgpu' && __atc.game.mode==='play' &&
+      __atc.police && !document.getElementById('enter-overlay');
   },null,180000);
   await page.evaluate(()=>checkGPU());
-  await page.keyboard.press('Escape');
-  await wait(()=>!document.querySelector('.welcome-film') && __atc.career.welcomeReady() && __atc.police);
+  // Let the first street frames finish before timing a fall on a cold GPU.
+  await wait(()=>{
+    checkGPU();
+    window.startFrames=(window.startFrames ?? 0)+1;
+    return startFrames>=35;
+  });
   report.start = await page.evaluate(async route=>{
     checkGPU();
     const clock = await import('/js/worldclock.js');
@@ -103,7 +110,7 @@ try {
   },route);
   console.log('Start',report.start);
   assert.equal(report.start.net,false);
-  assert.ok(report.start.door>100 && !report.start.phase);
+  assert.ok(report.start.door>10000 && !report.start.phase);
   assert.ok(await page.evaluate(()=>{
     __atc.vitals.damage(5,'test');
     return !__atc.vitals.down() && !__atc.player.ragdoll;
@@ -128,7 +135,7 @@ try {
       __atc.vitals.damage(400,'havárie');
       return __atc.vitals.down() && __atc.player.ragdoll?.fatal;
     }));
-    await wait(()=>downFrames.some(f=>f.phase==='lie' || f.head<.5),null,6500);
+    await wait(()=>downFrames.some(f=>f.phase==='lie' || f.head<.5),null,15000);
     if (cdp && !process.env.FROM_CAR) await page.keyboard.up('w');
     await page.waitForTimeout(800);
     await shot('00-sejmut'+(report.down?'-fp':''));
@@ -151,7 +158,33 @@ try {
     });
   }
   await fall(cdp);
-  await wait(()=>document.querySelector('.hospital-return.arriving') && readPose().door>1);
+  if (slow) {
+    await page.waitForTimeout(7000);
+    assert.ok(heldGrid);
+    assert.ok(await page.evaluate(()=>{
+      checkGPU();
+      const cover=document.querySelector('.hospital-return:not(.arriving) .destination');
+      const map=cover?.querySelector('.load-map');
+      return map?.naturalWidth && map.src.endsWith('/cesko.svg') && getComputedStyle(cover).opacity==='1'
+        && cover.innerText.includes('Pardubická nemocnice') && !cover.querySelector('video')
+        && !__atc.world.terrain.ready(__atc.player.pos.x,__atc.player.pos.z);
+    }));
+    await shot('00-cesko');
+    await heldGrid.continue();
+  }
+  await wait(()=>document.querySelector('.hospital-return.arriving'),null,90000);
+  report.reveal = await page.evaluate(()=>{
+    checkGPU();
+    const {world,player} = __atc;
+    return { full:world.readyFull(player.pos,true), ...world.bootProgress(player.pos),
+      loadingMs:Math.round(performance.now()-walkFrames[0].ms),
+      label:document.querySelector('.hospital-return .menu-status')?.textContent,
+      height:readPose().altitude };
+  });
+  console.log('Reveal',report.reveal);
+  assert.ok(report.reveal.full && report.reveal.built===report.reveal.total && report.reveal.height>100);
+  assert.match(report.reveal.label,/100 %/);
+  await wait(()=>readPose().door>1);
   await shot('01-mesto');
   await wait(()=>walkFrames.some(p=>p.altitude>8 && p.range<.05));
   await shot('02-shora');
@@ -216,11 +249,17 @@ try {
   console.log('WebGPU hospital exit OK');
 } catch (error) {
   if (page) {
-    report.debug = await page.evaluate(()=>{
+    report.debug = await page.evaluate(async()=>{
       checkGPU();
       const pos=__atc.player?.pos;
       const w=__atc.world;
-      return {pos,first:window.walkFrames?.[0],last:window.walkFrames?.at(-1),count:window.walkFrames?.length,
+      const {roadProgress}=await import('/js/road-demand.js');
+      return {pos,fallen:window.downFrames?.length,phase:window.downFrames?.at(-1)?.phase,now:performance.now(),
+        first:window.walkFrames?.[0],last:window.walkFrames?.at(-1),count:window.walkFrames?.length,
+        full:w.readyFull(pos,true),roads:roadProgress(w),terrain:w.terrain.ready(pos.x,pos.z),
+        pending:[w.terrain,w.ground,w.canopy].map(r=>[...r._pending]),
+        photos:w.mats.ortho?.pendingInView(pos,w.viewChunks+w.shellChunks),stale:w._stale.size,
+        label:document.querySelector('.hospital-return .menu-status')?.textContent,
         ready:w?.ready(pos),built:w?.bootProgress(pos),cover:document.querySelector('.hospital-return')?.className,
         maxHeight:Math.max(...(window.walkFrames||[]).map(f=>f.altitude))};
     }).catch(()=>null);

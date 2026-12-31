@@ -9,6 +9,7 @@ if (!dir || !ATC_HEAVY_SLOT) throw Error('Run via atc-heavy with CAPTURE_DIR');
 const { chromium } = await import(PLAYWRIGHT_MODULE || 'playwright-core');
 const touch = scenario === 'mobile';
 const hg = ['hg','morph','frank'].includes(scenario);
+const custom = ['morph','frank','selection'].includes(scenario);
 const newGuest = scenario === 'guest' || hg;
 const old = {v:3,...(scenario!=='roster' && {freeCharacter:{name:'Jiří Vlk'}}),money:77777,played:5200,savedAt:10,pos:{x:-95668,z:-6192,h:1},look:'1-f01-f01'};
 const welcome = {...old,...(scenario!=='roster' && {freeCharacter:{name:'Eva Nová'}}),money:5432,played:1871,pos:{x:50,z:-132,h:.6},look:'1-m01-m01',
@@ -111,8 +112,8 @@ async function roster() {
   assert.deepEqual(await saves(),named);
   await click('Nová postava');
   await enterName();
-  await click('Žena');
-  await click('Gwen');
+  await click('Muž');
+  await click('Ben');
   await click('Další');
   await page.locator('[data-face="13"]').waitFor({timeout:60000});
   await click('Další');
@@ -130,7 +131,7 @@ async function roster() {
   assert.equal(data.accountName,null);
   assert.equal(data.save.freeCharacter.name,'Řehoř Čáp');
   assert.equal(data.save.money,2500);
-  assert.equal(data.save.look,'1-hg_gwen-hg_gwen');
+  assert.equal(data.save.look,'1-hg_ben-hg_ben');
   assert.equal(data.save.welcome.phase,'explore');
   assert.ok(Math.hypot(data.save.pos.x-25,data.save.pos.z+122)<6);
   log('named legacy characters, cancelled draft, third character and handover',data.save.freeCharacter);
@@ -140,7 +141,7 @@ async function roster() {
   await page.locator('.atc-welcome:enabled').waitFor({timeout:90000});
   await open();
   assert.equal(await page.locator('.fp-profile').count(),3);
-  for (const [label,body] of [['Jiří Vlk','f01'],['Eva Nová','m01'],['Řehoř Čáp','hg_gwen']]) {
+  for (const [label,body] of [['Jiří Vlk','f01'],['Eva Nová','m01'],['Řehoř Čáp','hg_ben']]) {
     await click(label);
     await page.waitForFunction(id=>document.querySelector('.fp-stage canvas')?.dataset.body===id,body);
     await active('.fp-stage canvas');
@@ -190,6 +191,10 @@ try {
     const path = new URL(url).pathname;
     if (path==='/health') return r.fulfill({json:{ready:false},headers:{'Access-Control-Allow-Origin':'*'}});
     if (!url.startsWith(base)) return r.abort();
+    if (custom && path==='/account/premium/status') {
+      const {uid}=r.request().postDataJSON();
+      return r.fulfill({json:{uid,active:true,mode:'test',plan:'monthly',serverTime:Date.now(),expiresAt:Date.now()+300000}});
+    }
     if (path.startsWith('/account/')) {
       report.requests.push(path);
       return r.fulfill({json:path==='/account/profile' ? profile : {}});
@@ -222,6 +227,13 @@ try {
   assert.equal(await page.locator('#atc-welcome-info').textContent(),
     hasSave ? '' : 'Vyber si postavu · Start v Pardubicích');
   const before = await saves();
+  // Keep the isolated save store while exercising paid customization through
+  // the same test status endpoint as the editor's other browser checks.
+  if (custom) await page.evaluate(async uid=>{
+    const access=await import('/js/premium/access.js');
+    await access.bindPremiumAccount(uid,true);
+    if (!access.hasPremium()) throw Error('Premium fixture unavailable');
+  },profile.uid || 'p'+'1'.repeat(32));
   if (scenario==='profile') {
     await page.evaluate(async()=>{
       const {chooseCity} = await import('/js/freecities.js');
@@ -258,13 +270,14 @@ try {
     }
     if (hg) {
       const frank = scenario==='frank';
-      await click(frank ? 'Muž' : 'Žena');
-      await click(frank ? 'Frank' : 'Gwen');
-      await page.waitForFunction(frank=>{
+      const body=frank ? 'hg_owen' : custom ? 'hg_gwen' : 'hg_ben';
+      await click(body==='hg_gwen' ? 'Žena' : 'Muž');
+      await click(frank ? 'Frank' : custom ? 'Gwen' : 'Ben');
+      await page.waitForFunction(({frank,body})=>{
         const c = document.querySelector('.fp-stage canvas');
-        return c?.dataset.body===(frank ? 'hg_owen' : 'hg_gwen') && c.dataset.detail==='0' && c.dataset.surface==='true'
+        return c?.dataset.body===body && c.dataset.detail==='0' && c.dataset.surface==='true'
           && (!frank || (c.dataset.preset==='frank' && c.dataset.shaped==='true'));
-      },frank);
+      },{frank,body});
       await active('.fp-stage canvas');
       await shot('hg-editor');
     } else if (scenario==='guest') {
@@ -479,8 +492,8 @@ try {
           const result=await page.evaluate(()=>window.playerDraw);
           log('HG body and face applied to WebGPU player mesh',result);
           assert.ok(result.head>.003 && result.torso>.012);
-        } else assert.equal(state.look,'1-hg_gwen-hg_gwen');
-        assert.equal(await page.evaluate(()=>__atc.player._cit?.avatar?.id),scenario==='frank'?'hg_owen':'hg_gwen');
+        } else assert.equal(state.look,'1-hg_ben-hg_ben');
+        assert.equal(await page.evaluate(()=>__atc.player._cit?.avatar?.id),scenario==='frank'?'hg_owen':custom?'hg_gwen':'hg_ben');
         log('HG selection matches spawned model',state.look);
       } else {
         assert.equal(state.look,'1-'+randomBody+'-'+randomBody);

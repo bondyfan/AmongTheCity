@@ -17,7 +17,9 @@ export function mountPlans(parent, fromMenu, signal) {
   let requested = false;
   function paint(status) {
     pay.hidden = billingMode(status) === 'active';
-    note.textContent = pay.hidden ? 'Premium je aktivní.'
+    prices.hidden = pay.hidden && status.plan === 'admin';
+    note.textContent = prices.hidden ? 'Premium máš jako administrátor zdarma.'
+      : pay.hidden ? 'Premium je aktivní.'
       : requested ? 'Platby připravujeme. Premium bude brzy dostupné.' : '';
   }
   pay.addEventListener('click', () => {

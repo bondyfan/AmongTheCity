@@ -894,6 +894,10 @@ export class Navigation {
   get routeCum() { return this._cum; }
   get routeS() { return this._s; }
   get routeI() { return this._i; }
+  get planning() {
+    return !!this.destination && (!!this._tiles?.pending ||
+      (!!this._coarseP && !this.coarse && !this._coarseFailed));
+  }
 
   setDestination(x, z) {
     this._ensureGraph();

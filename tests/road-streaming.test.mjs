@@ -127,6 +127,8 @@ test('the real ortho cache distinguishes a placeholder, decode, upload and an un
   const hold=ortho.holdTiles(new Map([['0,0',{cx:0,cz:0}],['4,0',{cx:4,cz:0}]]),[eye]);
   assert.equal(ortho.tierOf(0,0),2400);
   assert.equal(hold.status().pending.length,2);
+  assert.ok(ortho.pendingInView(eye,4));
+  assert.ok(!ortho.pendingInView({x:-3000,z:1000},4));
   const {mat}=ortho.plan(0,0);
   assert.equal(mat.map,requests[0].tex);
   let done;
@@ -137,7 +139,9 @@ test('the real ortho cache distinguishes a placeholder, decode, upload and an un
   done();
   await Promise.resolve();
   assert.equal(hold.status().pending.length,1);
+  assert.ok(ortho.pendingInView(eye,4));
   ortho.pump();
+  assert.ok(!ortho.pendingInView(eye,4));
   assert.equal(mat.map,requests[1].tex);
   assert.deepEqual(hold.status(),{total:2,pending:[],failed:['1,0@2400']});
   hold.release();

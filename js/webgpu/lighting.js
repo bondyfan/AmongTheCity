@@ -96,7 +96,7 @@ export function nearby(data, pools, eye, tails=[], fires, darkness=pools?._on ??
   for (const tail of tails) {
     if (!night && !tail.beacon && !tail.fire) continue;
     const {x,y,z}=tail;
-    lights.push({d:x*x+y*y+z*z,x,y,z,tail,fire:tail.fire});
+    lights.push({d:x*x+y*y+z*z,x,y,z,tail,fire:tail.fire,beam:tail.trainBeam});
   }
   // A flashing light cannot fall back to the static lamp grid. Reserve
   // its slot even when the patrol is parked beside a dense row of shops.
@@ -134,7 +134,10 @@ export function nearby(data, pools, eye, tails=[], fires, darkness=pools?._on ??
     }
     const level=beam && i>=pools.manualFrom && i<pools.manualEnd ? 1 : pools._on;
     const gain=level*(beam || rear ? attenuation(lights[k].rank,limit) : attenuation(lights[k].d,115*115));
-    if (rear) {
+    if (rear?.trainBeam) {
+      data.set([x,y,z,1600,1.52*gain,1.43*gain,1.24*gain,0,rear.dx,rear.dy,rear.dz,8.2],start);
+      mark(data,k,x,z,40);
+    } else if (rear) {
       const power=gain*((rear.lit===false ? 0 : .16)+.42*rear.brake);
       data.set([x,y,z,13,power,power*.009,power*.003,2,rear.dx,0,rear.dz,-1],start);
       mark(data,k,x,z,3.7);

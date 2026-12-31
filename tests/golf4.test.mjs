@@ -8,10 +8,90 @@ import { engineKind } from '../js/enginekinds.js';
 register(new URL('./three-alias.mjs', import.meta.url));
 
 const THREE=await import('three');
-const { attachCabin, detachCabin, eyeAnchor, kindOf, Vehicles, driveStep }=await import('../js/vehicles.js');
+const { attachCabin, detachCabin, cabinSpec, eyeAnchor, kindOf, Vehicles, driveStep }=await import('../js/vehicles.js');
 const { seat }=await import('../js/driver-optics.js');
 const { pineSwing }=await import('../js/cabin-mirror.js');
 const { spawnKinds }=await import('../js/spawn-space.js');
+const { makeInstruments }=await import('../js/instruments.js');
+const { buildDashboard }=await import('../js/dashboard.js');
+const { fitPhone }=await import('../js/phone-holder.js');
+const { ratchetSamples }=await import('../js/driver-pose/phone-ratchet.js');
+
+test('the phone faces the driver and clears the wheel and radio on both sides',()=>{
+  for(const kind of ['golf4','fabia','miniHatch','short4x4']) {
+    const s=cabinSpec(kind), side=kind==='golf4'||kind==='fabia' ? -1 : 1;
+    const eye=new THREE.Vector3(side*s.seatX,s.eyeY,s.seatZ);
+    const dash=buildDashboard(s,2,eye.x);
+    const fascia=new THREE.Mesh(dash.fascia), wheel=new THREE.Mesh(dash.steering);
+    wheel.position.set(eye.x,s.wheelY,s.wheelZ);
+    wheel.rotation.x=-s.rake;
+    wheel.updateMatrixWorld();
+    const {position,uv}=dash.instruments.attributes;
+    const root=new THREE.Group(), mount=fitPhone(root,dash.phone);
+    mount.update(null,true);
+    root.updateMatrixWorld(true);
+    const screen=dash.phone.display.attributes;
+    assert.ok(uv.getX(5)<screen.uv.getX(0),'radio and map use different atlas regions');
+    const at=i=>i<8 ? new THREE.Vector3().fromBufferAttribute(position,i)
+      : new THREE.Vector3().fromBufferAttribute(screen.position,i-8).applyMatrix4(mount.phone.matrixWorld);
+    const centre=at(8).lerp(at(11),.5);
+    const normal=at(9).sub(at(8)).cross(at(10).sub(at(8))).normalize();
+    assert.ok(normal.dot(eye.clone().sub(centre).normalize())>.96,kind);
+    assert.ok(at(8).distanceTo(at(10))/at(8).distanceTo(at(9))>2);
+    const ray=new THREE.Raycaster();
+    for(const i of [4,8]) for(const u of [.06,.5,.94]) for(const v of [.06,.5,.94]) {
+      const target=at(i).lerp(at(i+1),u).lerp(at(i+2).lerp(at(i+3),u),v);
+      ray.far=target.distanceTo(eye)-.0001;
+      ray.set(eye,target.sub(eye).normalize());
+      assert.equal(ray.intersectObjects([fascia,wheel,root]).length,0,[kind,i,u,v].join(' '));
+    }
+  }
+});
+
+test('the fast ratchet ends with a heavier latch and a quiet tail',()=>{
+  const rate=48000, samples=ratchetSamples(rate);
+  const peak=(lo,hi)=>Math.max(...samples.slice(lo*rate,hi*rate).map(Math.abs));
+  assert.ok(peak(0,1)<1 && peak(.34,1)<.001);
+  assert.ok(peak(.26,.30)>peak(0,.25));
+  for(const start of [0,.036,.067,.094,.118,.140,.161,.182,.205,.231])
+    assert.ok(peak(start,start+.003)>.1);
+});
+
+test('a turn stays on the live phone map while the Golf radio follows its station',t=>{
+  const labels=[], images=[];
+  const context=document.createElement('canvas').getContext('2d');
+  const g=new Proxy(context,{get:(obj,key)=>key==='fillText' ? (label,x)=>labels.push([label,x]) :
+    key==='drawImage' ? image=>images.push(image) : obj[key]});
+  const create=document.createElement;
+  t.mock.method(document,'createElement',()=>({...create('canvas'),getContext:()=>g}));
+  const car={kind:'golf4',speed:0,ignition:'running'};
+  const radio={station:{name:'Evropa 2'},volume:60};
+  let chart;
+  const radar={waypoint:{},nav:{nextTurn:{dir:'left',dist:86}},
+    drawDashboard(target,vehicle){assert.equal(vehicle,car); chart=target; return true;}};
+  const panel=makeInstruments(new THREE.BufferGeometry(),car);
+  t.after(()=>panel.dispose());
+  const draw=(receiver=radio)=>{
+    labels.length=images.length=0;
+    panel.update(.12,null,radar,'Třída Míru',.5,0,receiver);
+    assert.ok(chart.height===2*chart.width && images.includes(chart));
+  };
+  draw();
+  assert.ok(labels.some(([label,x])=>label==='Evropa 2' && x>512));
+  assert.ok(labels.some(([label])=>label==='60%'));
+  assert.ok(labels.some(([label,x])=>label==='86 m' && x<110));
+  assert.ok(!labels.some(([label])=>/↰|↱/.test(label)));
+  radar.waypoint=null;
+  radio.station.name='Fajn rádio';
+  draw();
+  assert.ok(labels.some(([label])=>label==='Fajn rádio'));
+  assert.ok(!labels.some(([label])=>label==='86 m'));
+  car.ignition='off';
+  draw();
+  assert.ok(labels.some(([label])=>label==='Fajn rádio'));
+  draw(null);
+  assert.ok(!labels.some(([label])=>label==='Fajn rádio'));
+});
 
 test('Golf can be selected, accelerated, steered and braked on its own chassis',()=>{
   assert.ok(spawnKinds.includes('golf4'));

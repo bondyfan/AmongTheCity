@@ -85,7 +85,7 @@ function content(dialog, feature, source, fromMenu, close, signal) {
   body.setAttribute('role', 'region');
   body.setAttribute('aria-label', 'Výhody a cena');
   const copy = el('section', 'premium-copy');
-  const free = el('p', '', 'Celá mapa, osm postav na výběr, hlavní příběh, MHD a veřejný multiplayer. Stejná grafika a fyzika pro všechny, bez výhod v závodech.');
+  const free = el('p', '', 'Celá mapa, osm mužských postav, hlavní příběh, MHD a veřejný multiplayer. Stejná grafika a fyzika pro všechny, bez výhod v závodech.');
   free.id = 'atc-premium-free';
   copy.append(el('h3', '', 'Co zůstává zdarma'), free, el('h3', '', 'Předplatné Premium'));
   body.append(showcase(feature, source), copy);

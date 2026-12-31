@@ -67,7 +67,8 @@
   #car-damage { right: 157px; }
   #car-damage svg { height: 75px; }
 }
-@media (max-width: 530px) {
+/* At the desktop HUD's minimum zoom, 265px gives the legend 530px of layout space. */
+@media (max-width: 265px) {
   #car-damage .cd-details { bottom: 146px; right: -138px; }
 }
 .mobile #car-damage {
@@ -85,6 +86,10 @@
     left: calc(var(--edge-l) + var(--stick) + 56px);
     bottom: calc(var(--edge-b) + 54px);
   }
+}
+@media (orientation: landscape) and (max-width: 640px) {
+  /* The damage display leaves room for a two-line ignition prompt. */
+  .mobile #hud:has(> #car-damage:not(.hidden)) #speedo { bottom: calc(var(--edge-b) + 64px); }
 }
 @media (orientation: portrait) {
   .mobile #car-damage {

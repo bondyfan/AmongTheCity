@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { makeDriverView, chaseRig } from '../js/driving-view.js';
+import { classicCabin } from '../js/classic-gauges.js';
 register(new URL('./three-alias.mjs', import.meta.url));
 
 const { cabinSpec, eyeAnchor, seatAnchor, cabinGlass, CAR_KINDS, kindOf } = await import('../js/vehicles.js');
@@ -41,7 +42,8 @@ test('eyes follow each rider and the gauges clear the wheel', () => {
     const dash = buildDashboard(s, 1, wx);
     const attr = dash.instruments.attributes;
     const ev = kind === 'tesla' || kind === 'roadster';
-    assert.equal(attr.position.count, ev ? 4 : 8);
+    assert.equal(attr.position.count, ev ? 4 : 8, kind);
+    assert.equal(!!dash.phone,classicCabin(kind),kind);
     if (!ev) {
       // The top of the tilted rim is the point closest to the dash.
       const farEdge = s.wheelZ - s.wheelR * Math.sin(s.rake) - .025;

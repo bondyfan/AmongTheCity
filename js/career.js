@@ -78,6 +78,7 @@ import { retry } from './story-retry.js';
 import { HALL } from './anti-strike/hall-site.js';
 import { region, regionId, regionKey, arrival } from './regions.js';
 import { airportMarks } from './airport-marks.js';
+import { mapPlaces, nearbyPlaces } from './worldmap/places.js';
 import { MARKS as clubMarks } from './clubs/plan.js';
 import { hotelMark } from './brezuvky/site.js';
 import { PARTS, partOf } from './campaignparts.js';
@@ -654,6 +655,7 @@ function apply() {
   else if (!store.writable()) tellUnsaved();
   if (h.minimap) h.minimap.markers = marks;
   if (h.worldMap) h.worldMap.markers = marks;
+  if (h.minimap) void mapPlaces();
   const city = h.world?.city;
   const takePumps = (pois) => { for (const p of pois ?? []) if (p.t === 'fuel' && p.p) pumps.push({ x: p.p[0], z: p.p[1], shop: !!p.shop }); };
   takePumps(city?.pois);
@@ -1222,8 +1224,10 @@ function rebuildMarks(x, z) {
   scanClothingSigns(h,x,z);
   for (const p of clothingPlaces()) if (Math.abs(p.x-x)<800 && Math.abs(p.z-z)<800) marks.push(p);
   for (const p of showPlaces().places) if (Math.abs(p.x-x)<800 && Math.abs(p.z-z)<800) marks.push(p);
-  for (const p of pumps) if (Math.abs(p.x - x) < 6000 && Math.abs(p.z - z) < 6000)
-    marks.push({ x: p.x, z: p.z, kind: 'fuel', rim: false, label: p.shop ? 'Prodejna · popruhy' : undefined });
+  if (!nearbyPlaces(marks,x,z,800,800)) {
+    for (const p of pumps) if (Math.abs(p.x - x) < 6000 && Math.abs(p.z - z) < 6000)
+      marks.push({ x: p.x, z: p.z, kind: 'fuel', rim: false, label: p.shop ? 'Prodejna · popruhy' : undefined });
+  }
   // the airports the flight leaves from (js/airport-marks.js)
   for (const m of airportMarks()) marks.push(m);
   if (region().id === 'cz') marks.push(...clubMarks,hotelMark,{...HALL.door,kind:'arena',label:HALL.label});

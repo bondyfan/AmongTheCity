@@ -10,6 +10,7 @@ import {seatX} from '../js/seating.js';
 register(new URL('./three-alias.mjs',import.meta.url));
 const T=await import('three');
 const {DriverActions}=await import('../js/driver-pose/actions.js');
+const {PhonePlacement}=await import('../js/driver-pose/phone.js');
 const {DriverRig}=await import('../js/driver-pose/rig.js');
 const {Hands}=await import('../js/handguns.js');
 const {FirstPerson}=await import('../js/first-person/view.js');
@@ -46,6 +47,51 @@ function setup(t,kind='octavia',slot=1) {
   t.after(()=>{ driver.detach();detachCabin(car);cit.dispose();foot.hands.dispose();fleet.remove(car) });
   return {scene,car,camera,player,foot,input,driver,eye,seat,cit,step};
 }
+
+test('one pocket reach, placement, ratchet and return across a camera cut',t=>{
+  const {car,driver,eye,step,player,camera,scene}=setup(t,'golf4',0);
+  const view=new FirstPerson();
+  let clicks=0;
+  const motion=driver.phone=new PhonePlacement(eye,driver.spec,()=>{ clicks++; });
+  let last=0;
+  for(let i=0;i<135;i++) {
+    if(i===46) detachCabin(car);
+    const {phone,panel}=attachCabin(car).userData;
+    step(1);
+    phone.update(driver.phone);
+    view.step(dt,scene,camera,player,car,eye,false);
+    assert.equal(phone.phone.children[0].material,panel.mesh.material);
+    const hand=view.rig.arms[1].hand;
+    if(i===23) assert.ok(!phone.phone.visible && hand.position.y<eye.y-.41);
+    if(i===31) assert.ok(phone.phone.visible && !phone.phone.children[0].visible);
+    if(i>=40 && i<76) {
+      assert.ok(phone.phone.visible && phone.phone.children[0].visible && !clicks);
+      assert.ok(hand.position.distanceTo(phone.phone.position)<.05);
+      assert.ok(hand.morphTargetInfluences[6]>.99);
+    }
+    if(motion.closure>0) {
+      assert.ok(motion.position.distanceTo(motion.docked)<.00001);
+      assert.equal(clicks,1);
+    }
+    assert.ok(motion.closure>=last);
+    last=motion.closure;
+  }
+  assert.equal(last,1);
+  assert.equal(driver.phone,null);
+  assert.equal(driver.weight,0);
+  assert.equal(view.rig.arms[1].hand.morphTargetInfluences[6],0);
+  assert.equal(clicks,1);
+});
+
+test('handbrake takes priority over phone placement without a delayed sound',t=>{
+  const {car,driver,eye,step}=setup(t,'fabia',0);
+  driver.phone=new PhonePlacement(eye,driver.spec,()=>assert.fail('cancelled latch'));
+  step(33);
+  car._hbPrev=true;
+  step(120);
+  assert.equal(driver.phone,null);
+  assert.equal(driver.brake,2);
+});
 
 test('the actual rear lock moves the lever after contact, including a tap, while the pedal leaves both hands on the rim',t=>{
   const {car,driver,step}=setup(t,'fabia',0);

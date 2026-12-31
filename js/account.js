@@ -1,7 +1,8 @@
 import { SERVER_URL } from '../server-config.js';
 import { setAccountDevMode } from './devaccess.js';
+import { fetchAccount } from './account-profile.js';
 import { accountSaves, useSaves } from './account-saves.js';
-import { bindPremiumAccount, invalidatePremiumAccount, refreshPremium } from './premium/access.js';
+import { bindProfilePremium, bindPremiumAccount, invalidatePremiumAccount, refreshPremium } from './premium/access.js';
 
 const listeners = new Set();
 const marker = 'atc-account-change';
@@ -23,7 +24,7 @@ function apply(data) {
     useSaves(saves);
   }
   profile = user;
-  void bindPremiumAccount(user?.uid, user?.premiumBilling === 'test');
+  void bindProfilePremium(user);
   lastCheck = Date.now();
   setAccountDevMode(user?.devModeMs);
   clearTimeout(refreshTimer);
@@ -45,7 +46,10 @@ export async function request(action, body = {}, credential) {
   try { return await send(action, body, credential); }
   catch (error) {
     // A failed switch still needs a fresh cookie check before restoring access.
-    if (profile === previous) void bindPremiumAccount(previous?.uid, previous?.premiumBilling === 'test');
+    if (profile === previous) {
+      if (previous?.devModeMs) await restoreAccount();
+      else void bindPremiumAccount(previous?.uid, previous?.premiumBilling === 'test');
+    }
     throw error;
   }
 }
@@ -55,12 +59,11 @@ async function send(action, body, credential) {
   const headers = { 'Content-Type': 'application/json' };
   if (credential) headers.Authorization = 'Bearer ' + credential;
   const encoded = JSON.stringify({ ...(profile && {uid:profile.uid}), ...body });
-  const res = await fetch('/account/' + action, {
+  const {response:res, data} = await fetchAccount(action, {
     method:'POST', cache:'no-store', credentials:'same-origin', headers,
     signal:AbortSignal.timeout(action === 'profile' ? 8000 : 15000),
     keepalive:action === 'save' && encoded.length < 16000, body:encoded,
   });
-  const data = await res.json();
   if (start !== generation) throw Error('Účet se změnil. Zkus to znovu.');
   if (!res.ok) {
     if (res.status === 401 && action !== 'login') apply(null);

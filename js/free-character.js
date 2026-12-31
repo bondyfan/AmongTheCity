@@ -184,7 +184,12 @@ export function chooseFreeCharacter() {
         caption.textContent=p?.name || '';
         if (blocked) contents.append(el('p','fp-warning','Některou uloženou hru nelze načíst. Její data zůstanou zachovaná.'));
         if (!p) {
-          preview(starterLook(baseId(),hasPremium()) || defaultLook(baseId()),false);
+          const first=starterLook(baseId(),hasPremium());
+          if (!first) {
+            portrait.dispose();
+            return error('Nové postavy se nepodařilo načíst.',true);
+          }
+          preview(first,false);
           contents.append(el('h3','fp-empty','Začni v Pardubicích'),
             el('p','fp-details','Zvol si jméno a vzhled své první postavy. Každá další bude mít vlastní uloženou hru.'));
           const create=newButton();
@@ -265,7 +270,7 @@ export function chooseFreeCharacter() {
         caption.textContent='';
         worn=0;
         const premium=hasPremium();
-        const fresh=creatorLook(draft) || (allowedChoice(person?.look,null,premium) && person.look)
+        const fresh=(allowedChoice(draft,null,premium) && draft) || (allowedChoice(person?.look,null,premium) && person.look)
           || starterLook(baseId(),premium);
         const back=button('Zpět',() => roster(),'fp-link');
         if (!fresh) {

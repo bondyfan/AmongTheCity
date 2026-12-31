@@ -88,7 +88,7 @@
   .fp-stage { flex:0 0 34%; }
   .fp .atc-pn-body:has(.fp-fields:not([data-step="1"])) .fp-stage { flex-basis:clamp(28%,100% - 560px,34%); }
   .fp .atc-pn-body:has(.fp-fields[data-step="0"][data-premium="false"]) .fp-stage {
-    flex-basis:clamp(30%,100% - 420px,46%);
+    flex-basis:clamp(28%,100% - 480px,42%);
   }
   .fp-form { flex:1; width:100%; min-width:0; }
   .fp-stage small { display:none; }

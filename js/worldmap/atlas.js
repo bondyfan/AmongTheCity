@@ -1,7 +1,7 @@
 import { mapRecords } from '../mapcodec.js';
 import { parcels } from '../webgpu/crops/survey.js';
 
-const LAND = 'map-land/', CROPS = 'crops-2026/';
+const LAND = 'map-land/', CROPS = 'crops-2026/', ROADS = 'map-roads/';
 const LABELS = LAND+'labels.bin';
 const text = new TextDecoder();
 
@@ -96,7 +96,7 @@ export class MapAtlas {
   trim(limit = 12) {
     for (const [path,row] of this.entries) if (!this.wanted.has(path)) {
       if (!row.abort && (path.endsWith('.json') || path === LABELS)) continue;
-      if (row.abort || this.entries.size > limit) {
+      if (row.abort || path.startsWith(ROADS) || this.entries.size > limit) {
         this.entries.delete(path);
         row.abort?.abort();
       }
@@ -106,10 +106,22 @@ export class MapAtlas {
     this.wanted.clear();
     this.trim(0);
   }
-  view(box, layers) {
+  view(box, layers, regional = null) {
     const span = Math.max(box.x1-box.x0,box.z1-box.z0);
     const areas = [], atms = [], crops = [];
     this.wanted.clear();
+    const result = {areas,atms,crops};
+    // At county scale local roads still connect the villages but individual
+    // buildings are subpixel. Never expand all the city's 3D tiles here.
+    if (regional) {
+      const index = this.get(ROADS+'index.json');
+      const roads = result.roads = [];
+      for (const [key,[x,z,u,v]] of Object.entries(index?.tiles ?? {})) {
+        if (x>regional.x1 || z>regional.z1 || u<regional.x0 || v<regional.z0) continue;
+        const pack = this.get(ROADS+key+'.bin');
+        if (pack?.roads) roads.push(pack.roads);
+      }
+    }
     if (span <= 27000 && (layers.landscape || layers.atm)) {
       const index = this.get(LAND+'index.json');
       if (index?.tile === 4800) {
@@ -147,6 +159,6 @@ export class MapAtlas {
       }
     }
     this.trim();
-    return {areas,atms,crops};
+    return result;
   }
 }

@@ -229,7 +229,7 @@ export class Minimap {
       g.restore();
     }
     g.restore();
-    const ms = Math.max(3.5, R * 0.055);
+    const ms = Math.max(5.5 * dpr, R * 0.058);
     drawMarks(g, T, R, this.markers, px, pz, ms, this._arrow);
     drawMarks(g, T, R, this.traders?.marks, px, pz, ms * 1.12, this._arrow);
     if (peers) drawPeers(g, T, R, peers, px, pz, this._arrow, this._pfont, this.waypoint, dpr);
@@ -271,8 +271,12 @@ export class Minimap {
     const g = chart.getContext('2d'), w = chart.width, h = chart.height;
     const T = this._dashboard, rot = car.heading || 0;
     T.ox = car.x; T.oz = car.z;
-    T.cx = w / 2; T.cy = Math.round(h * .77);
-    T.k = h * .88 / this._viewR;
+    const portrait = h > w;
+    T.cx = w / 2; T.cy = Math.round(h * (portrait ? .68 : .77));
+    // On a narrow phone keep side streets in view. Even the far corner
+    // must stay inside the cached tile window as the car turns.
+    const reach = Math.min(2 * this._viewR, (WINDOW_N - 1) * TILE_M / 2);
+    T.k = portrait ? Math.hypot(T.cx, T.cy) / reach : h * .88 / this._viewR;
     T.c = Math.cos(rot); T.s = Math.sin(rot);
     g.fillStyle = '#171d25';
     g.fillRect(0, 0, w, h);

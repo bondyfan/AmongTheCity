@@ -1,5 +1,27 @@
 import { outside } from '../varin/backdrop.js';
+import { drawMark } from '../mapmarks.js';
+import { placeNames } from './places.js';
 import { crops, names, paintSample } from './land.js';
+
+const keys = {
+  car:'Tvoje auto', prism:'Dealer LSD', ...placeNames,
+  showroom:'Autosalon', clothing:'Oblečení', club:'Hudební klub', airport:'Letiště', story:'Příběh',
+};
+
+export function markerLegend(id) {
+  const omit = {
+    'us-cape':['prism','butcher','station','police','hospital','barber','club','airport','story','showroom','clothing'],
+    'be-liege':['barber','club','story','fire_station'],
+    mahe:['barber','club','station','story','clothing'],
+  }[id];
+  return Object.entries(keys).filter(([kind])=>!omit?.includes(kind)).map(([kind,name]) =>
+    `<span class="atc-map-key"><canvas aria-hidden="true" data-mark="${kind}" width="44" height="44"></canvas>${name}</span>`).join('');
+}
+
+export function paintMarkerLegend(root) {
+  for (const cv of root.querySelectorAll('canvas[data-mark]'))
+    drawMark(cv.getContext('2d'),cv.dataset.mark,22,22,15);
+}
 
 const areas = [
   ['orchard','Řady zelených teček značí stromy.'],
@@ -69,6 +91,8 @@ export function mountLegend(m,refresh) {
 }
 
 export const legendStyles = `
+#atc-map .atc-map-key:has(canvas) { gap:4px; opacity:1; white-space:nowrap; }
+#atc-map .atc-map-key canvas { width:21px; height:21px; }
 #map-land-legend {
   position:fixed; inset:0; width:100%; height:100%; max-height:none; max-width:none;
   margin:0; padding:0; background:transparent; color:#edf4ff; border:0; font:14px system-ui;

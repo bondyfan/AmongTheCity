@@ -2,7 +2,7 @@ import { draw, mix32 } from '../carlook.js';
 
 // One count per administrative municipality, including small towns with no census.
 export function dealerCount(population) {
-  return Number.isFinite(population) ? Math.max(1, Math.floor(population / 10000)) : 1;
+  return Number.isFinite(population) && population >= 20000 ? 2 : 1;
 }
 
 const cell = x => Math.floor(x/1024);
@@ -53,11 +53,16 @@ export function pose(route, time, out={}) {
 export class RouteIndex {
   constructor(rows) {
     this.cells=new Map();
-    for(const [code,name,,paths] of rows) paths.forEach((points,i)=>{
-      const [x,z]=points[0], k=key(cell(x),cell(z));
-      if(!this.cells.has(k)) this.cells.set(k,[]);
-      this.cells.get(k).push({id:code+'-'+i, name, x,z, points, seed:mix32(code*256+i)});
-    });
+    for(const [code,name,population,paths] of rows) {
+      // Older packs contain spare surveyed walks. Keep the highest ranked
+      // ones with their original IDs for bodies, live map pins and peers.
+      const count = Math.min(paths.length,dealerCount(population));
+      for (let i=0; i<count; i++) {
+        const points=paths[i], [x,z]=points[0], k=key(cell(x),cell(z));
+        if(!this.cells.has(k)) this.cells.set(k,[]);
+        this.cells.get(k).push({id:code+'-'+i, name, x,z, points, seed:mix32(code*256+i)});
+      }
+    }
   }
   visit(x,z,w,h,fn) {
     const l=x-w-margin,r=x+w+margin,t=z-h-margin,b=z+h+margin;

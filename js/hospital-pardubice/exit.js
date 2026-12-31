@@ -1,6 +1,6 @@
 import { CHUNK, HOSPITALS, INTERIOR, WALK } from '../config.js';
 import { region } from '../regions.js';
-import { tilesReady } from '../startplace.js';
+import { HospitalLoad } from './preload.js';
 import { HOSPITAL_EXIT } from './site.js';
 import { nx, nz, pitch, point, rowDepth, rows } from './plan.js';
 import { enterEyes, facingEntrance, orbit, returnCamera, returnDuration } from './return-camera.js';
@@ -58,17 +58,6 @@ function clear(world, point) {
   });
 }
 
-// From 135 m up the three-by-three pedestrian window ends inside the
-// picture. Wait for the next ring too, ignoring distant texture upgrades.
-function skylineReady(world, point) {
-  if (!world.ready(point) || !tilesReady(world.city,point.x,point.z,250)) return false;
-  const x = Math.floor(point.x / CHUNK), z = Math.floor(point.z / CHUNK);
-  for (let i=-2; i<=2; i++) for (let j=-2; j<=2; j++) {
-    if (!world.built.has((x+i)+','+(z+j))) return false;
-  }
-  return true;
-}
-
 // Only Pardubice has a modelled, walkable threshold. At other hospitals
 // face out from the mapped facade, keeping the exact local revival point.
 export function hospitalReturn(hospital, player, input, firstPerson = false) {
@@ -108,29 +97,43 @@ function exit(hospital, player, input, route, film, firstPerson) {
   const [x, z] = point(row.start + 2 + pitch * (row.count - 2), rowDepth);
   const jumping = () => input.keys.has('Space') || input.touch.jump;
   let time = 0, wait = 0, started = false, held = moving(input), jumpHeld = jumping();
-  let skip = reduced, compact = false;
+  const load = film ? new HospitalLoad() : null;
+  let skip = reduced;
+  function skipWalk() {
+    if (!skip && load && !load.revealed) load.picture.frame = null;
+    skip = true;
+  }
 
   return {
-    outside, heading,
-    skip() { skip = true; },
+    outside, heading, load,
+    skip: skipWalk,
     parking: length ? { x, z, heading: heading + Math.PI / 2 } : null,
     get facingDoor() { return film ? facingEntrance(time) : time < duration * .36; },
-    get firstPerson() { return firstPerson && enterEyes(time); },
-    get waiting() { return !started; },
+    get firstPerson() { return firstPerson && (skip ? 1 : enterEyes(time)); },
+    get waiting() { return load ? !load.ready : !started; },
     step(dt, world, visible = true) {
       // Another owner of the body (including an unrelated teleport) wins
       // immediately. Never snap a new injury or vehicle back to the apron.
       if (time >= duration || player.inCar || player.boarding || player.exiting || player.ragdoll || player.held != null ||
           player.vault || distance(player.pos, previous) > .1) return false;
-      const local = started || (world.built.has(cell) && world.terrain.ready(door.x, door.z));
-      if (visible && !started) wait += dt;
-      let ready = started || (local && (!film || (wait >= .35 && skylineReady(world,outside))));
-      // A late outer cell should shorten the vista, never cost the walk.
-      if (!ready && film && local && wait >= 3.2 && world.ready(outside)) ready = compact = true;
-      skip ||= (!held && moving(input)) || (!jumpHeld && jumping());
+      if ((!held && moving(input)) || (!jumpHeld && jumping())) skipWalk();
       held = moving(input);
       jumpHeld = jumping();
-      if ((skip && (local || !film)) || (!ready && wait >= (film ? 6 : 1.5))) {
+      if (load && !load.revealed) {
+        // Even a skip needs a finished picture, this time from the normal
+        // walking camera at the safe end of the route. Freeze both clocks.
+        if (!load.update(world, outside, visible)) return true;
+        const safe = clear(world, outside);
+        if (!safe || !clear(world, door)) skipWalk();
+        stand(player, world, skip ? (safe ? outside : hospital) : door);
+        player.update(dt, { input: stick, camYaw: heading, world });
+        previous.x = player.pos.x;
+        previous.z = player.pos.z;
+        return true;
+      }
+      const ready = film || started || (world.built.has(cell) && world.terrain.ready(door.x, door.z));
+      if (visible && !started) wait += dt;
+      if (skip || (!ready && wait >= 1.5)) {
         input.keys.delete('Space');
         input.touch.jump = false;
         stand(player, world, clear(world, outside) ? outside : hospital);
@@ -139,7 +142,7 @@ function exit(hospital, player, input, route, film, firstPerson) {
 
       // The city can catch up a whole second on a timer while the GPU is
       // loading the campus. Keep those substeps out of the visible walk.
-      if (!visible && started) return true;
+      if (!visible && (film || started)) return true;
       if (!started) {
         // The local tile may still be streaming after a distant death.
         if (ready && (!clear(world, door) || !clear(world, outside))) {
@@ -166,7 +169,8 @@ function exit(hospital, player, input, route, film, firstPerson) {
       return true;
     },
     frame(camera) {
-      if (film) returnCamera(camera, player, outside, heading, time, compact);
+      if (skip) return;
+      if (film) returnCamera(camera, player, outside, heading, time, false);
       else orbit(camera, player, heading, time/duration);
     },
   };

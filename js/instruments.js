@@ -1,10 +1,12 @@
-// A single small atlas for the active cabin. The instrument panel occupies
-// the left half, the in-dash map the right. No extra scene or camera pass.
+// One atlas for the active cabin. The right half holds either a built-in
+// display or the separate radio and phone of an older car.
 import * as THREE from 'three';
 import { roadsterDisplay } from './roadster-display.js';
 import { octaviaCabin, octaviaDisplay } from './octavia-display.js';
 import { classicCabin, classicGauges, gaugeDrive } from './classic-gauges.js';
+import { drawPhone } from './dashboard-phone.js';
 
+const WIDTH = 1024, HEIGHT = 224;
 const TAU = 2 * Math.PI;
 const themes = {
   silvia: ['SILVIA   Spec-R', '#72f1ed'],
@@ -17,11 +19,15 @@ const themes = {
 
 export function panelGeometry(panels) {
   const pos = [], uv = [], ix = [];
-  for (const { x, y, z, w, h, tilt, centre } of panels) {
+  for (const { x=0, y=0, z=0, w, h, tilt=0, centre, atlas } of panels) {
     const off = pos.length / 3;
     for (const v of [-1, 1]) for (const u of [-1, 1]) {
       pos.push(x + u * w / 2, y + v * h * Math.cos(tilt) / 2, z - v * h * Math.sin(tilt) / 2);
-      uv.push((centre ? .75 : .25) + u * .248, .5 + v * .495);
+      if (atlas) {
+        // Canvas coordinates start at the top. Inset half a texel for linear filtering.
+        uv.push((atlas.x + (u < 0 ? .5 : atlas.w - .5)) / WIDTH,
+          1 - (atlas.y + (v > 0 ? .5 : atlas.h - .5)) / HEIGHT);
+      } else uv.push((centre ? .75 : .25) + u * .248, .5 + v * .495);
     }
     ix.push(off, off+1, off+3, off, off+3, off+2);
   }
@@ -56,7 +62,7 @@ function dial(g, x, fraction, colour, max) {
 
 export function makeInstruments(geometry, car) {
   const cv = document.createElement('canvas'), chart = document.createElement('canvas');
-  cv.width = 1024; cv.height = 224;
+  cv.width = WIDTH; cv.height = HEIGHT;
   chart.width = 300; chart.height = 224;
   const g = cv.getContext('2d');
   const map = new THREE.CanvasTexture(cv);
@@ -70,6 +76,7 @@ export function makeInstruments(geometry, car) {
   const octavia = octaviaCabin(car.kind) ? octaviaDisplay(g,car) : null;
   if(octavia) { chart.width=286; chart.height=180; }
   const classic = classicCabin(car.kind) ? gaugeDrive(car) : null;
+  if (classic) { chart.width=165; chart.height=330; }
   const label = (str, x, y, size, colour, weight = 600, width = 480) => {
     g.font = weight + ' ' + size + 'px system-ui, sans-serif';
     g.fillStyle = colour; g.fillText(str, x, y, width);
@@ -84,7 +91,7 @@ export function makeInstruments(geometry, car) {
     if (elapsed < 1 / 15 && speed === previous) return;
     previous = speed;
     elapsed %= 1 / 15;
-    if (!classic && radar && mapTime >= .1) {
+    if (radar && mapTime >= .1) {
       hasMap = radar.drawDashboard(chart, car);
       mapTime %= .1;
     }
@@ -105,8 +112,9 @@ export function makeInstruments(geometry, car) {
       return;
     }
     if (classic) {
-      classicGauges(g,car,drive,time,radio,radar);
-      mat.color.setScalar(car.ignition === 'off' ? .06 : 1 - night * .22);
+      classicGauges(g,car,drive,time,radio);
+      drawPhone(g,hasMap ? chart : null,radar,street,time);
+      mat.color.setScalar(1 - night * .22);
       map.needsUpdate = true;
       return;
     }

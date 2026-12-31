@@ -125,4 +125,5 @@ export function pose(arm, fist = 0, grip = 0, release = 0, trigger = 0) {
   m[2] = release;
   m[3] = trigger;
   m[4] = m[5] = 0;
+  if (m.length>6) m[6] = 0;
 }

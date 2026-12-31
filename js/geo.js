@@ -3289,6 +3289,7 @@ export async function loadCity(url) {
   // The world map needs the region's EXTENT before any of it has streamed —
   // fitting to the loaded arrays alone showed Pardubice and hid 400 villages.
   city.manifestTiles = tiles;
+  city.tileReach = TILE_REACH;
   // distance² from a point to a tile's rectangle (clamp-to-rect, then measure)
   const distSqTo = (t, x, z) => {
     const dx = Math.max(t.tx * T - x, 0, x - (t.tx + 1) * T);
