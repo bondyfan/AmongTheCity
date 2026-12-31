@@ -62,7 +62,7 @@ export function createHall({scene,world,player,getNet,input,walking,blocked}) {
     }}):null;
     tickets=new Tickets({
       net,player,
-      onPrepare:session=>match?.prepare(session),
+      onPrepare:(session,loading)=>match?.prepare(session,loading),
       onDream(){
         input.keys?.clear();
         player.speed=0;
@@ -114,8 +114,13 @@ export function createHall({scene,world,player,getNet,input,walking,blocked}) {
         const title=map.number+' '+map.name+' · '+MODES[mode].name;
         if(tickets.used) {
           const ids=tickets.group();
+          if(phase==='forming'){
+            const {players,progress}=tickets.party;
+            const slowest=Math.min(...players.map(uid=>progress.get(uid)??0));
+            const status=tickets.party.prepared?'Čekáme na spoluhráče':'Připravujeme arénu';
+            return status+' · '+slowest+' % · Zůstaň na místě';
+          }
           return !ids.includes(tickets.net.uid)?'Skupina je plná. Počkej na další.'
-            : phase==='forming'?'Připravujeme arénu · Zůstaň na místě'
             : title+' · Připraveno '+ids.length+'/8 · Zůstaň na místě';
         }
         if(!behind())return 'Kapsle v ruce · Projdi do čekárny · <kbd>Esc</kbd> Vrátit lístek';

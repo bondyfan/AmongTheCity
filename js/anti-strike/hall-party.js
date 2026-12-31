@@ -1,23 +1,37 @@
 // The sorted roster and each individual ticket identify one preparation.
 // A loading client never sends an acknowledgement until its view is usable.
 const same=(a,b)=>Array.isArray(a) && a.length===b.length && b.every((v,i)=>a[i]===v);
-const READY_MS=2300, PREPARE_MS=30000;
+const READY_MS=2300, STALL_MS=30000, MAX_PREPARE_MS=90000;
 export const DREAM_MS=3200;
+export const TIMEOUT='Příprava arény trvala příliš dlouho.';
 const unavailable='Aréna není dostupná. Vstupenka se ruší.';
+
+// Only completed work buys more time. Repeated heartbeats, including a
+// prepared client waiting for a stalled peer, must still time out.
+function progress(t,g,uid,value) {
+  if(!Number.isInteger(value) || value>100 || value<=(g.progress.get(uid)??0))return;
+  g.progress.set(uid,value);
+  g.until=Math.min(g.deadline,t.localClock()+STALL_MS);
+}
 
 function prepare(t,id,players,seats) {
   const session={id,players,mode:t.mode,mapId:t.map.id};
-  const g=t.party={id,session,players,seats,until:t.clock()+PREPARE_MS,ask:0,
-    acks:new Set(),seen:new Set(),prepared:false};
+  const now=t.localClock();
+  const g=t.party={id,session,players,seats,until:now+STALL_MS,deadline:now+MAX_PREPARE_MS,ask:0,
+    progress:new Map(),acks:new Set(),seen:new Set(),prepared:false};
   t.phase='forming';
+  function loading(value) {
+    if(t.party===g && !g.prepared && value<100)progress(t,g,t.net.uid,value);
+  }
   function complete(ok) {
     if(t.party!==g)return;
     if(!ok)return t.cancel(unavailable);
     g.prepared=true;
+    progress(t,g,t.net.uid,100);
     if(players[0]!==t.net.uid)t.send(players[0],'ack',{id});
   }
   try {
-    const view=t.onPrepare ? t.onPrepare(session) : true;
+    const view=t.onPrepare ? t.onPrepare(session,loading) : true;
     if(view?.then)view.then(complete,()=>complete(false));
     else complete(view);
   } catch {complete(false);}
@@ -43,7 +57,15 @@ export function receiveParty(t,ev) {
   }
   const g=t.party;
   if(!g || g.id!==id || !g.players.includes(uid) || !t.validParty())return;
-  if(kind==='ack' && g.players[0]===t.net.uid)g.acks.add(uid);
+  if(t.phase==='forming' && (kind==='ack' || kind==='ticket' && ev.ready)) {
+    // The ticket pulse also acknowledges the first validated GPU frame.
+    // This path uses the same session, roster and seat checks as an ack.
+    const prepared=kind==='ack' || ev.prepared===true;
+    if(prepared){
+      progress(t,g,uid,100);
+      if(g.players[0]===t.net.uid)g.acks.add(uid);
+    } else if(ev.loading!==100)progress(t,g,uid,ev.loading);
+  }
   if(kind==='launch' && g.players[0]===uid && g.prepared && t.phase==='forming' &&
       Number.isFinite(start) && Math.abs(start-t.clock())<1500)launch(t,start);
 }
@@ -76,7 +98,7 @@ export function stepParty(t,now) {
     prepare(t,t.token(),players,seats);
   const g=t.party;
   if(!g)return;
-  if(now>=g.until)return t.cancel('Příprava arény trvala příliš dlouho.');
+  if(t.localClock()>=g.until)return t.cancel(TIMEOUT);
   if(g.players[0]!==t.net.uid)return;
   if(g.prepared && g.acks.size===g.players.length-1) {
     const start=Math.round(now+460);

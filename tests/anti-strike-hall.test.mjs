@@ -252,6 +252,84 @@ test('all eight consenting players get one common match under delayed delivery',
   }
 });
 
+test('a prepared peer can confirm on its ticket when every separate ack is lost',()=>{
+  const {all,step,wire}=room(),[guest,host]=all;
+  visit(all,step);
+  let lost=0;
+  for(let i=0;i<900 && !host.sessions.length;i++){
+    for(let k=wire.length-1;k>=0;k--)if(wire[k].ev.kind==='ack'){
+      wire.splice(k,1);
+      lost++;
+    }
+    step();
+  }
+  assert.ok(lost>0);
+  assert.deepEqual(all.map(p=>p.notices),[[],[]]);
+  assert.equal(host.sessions.length,1);
+  assert.deepEqual(guest.sessions,host.sessions);
+});
+
+test('both seats wait for slow WebGPU work while it makes progress, including a slow host',async()=>{
+  for(const slow of [0,1]){
+    const {all,step}=room(),[guest,host]=all;
+    let advance,finish;
+    all[slow].tickets.onPrepare=(_,progress)=>new Promise(resolve=>{advance=progress;finish=resolve;});
+    visit(all,step);
+    step(4000);
+    for(const n of [1,2,3]){
+      step(12000);
+      advance?.(n);
+    }
+    assert.deepEqual(all.map(p=>p.notices),[[],[]]);
+    assert.ok(all.every(p=>p.tickets.phase==='forming' && !p.dreams.length));
+    finish(true);
+    await Promise.resolve();
+    step(6000);
+    assert.equal(host.sessions.length,1);
+    assert.deepEqual(guest.sessions,host.sessions);
+    assert.ok(all.every(p=>p.bank.cash===740));
+  }
+});
+
+test('a frozen preparation times out for both seats and refunds only once',async()=>{
+  const {all,step}=room();
+  let finish;
+  all[0].tickets.onPrepare=(_,progress)=>new Promise(resolve=>{progress?.(1);finish=resolve;});
+  visit(all,step);
+  step(36000);
+  finish(true);
+  await Promise.resolve();
+  step(1000);
+  for(const p of all){
+    assert.deepEqual(p.notices,['Příprava arény trvala příliš dlouho.']);
+    assert.equal(p.sessions.length,0);
+    assert.equal(p.bank.cash,990);
+  }
+});
+
+test('a different session cannot acknowledge this one and new progress has a hard deadline',()=>{
+  const {all,step}=room(),[guest,host]=all;
+  let advance;
+  guest.tickets.onPrepare=(_,progress)=>new Promise(()=>{advance=progress;});
+  visit(all,step);
+  step(4000);
+  const id=host.tickets.party.id;
+  guest.tickets.send(host.net.uid,'ticket',{id:'older-session',carried:true,ready:true,prepared:true});
+  guest.tickets.send(host.net.uid,'ticket',{id,carried:true,ready:true,loading:100,prepared:false});
+  step(400);
+  assert.equal(host.tickets.party.acks.size,0);
+  assert.equal(host.tickets.party.progress.has(guest.net.uid),false);
+  for(let n=1;n<=9;n++){
+    advance(n);
+    step(10000);
+  }
+  for(const p of all){
+    assert.deepEqual(p.notices,['Příprava arény trvala příliš dlouho.']);
+    assert.equal(p.dreams.length,0);
+    assert.equal(p.bank.cash,990);
+  }
+});
+
 test('a peer cannot create an admission out of an unconfirmed ticket or inject a new wallet price',()=>{
   const {all:[a,b],step}=room();
   a.tickets.buy();

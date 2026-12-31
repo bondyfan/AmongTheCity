@@ -3,7 +3,7 @@ import { nowMs } from '../worldclock.js';
 import { charge } from '../playrules.js';
 import * as wallet from '../wallet.js';
 import { HALL, TICKET, DRAWER_MS, deskAt, inLobby, stationAt } from './hall-site.js';
-import { DREAM_MS, receiveParty, stepParty } from './hall-party.js';
+import { DREAM_MS, TIMEOUT, receiveParty, stepParty } from './hall-party.js';
 
 export { DREAM_MS };
 export const MODES={
@@ -118,7 +118,9 @@ export class Tickets {
   }
 
   announce() {
-    const transition=this.phase==='dream'?{id:this.party.id,start:this.start}:{};
+    const g=this.party;
+    const transition=this.phase==='dream'?{id:g.id,start:this.start}
+      :this.phase==='forming'?{id:g.id,prepared:g.prepared,loading:g.progress.get(this.uid)??0}:{};
     for(const {uid} of this.nearby())this.send(uid,'ticket',{carried:this.carried,ready:this.used,...transition});
     this.pulse=this.clock()+540;
   }
@@ -152,12 +154,19 @@ export class Tickets {
       if(ev.ready && (!ev.carried || pad==null) || v?.stamp>ev.at)return;
       this.peers.set(uid,{pad,ready:ev.ready,carried:ev.carried,mode:ev.mode,at:now,stamp:ev.at,ticket:ev.ticket,joined:ev.joined});
       const g=this.party;
+      if(g && ev.id===g.id && this.phase==='forming')receiveParty(this,ev);
       if(g && ev.id===g.id && ev.ready && ev.start===this.start && this.phase==='dream' &&
          g.players.includes(uid) && this.validParty())g.seen.add(uid);
       return;
     }
     if(v?.ticket!==ev.ticket || v.joined!==ev.joined)return;
-    if(ev.kind==='leave'){this.peers.delete(uid);return;}
+    if(ev.kind==='leave'){
+      const timedOut=ev.timeout===true && this.phase==='forming' && ev.id===this.party.id &&
+        this.party.players.includes(uid) && this.validParty();
+      this.peers.delete(uid);
+      if(timedOut)this.cancel(TIMEOUT);
+      return;
+    }
     if(ev.mode===this.mode && this.used && this.here && this.station===this.pad && validToken(ev.id))
       receiveParty(this,ev);
   }
@@ -188,7 +197,8 @@ export class Tickets {
   cancel(reason) {
     if(!this.paid)return;
     const refund=this.cost;
-    for(const {uid} of this.nearby())this.send(uid,'leave');
+    const cause=reason===TIMEOUT && this.party?{id:this.party.id,timeout:true}:{};
+    for(const {uid} of this.nearby())this.send(uid,'leave',cause);
     this.release();
     if(refund)this.bank.earn(refund,'Vrácené vstupné Anti Strike');
     this.onCancel?.(reason);

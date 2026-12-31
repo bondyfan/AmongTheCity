@@ -33,7 +33,7 @@ import { Stands } from './crops/stands.js';
 import { RAIN_POOL } from './wet-road.js';
 import { interiorFinish } from '../interior-finishes.js';
 
-export async function openRenderer(fail, surface) {
+export async function openRenderer(fail, surface, onProgress) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference:'high-performance' });
   if (!adapter) throw new DOMException('No WebGPU adapter','NotSupportedError');
   const device = await adapter.requestDevice();
@@ -58,7 +58,7 @@ export async function openRenderer(fail, surface) {
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({device,format,alphaMode:'opaque'});
     device.pushErrorScope('validation');
-    const renderer = new WorldRenderer(device,canvas,context,format);
+    const renderer = new WorldRenderer(device,canvas,context,format,onProgress);
     await renderer.ready;
     const validation = await device.popErrorScope();
     if (validation || error) throw validation || error;
@@ -96,7 +96,7 @@ export class WorldRenderer {
   pending = [];
   ranges = [];
 
-  constructor(device,canvas,context,format) {
+  constructor(device,canvas,context,format,onProgress) {
     this.device = device;
     this.canvas = canvas;
     this.context = context;
@@ -219,8 +219,10 @@ export class WorldRenderer {
     this.mobile?.prepare(this,jobs,GARMENT,VENUE);
     if (!this.mobile) prepareDesktopSurfaces(this,jobs,GARMENT,VENUE);
     this.ready = (async () => {
-      for (let i = 0; i < jobs.length; i += 3)
+      for (let i = 0; i < jobs.length; i += 3) {
         await Promise.all(jobs.slice(i,i+3).map(start => start()));
+        onProgress?.(Math.min(i+3,jobs.length),jobs.length);
+      }
     })();
   }
 

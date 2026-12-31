@@ -111,7 +111,7 @@ const walls={
   },
 };
 
-export function createView(root,controls,session,index,exit,signal) {
+export function createView(root,controls,session,index,exit,signal,loading) {
   const canvas=document.createElement('canvas');
   canvas.setAttribute('aria-label','Anti Strike / 01 Dead Dust');
   root.appendChild(canvas);
@@ -281,7 +281,7 @@ export function createView(root,controls,session,index,exit,signal) {
   const now=performance.now();
   apply(new Round(session,now).snapshot(1),now);
   let disposed=false;
-  const ready=renderer.prepare(()=>render(0,performance.now()));
+  const ready=renderer.prepare(()=>render(0,performance.now()),loading);
   return {
     canvas,renderer,ready,apply,render,equipment,get game(){return game;},
     set onError(handler){renderer.onError=handler;},

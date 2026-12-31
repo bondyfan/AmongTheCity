@@ -119,7 +119,7 @@ export function createMatch({net,onExit,clock=nowMs}) {
   }
   // Prepare the actual canvas behind the city. No input, network clock or
   // match starts until every ticket holder has finished this step.
-  async function prepare(session) {
+  async function prepare(session,loading) {
     if(round || !available(session))return false;
     const key=keyOf(session);
     if(pending?.key===key)return pending.ready;
@@ -134,7 +134,7 @@ export function createMatch({net,onExit,clock=nowMs}) {
     const joined=session.players.map(uid=>[uid,net.remotes.get(uid)?.state?.joined]);
     const r=pending={controller,root,c,index,key,joined};
     try {
-      const view=r.view=createView(root,c,session,index,exit,controller.signal);
+      const view=r.view=createView(root,c,session,index,exit,controller.signal,loading);
       view.onError=()=>lost(r);
       r.ready=Promise.resolve(view.ready).then(ok=>{
         if(pending!==r)return false;

@@ -37,10 +37,11 @@ export function matchGPU(canvas,frame,signal) {
     get device(){return backend?.device;},
     get context(){return backend?.context;},
     get label(){return backend?.label;},
-    async prepare(firstFrame) {
+    async prepare(firstFrame,loading) {
       const {openRenderer}=await import('../webgpu/renderer.js');
       if(disposed||signal.aborted)return false;
-      const engine=await openRenderer(fail,canvas);
+      // Keep the last step for validation and completion of the first frame.
+      const engine=await openRenderer(fail,canvas,(done,total)=>loading?.(Math.floor(100*done/(total+1))));
       if(disposed||signal.aborted){engine.dispose();return false;}
       backend=engine;
       const {device,context}=backend;
