@@ -1,4 +1,5 @@
 import { resetDrift } from './drift.js';
+import { clearRoadDrift } from './drift-road.js';
 
 // The walking axis cancels opposing keys. In a car either pair of pedals
 // pressed together means stop, even if the driver is still holding W.
@@ -22,6 +23,7 @@ export function serviceBrake(car, pedal, hb, both = false) {
 // Keep ignition, tyre condition and the surface beneath the wheels.
 export function parkMotion(car) {
   if (car._drift) resetDrift(car);
+  if (car._driftRoad) clearRoadDrift(car);
   car._pullTime = 0;
   car._burnHeld = false;
   car.speed = car._lat = car.yaw = car.vGround = car._vy = 0;

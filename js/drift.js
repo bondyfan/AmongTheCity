@@ -74,7 +74,7 @@ export function driftStep(car, K, gas, steer, lever, hold, dt, grip) {
     d.age = 0;
     slip = -slip;
   }
-  d.lift = gas <= .22;
+  d.lift = gas <= .22 || !!car._driftRoad?.unwind;
   const settled = Math.abs(beta) < 4 * DEG && Math.abs(car.yaw) < .55;
   if (slip < -9 * DEG || (!lever && settled && (gas < .65 || d.age > .6))) {
     resetDrift(car);

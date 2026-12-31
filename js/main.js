@@ -3882,7 +3882,7 @@ function updateHud(dt) {
     // still travelling at 90 reads as a bug rather than as physics.
     $id('speed-num').textContent = Math.round(
       (game.car.vGround ?? Math.abs(game.car.speed)) * 3.6);
-    $id('speed-unit').textContent = 'km/h';
+    $id('speed-unit').textContent = game.car.driftBoost > 0 ? 'km/h · DRIFT BOOST' : 'km/h';
   } else if (trains?.riding) {
     $id('speedo').classList.remove('hidden');
     $id('speed-num').textContent = Math.round(Math.abs(trains.riding.speed ?? 0) * 3.6);
@@ -5901,6 +5901,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
     if (edge === 'stop') carEngineStop();
     if (edge) hintT = 0;
     const ctl = carControls(input, career.throttle);
+    ctl.traffic = traffic;
     if (raceSession?.locked) { ctl.gas = 0; game.car.speed = 0; }
     else driveStep(game.car, ctl, dt, world, _crashList());
     if (game.car.gunAim) aimGun(game.car,camYaw,camPitch);

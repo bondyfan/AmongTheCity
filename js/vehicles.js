@@ -52,6 +52,7 @@ import * as THREE from 'three';
 import { climate } from './climate.js';
 import { serviceBrake, lockedRear, stabilityBrake, weatherGrip, cornerDriveLimit } from './carcontrol.js';
 import { driftInput, driftStep, driftYaw, resetDrift } from './drift.js';
+import { clearRoadDrift, roadDrift, roadTurn } from './drift-road.js';
 import { trackStep } from './armour-drive.js';
 import { CAR, CAR_COLORS, LAYER_Y } from './config.js';
 import { dentCar, dentFromWork, impactContact, finishContacts, crushImpact } from './crumple.js';
@@ -955,7 +956,8 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb), grade 
   car._lat = vy < -LAT_MAX ? -LAT_MAX : vy > LAT_MAX ? LAT_MAX : vy;
   car.yaw = r < -R_MAX ? -R_MAX : r > R_MAX ? R_MAX : r;
 
-  car.heading += car.yaw * dt;
+  const assistYaw = car._driftRoad ? roadTurn(car, K.vmax, dt, gas, aLong, aLat, surface) : 0;
+  car.heading += (car.yaw + assistYaw) * dt;
   const h = car.heading;
   const fx = -Math.sin(h), fz = -Math.cos(h);
   const rx = Math.cos(h), rz = -Math.sin(h);
@@ -2200,6 +2202,9 @@ export function driveStep(car, ctl, dt, world, others) {
   // Cut power only. Even a wreck, a dry tank or an unwired car can stop.
   const gas = foot || (hb && !hold) || car.hotwire || car.damage >= 1 || car.ignition === 'off' || car.ignition === 'cranking' ? 0
     : ctl.throttle ? ctl.throttle(car, pedal) : pedal;
+  if (car._driftRoad || (assist && car._drift?.side && ctl.traffic)) {
+    roadDrift(car, assist && ctl.traffic, world, steer, gas, lever || foot, dt);
+  }
   car.impactV = 0; car.impactCos = 0; car.impactWith = null;
   // ---- …and the collisions on theirs ----
   // One wall pass after a 1/20 s step at 130 km/h is 1.8 m of travel, and a
@@ -2256,6 +2261,7 @@ export function driveStep(car, ctl, dt, world, others) {
     _wallOpts.ignoreVehicle=null;
     _pairs.clear();
     finishContacts(car,cdt);
+    if (car._driftRoad && car.impactV > 0) clearRoadDrift(car);
     if (assist && car.impactV > 4) {
       resetDrift(car);
       car._pullTime = 0;
