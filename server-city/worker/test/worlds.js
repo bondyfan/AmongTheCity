@@ -135,15 +135,22 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
     assert.ok(!after[regional.slot]?.state);
     await api('save',session,{...regional,base:regional.revision,revision:crypto.randomUUID()},409);
     await api('save',session,solo(primary+'-be-liege'),409);
-    assert.deepEqual(await api('character',session,mp,409),{error:'name_taken',mode:'solo'});
-    await clear(replacement);
     assert.equal((await api('character',session,mp)).character.version,1);
+    const both=await api('profile',session);
+    assert.equal(both.saves[replacement.slot].state.freeCharacter.name,'Frank');
+    assert.equal(both.character.name,'Frank');
+    assert.deepEqual(await api('save',session,solo(other,'FRANK'),409),{error:'name_taken',mode:'solo'});
+    await clear(replacement);
+    assert.equal((await api('profile',session)).character.name,'Frank');
     await api('character',session,{uid,remove:true,version:1});
     assert.equal((await api('character',session,mp)).character.version,2);
-    assert.deepEqual(await api('save',session,solo('atc-save-free','FRANK'),409),{error:'name_taken',mode:'multiplayer'});
+    const separate=solo(other,'Frank');
+    await api('save',session,separate);
     assert.deepEqual(await api('character',peer.session,{name:'FRANK',look},409),{error:'name_taken'});
     await api('character',session,{uid,remove:true,version:2});
+    assert.equal((await api('profile',session)).saves[other].state.freeCharacter.name,'Frank');
     await api('character',peer.session,{name:'Frank',look});
+    await clear(separate);
     const legacy=solo('atc-save-free'), same=solo('atc-save-free-be-liege'), different=solo('atc-save-free-us-cape','Ema');
     for (const row of [legacy,same,different]) await api('save',session,row);
     await clear(legacy);
@@ -151,16 +158,30 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
     const final=(await api('profile',session)).saves;
     assert.ok(!final[same.slot]?.state);
     assert.equal(final[different.slot].state.freeCharacter.name,'Ema');
-    assert.deepEqual(await api('character',session,{...mp,name:'Ema'},409),{error:'name_taken',mode:'solo'});
+    assert.equal((await api('character',session,{...mp,name:'Ema'})).character.name,'Ema');
   });
   for (const name of ['MATĚJ','Matěj'.normalize('NFD'),'Ma\u200dtěj']) {
     const conflict=await api('character',B.session,{name,look,version:1},409);
     assert.deepEqual(conflict,{error:'name_taken'});
   }
   assert.equal((await api('profile',B.session)).character.name,'Pavel');
-  await api('character',A.session,{name:'božena černá',look,version:1},409);
-  await api('save',A.session,{...named,slot:'atc-save-free-p-'+'c'.repeat(32),
-    state:{...named.state,freeCharacter:{name:'matěj',realistic:false}}},409);
+  await testContext.test('single player and multiplayer names are independent in both directions',async()=>{
+    const slot='atc-save-free-p-'+'c'.repeat(32);
+    const row={...named,slot,revision:crypto.randomUUID(),
+      state:{...named.state,freeCharacter:{name:'matěj',realistic:false}}};
+    await api('save',A.session,row);
+    const profile=await api('profile',A.session);
+    assert.equal(profile.saves[slot].state.freeCharacter.name,'matěj');
+    assert.equal(profile.character.name,'Matěj');
+    const duplicate={...row,slot:'atc-save-free-p-'+'b'.repeat(32),revision:crypto.randomUUID()};
+    assert.deepEqual(await api('save',A.session,duplicate,409),{error:'name_taken',mode:'solo'});
+    const owner=await login('rename');
+    await api('save',owner.session,{...named,uid:owner.uid});
+    await api('character',owner.session,{name:'Běla',look});
+    const renamed=await api('character',owner.session,{name:'božena černá',look,version:1});
+    assert.equal(renamed.character.name,'božena černá');
+    assert.deepEqual(await api('character',B.session,{name:'Božena Černá',look,version:1},409),{error:'name_taken'});
+  });
   // A single SocialHub arbitrates even simultaneous requests by different accounts.
   const racers=await Promise.all([login('nick1'),login('nick2')]);
   const attempt=(p,name)=>fetch(w.base+'/account/character',{method:'POST',

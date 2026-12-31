@@ -103,10 +103,7 @@ export class PlayerProfile extends DurableObject {
       const key=characterNameKey(clean.state.freeCharacter?.name);
       if (primary && primary!==slot && !before &&
           this.sql.exec('SELECT 1 FROM saves WHERE slot=? AND data IS NULL',primary).toArray().length) return fail(409);
-      if (key && primary && key!==before) {
-        if (key===characterNameKey(p.character?.name)) return taken('multiplayer');
-        if (this.hasSoloName(key,soloId(slot))) return taken('solo');
-      }
+      if (key && primary && key!==before && this.hasSoloName(key,soloId(slot))) return taken('solo');
       json = JSON.stringify(clean.state);
     } else if (primary===slot && before) {
       this.retireRegions(primary,before);
@@ -217,7 +214,6 @@ export class PlayerProfile extends DurableObject {
           !look || validLook(look) !== look || entry(decodeLook(look).head)?.head === false) return fail(422);
       if ((data.version ?? 0) !== (p.character?.version ?? 0)) return fail(409);
       if (!characterNameKey(name)) return fail(422);
-      if (characterNameKey(name)!==characterNameKey(p.character?.name) && this.hasSoloName(characterNameKey(name))) return taken('solo');
       return this.ctx.blockConcurrencyWhile(async()=>{
         // Legacy looks remain valid for older clients. New HG selections
         // use the verified account, never the premium flag from the browser.

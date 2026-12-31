@@ -170,7 +170,7 @@ export function chooseFreeCharacter() {
             input.focus();
             return;
           }
-          let conflict=freeNameConflict(name,account()?.character?.name);
+          let conflict=freeNameConflict(name);
           if (owner && conflict) {
             go.disabled=true;
             note.textContent='Ověřuji jméno…';
@@ -179,7 +179,7 @@ export function chooseFreeCharacter() {
             note.textContent='';
             go.disabled=false;
             if (characterName(input.value)!==name) return;
-            conflict=freeNameConflict(name,account()?.character?.name);
+            conflict=freeNameConflict(name);
           }
           if (conflict) {
             input.setAttribute('aria-invalid','true');
@@ -382,7 +382,7 @@ export function chooseFreeCharacter() {
           },
           async finish(value) {
             if (!active() || form.inert || !allowedChoice(value,null,hasPremium())) return;
-            const conflict=freeNameConflict(name,account()?.character?.name);
+            const conflict=freeNameConflict(name);
             if (conflict) return begin(name,value,nameConflict(conflict));
             const choice=createFreeCharacter(name,value,realistic,scope);
             if (!choice) {

@@ -444,7 +444,6 @@ test('Frank can be recreated immediately after deleting a character on an accoun
   };
   useSaves(accountSaves({uid:'A'},send,assert.fail));
   assert.equal(freeNameConflict('Frank'),null);
-  assert.equal(freeNameConflict(' FRANK ','Frank'),'multiplayer');
   const first=add('Frank');
   assert.equal(freeNameConflict('frank'),'solo');
   assert.equal(await deleteFreeProfile(find(first.freeId)),true);
@@ -502,16 +501,16 @@ test('a remote deletion retires an older offline checkpoint without losing its p
 
 test('rejected names retain a recovery copy without retrying or reserving that name on the next login',async()=>{
   const warnings=[];
-  const send=async()=>{throw Object.assign(Error('taken'),{status:409,code:'name_taken',mode:'multiplayer'});};
+  const send=async()=>{throw Object.assign(Error('taken'),{status:409,code:'name_taken',mode:'solo'});};
   const original={...blank(),pos:{x:1,z:2},money:7851,look:hg,savedAt:2};
   const saves={[FREE_SAVE_KEY]:{revision:'rev',state:original}};
   useSaves(accountSaves({uid:'A',saves},send,msg=>warnings.push(msg)));
   const saved=nameFreeProfile(find('ordinary'),'Frank');
-  assert.match(await freeNameError(saved),/multiplayeru/);
+  assert.match(await freeNameError(saved),/volné hře/);
   assert.equal(find('ordinary').name,'');
   assert.equal(find('ordinary').state.money,7851);
   const draft=add('Frank');
-  assert.match(await freeNameError(draft),/multiplayeru/);
+  assert.match(await freeNameError(draft),/volné hře/);
   assert.equal(freeNameConflict('Frank'),null);
   assert.equal(warnings.length,2);
   const key=draft.freeOwner+':pending';

@@ -49,14 +49,13 @@ export function freeProfiles() {
   return { profiles, blocked:rows.some(p => p?.blocked) };
 }
 
-export function freeNameConflict(value, onlineName) {
+// Multiplayer names are reserved separately by SocialHub across accounts.
+export function freeNameConflict(value) {
   const key=characterNameKey(value);
   if (!key) return null;
-  if (key===characterNameKey(onlineName)) return 'multiplayer';
   return freeProfiles().profiles.some(row=>characterNameKey(row.name)===key) ? 'solo' : null;
 }
 
-export const freeNameTaken = (value, onlineName) => !!freeNameConflict(value,onlineName);
 export const freeNameError = p => !p.local && storeFor(false,p.freeId).nameError?.();
 
 function recheck(p) {
@@ -99,7 +98,7 @@ export async function deleteFreeProfile(profile) {
 export function nameFreeProfile(profile, value) {
   const name = characterName(value);
   const p = recheck(profile);
-  if (!name || !p || p.name || freeNameTaken(name)) return null;
+  if (!name || !p || p.name || freeNameConflict(name)) return null;
   const bag = bagSnapshot(bagKeyFor(p));
   const state = { ...p.state, freeCharacter:{ name, realistic:p.realistic, initial:!p.saved, bag } };
   if (!state.look) state.look = p.code;
@@ -111,7 +110,7 @@ export function nameFreeProfile(profile, value) {
 export function createFreeCharacter(value, code, realistic, owner) {
   const name = characterName(value);
   const look = creatorLook(code);
-  if (!name || freeNameTaken(name) || !allowedChoice(look,null,hasPremium()) || regionId() !== 'cz' || owner !== soloKey('')) return null;
+  if (!name || freeNameConflict(name) || !allowedChoice(look,null,hasPremium()) || regionId() !== 'cz' || owner !== soloKey('')) return null;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
   const store = storeFor(false,id);
   // A committed identity can be reopened even if the player leaves during

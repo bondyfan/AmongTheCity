@@ -40,7 +40,7 @@ export async function accountProxy(request, action, server, worker) {
     // A stale 401 must not clear a newer login in another tab.
     if (res.status===403 && data.error==='premium_required') return reply({error:'premium_required'},403);
     if (res.status===409 && data.error==='name_taken') {
-      const mode=['solo','multiplayer'].includes(data.mode) ? data.mode : undefined;
+      const mode=action==='save' && data.mode==='solo' ? 'solo' : undefined;
       return reply({error:'name_taken',mode},409);
     }
     if (!res.ok) return reply({}, res.status);

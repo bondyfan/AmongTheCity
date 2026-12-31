@@ -60,6 +60,13 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
       if (r.request().postDataJSON().social) return r.fulfill({status:503,json:{}});
       return r.fulfill({json:profile});
     }
+    if (path==='/account/save') {
+      const row=r.request().postDataJSON();
+      if (row.uid!==uid || (profile.saves[row.slot]?.revision ?? null)!==row.base)
+        return r.fulfill({status:409,json:{}});
+      profile.saves[row.slot]={revision:row.revision,state:row.state};
+      return r.fulfill({json:{revision:row.revision}});
+    }
     if (path==='/account/character') {
       const row=r.request().postDataJSON();
       if (row.remove===true && row.uid===uid && row.version===profile.character?.version) {
@@ -395,6 +402,27 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   await button('Upravit postavu').waitFor();
   assert.equal(writes.length,2);
   assert.deepEqual(writes[1],{uid,name:'Frank',version:1,look:draft});
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>window.multi);
+
+  // The account already has an online Frank. Save an independent solo
+  // Frank using the same signed-in name form as on the public site.
+  await page.evaluate(async()=>{window.roster=(await import('/js/free-character.js')).chooseFreeCharacter();});
+  await active();
+  await click('Nová postava');
+  await page.locator('.fp-name input').fill('Frank');
+  await click('Vybrat vzhled');
+  await button('Muž 1').click();
+  await click('Další');
+  await click('Další');
+  await click('Začít v Pardubicích');
+  const solo=await page.evaluate(()=>window.roster);
+  const slot='atc-save-free-p-'+solo.freeId;
+  assert.equal(profile.saves[slot].state.freeCharacter.name,'Frank');
+  assert.equal(profile.character.name,'Frank');
+  t.diagnostic('A signed-in player can create solo Frank while multiplayer Frank exists');
+
+  await page.evaluate(async()=>{window.multi=(await import('/js/multiplayer.js')).chooseMultiplayer();});
   await click('Smazat postavu');
   await page.getByText('Smazat postavu „Frank“?').waitFor();
   await page.keyboard.press('Escape');
@@ -414,6 +442,8 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   await click('Uložit postavu');
   await button('Upravit postavu').waitFor();
   assert.equal(writes[2].name,'Frank');
+  assert.equal(profile.saves[slot].state.freeCharacter.name,'Frank');
+  t.diagnostic('Multiplayer Frank can be recreated while solo Frank exists');
   t.diagnostic('Multiplayer name retry, delete and immediate reuse passed');
   await page.keyboard.press('Escape');
   assert.deepEqual(errors,[]);

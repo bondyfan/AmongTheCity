@@ -99,12 +99,14 @@ test('a late profile cannot restore a deleted name or override a newer snapshot 
   await newer;
   replies.shift()({saves:{[slot]:saved},character:null});
   await older;
-  assert.equal(freeNameConflict('Frank',account().character?.name),'multiplayer');
+  assert.equal(account().character.name,'Frank');
+  assert.equal(freeNameConflict('Frank'),null);
   const stale=request('profile');
   await request('character',{remove:true,version:1});
   replies.shift()({character:{name:'Frank',version:1}});
   await stale;
-  assert.equal(freeNameConflict('Frank',account().character?.name),null);
+  assert.equal(account().character,null);
+  assert.equal(freeNameConflict('Frank'),null);
   const added=restoreAccount();
   replies.shift()({saves:{[slot]:saved}});
   await added;
@@ -116,9 +118,9 @@ test('a late profile cannot restore a deleted name or override a newer snapshot 
 });
 
 test('name conflicts report the actual mode supplied by the account service',async t=>{
-  for (const [mode,pattern] of [['solo',/volné hře/],['multiplayer',/multiplayeru/],[undefined,/jiná postava/]]) {
+  for (const [action,mode,pattern] of [['save','solo',/volné hře/],['character',undefined,/jiná postava/]]) {
     const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json({error:'name_taken',mode},{status:409}));
-    await assert.rejects(request('character',{name:'Frank'}),{status:409,code:'name_taken',mode,message:pattern});
+    await assert.rejects(request(action,{name:'Frank'}),{status:409,code:'name_taken',mode,message:pattern});
     fetch.mock.restore();
   }
 });
@@ -157,14 +159,14 @@ test('Pages calls the bound Worker and returns its game session only as a cookie
 test('Pages relays only a recognized name conflict mode and never another account',async()=>{
   const {onRequestPost}=await import('../functions/account/[action].js');
   const origin='https://game.example', token='a'.repeat(64)+'.'+'b'.repeat(32);
-  for (const mode of ['solo','multiplayer','unrecognized',undefined]) {
-    const request=new Request(origin+'/account/character',{method:'POST',body:'{}',
+  for (const [action,mode] of [['save','solo'],['save','multiplayer'],['character','solo'],['character',undefined]]) {
+    const request=new Request(origin+'/account/'+action,{method:'POST',body:'{}',
       headers:{Origin:origin,Cookie:'__Secure-atc='+token,'Content-Type':'application/json'}});
-    const response=await onRequestPost({request,params:{action:'character'},env:{GAME_ACCOUNTS:{
+    const response=await onRequestPost({request,params:{action},env:{GAME_ACCOUNTS:{
       fetch:async()=>Response.json({error:'name_taken',mode,uid:'private'},{status:409}),
     }}});
     assert.equal(response.status,409);
     assert.deepEqual(await response.json(),{error:'name_taken',
-      ...(['solo','multiplayer'].includes(mode) && {mode})});
+      ...(action==='save' && mode==='solo' && {mode})});
   }
 });
