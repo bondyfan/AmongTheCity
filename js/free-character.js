@@ -1,13 +1,13 @@
 import { nativeDisplay } from './render-host.js';
-import { el, makePanel } from './panel.js';
+import { confirmPanel, el, makePanel } from './panel.js';
 import { account, onAccountChange } from './account.js';
 import { baseId } from './identity.js';
 import { fmtPlayed } from './savegame.js';
 import { kc } from './prices.js';
 import { regionId } from './regions.js';
 import { soloKey } from './account-saves.js';
-import { NAME_LIMIT, characterName } from './free-slots.js';
-import { createFreeCharacter, freeChoice, freeProfiles, nameFreeProfile } from './free-profiles.js';
+import { NAME_LIMIT, characterName, nameTaken } from './free-slots.js';
+import { createFreeCharacter, deleteFreeProfile, freeChoice, freeNameTaken, freeProfiles, nameFreeProfile } from './free-profiles.js';
 import { preparePardubice } from './free-preload.js';
 import { loading } from './loading/screen.js';
 import { creatorLook, decodeLook, defaultLook, missingModel, validLook } from './characters/appearance.js';
@@ -24,13 +24,17 @@ const button = (label, click, cls = '') => {
 export function chooseFreeCharacter() {
   return new Promise(resolve => {
     const scope = soloKey('');
-    const {profiles,blocked} = freeProfiles();
+    let {profiles,blocked} = freeProfiles();
     const owner = account()?.uid, person = account()?.character;
     const cz = regionId() === 'cz';
     if (!cz && !profiles.some(p => p.resume)) return resolve({redirect:true});
-    let selected = profiles[0], code, zoom, portrait, result, timer, timeout, editor;
+    let selected = profiles[0], code, zoom, portrait, result, timer, timeout, editor, rosterLoad;
+    let confirming=false, ownerChanged=false;
     const stopWarm = preparePardubice();
     const panel = makePanel({ title:'Moje postavy', onClose() {
+      // confirmPanel temporarily closes its sibling. Keep the roster and
+      // preview alive until the player answers.
+      if (confirming) return;
       finishLoading();
       editor?.dispose();
       portrait?.dispose();
@@ -42,7 +46,10 @@ export function chooseFreeCharacter() {
       resolve(result);
     }});
     const unsubscribe = onAccountChange(() => {
-      if (account()?.uid !== owner) panel.close();
+      if (account()?.uid !== owner) {
+        ownerChanged=true;
+        panel.close();
+      }
     });
     panel.root.classList.add('fp');
     panel.card.setAttribute('aria-label','Moje postavy');
@@ -62,9 +69,8 @@ export function chooseFreeCharacter() {
     panel.open();
     panel.card.querySelector('button').focus();
     function finishLoading() {
-      if (!panel.root.classList.contains('fp-loading')) return;
-      panel.root.classList.remove('fp-loading');
-      loading.hide();
+      rosterLoad?.close();
+      rosterLoad=null;
     }
     function error(message, retry) {
       finishLoading();
@@ -77,14 +83,13 @@ export function chooseFreeCharacter() {
     async function load() {
       status.textContent = 'Načítám postavy…';
       panel.body.replaceChildren(status);
-      panel.root.classList.add('fp-loading');
-      loading.begin('Načítám postavy');
+      rosterLoad=loading.characters(panel);
       try {
         const { loadPeople, peopleStats, PEOPLE_BASE } = await import('./characters/peopleload.js');
         if (!panel.isOpen) return;
         timer = setInterval(() => {
           const { avatars, total } = peopleStats();
-          if (total) loading.step('people', avatars, total);
+          if (total) rosterLoad?.progress(avatars,total);
         }, 120);
         const ready = await Promise.race([loadPeople(PEOPLE_BASE,true),
           new Promise(done => { timeout = setTimeout(() => done(false),180000); })]);
@@ -164,6 +169,12 @@ export function chooseFreeCharacter() {
             input.focus();
             return;
           }
+          if (freeNameTaken(name,account()?.character?.name)) {
+            input.setAttribute('aria-invalid','true');
+            note.textContent=nameTaken;
+            input.focus();
+            return;
+          }
           submit(name,note);
         },'fp-go');
         input.oninput=() => { input.removeAttribute('aria-invalid'); note.textContent=''; };
@@ -176,6 +187,32 @@ export function chooseFreeCharacter() {
         const b=button('Nová postava',() => cz ? begin() : redirect(),'fp-new fp-link');
         b.setAttribute('aria-label','Nová postava');
         return b;
+      }
+      function deleteButton(p) {
+        const remove=button('Smazat postavu',async () => {
+          if (!active() || selected!==p || confirming || remove.disabled) return;
+          confirming=true;
+          const label=p.name || 'Bez jména';
+          const confirmed=await confirmPanel({ title:'Smazat postavu?', danger:true, yes:'Smazat postavu',
+            text:'Postava „'+label+'“ ('+source(p.local)+', '+p.place+') přijde o veškerý postup i inventář. Smazání nelze vrátit. Ostatní postavy a účet zůstanou zachované.' });
+          confirming=false;
+          panel.open();
+          if (ownerChanged || !active()) return panel.close();
+          if (!confirmed) return remove.focus();
+          remove.disabled=true;
+          status.textContent='Mažu postavu…';
+          form.replaceChildren(status);
+          panel.card.querySelector('button').focus();
+          const deleted=await deleteFreeProfile(p);
+          if (!active()) return;
+          if (!deleted) return error('Smazání se nepodařilo ověřit. Zkontroluj připojení a načti hru znovu.');
+          ({profiles,blocked}=freeProfiles());
+          selected=profiles[0];
+          form.replaceChildren(contents,actions);
+          roster();
+          actions.firstChild?.focus();
+        },'fp-link fp-delete');
+        return remove;
       }
       function roster(p=selected) {
         heading('Moje postavy');
@@ -241,6 +278,7 @@ export function chooseFreeCharacter() {
           });
           actions.append(newButton());
           if (tabs.scrollHeight>contents.clientHeight/2) contents.prepend(input.parentElement,input.parentElement.nextSibling);
+          contents.append(deleteButton(p));
           return;
         }
         if (!p.local) rules(realistic,value => { realistic=value; showLook(); });
@@ -260,12 +298,13 @@ export function chooseFreeCharacter() {
         }
         if (cz && p.saved) contents.append(button('Přehrát filmový úvod',() => start('replay'),'fp-link'));
         if (p.resume && cz) contents.append(button('Začít znovu v Pardubicích',confirm,'fp-link'));
+        contents.append(deleteButton(p));
         const primary = p.resume ? button('Pokračovat, kde jsem skončil',() => start('resume'),'fp-go')
           : button('Začít v Pardubicích',() => cz ? start('start') : redirect(),'fp-go');
         actions.append(primary,newButton());
       }
 
-      function begin(value='',draft) {
+      function begin(value='',draft,warning='') {
         heading('Nová postava');
         caption.textContent='';
         worn=0;
@@ -285,6 +324,7 @@ export function chooseFreeCharacter() {
         }
         preview(fresh,false);
         contents.append(el('p','fp-details',source(false)+' · Pardubice'));
+        if (warning) contents.append(el('p','fp-warning',warning));
         const input=nameField('Vybrat vzhled',name => edit(name,fresh),value);
         actions.append(back);
         input.focus();
@@ -295,7 +335,6 @@ export function chooseFreeCharacter() {
         let realistic=true;
         const fields=el('div','fp-fields');
         const back=button('Zpět',null,'fp-back');
-        const dice=button('Náhodná postava',null,'fp-random');
         const go=button('Začít v Pardubicích',null,'fp-go');
         const status=el('p','fp-warning');
         status.setAttribute('role','status');
@@ -305,8 +344,8 @@ export function chooseFreeCharacter() {
         if (fromAccount) contents.append(copy);
         const rule=rules(true,value => { realistic=value; });
         contents.append(status);
-        actions.append(back,dice,go);
-        editor=creatorFields(fields,look,portrait,preview,{compact:true,go,back,dice,source:'creator/free',
+        actions.append(back,go);
+        editor=creatorFields(fields,look,portrait,preview,{compact:true,go,back,source:'creator/free',
           cancel:() => begin(name,code),
           onStep(step) {
             detail=step===2 ? 'torso' : 'face';
@@ -315,6 +354,7 @@ export function chooseFreeCharacter() {
           },
           finish(value) {
             if (!active() || !allowedChoice(value,null,hasPremium())) return;
+            if (freeNameTaken(name,account()?.character?.name)) return begin(name,value,nameTaken);
             result=createFreeCharacter(name,value,realistic,scope);
             if (!result) {
               status.textContent='Postavu se nepodařilo uložit. Zkontroluj volné místo a zkus to znovu.';

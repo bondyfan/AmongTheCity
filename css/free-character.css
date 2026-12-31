@@ -71,12 +71,13 @@
 .fp-actions { padding:16px 24px; border-top:1px solid var(--line); background:#101a27; }
 .fp-actions p { font-size:14px; margin:0 0 12px; }
 .fp-actions:has(.fp-back) { display:flex; gap:10px; }
-.fp-actions .fp-random { width:46%; }
 .fp-actions .fp-back { width:26%; }
 .fp-actions:has(.fp-back) .fp-go { flex:1; }
 .fp button.fp-go { width:100%; min-height:50px; color:#15110e; background:var(--accent); font-size:17px; font-weight:800; letter-spacing:-.02em; }
 .fp button.fp-go:hover { background:#ffb178; }
 .fp button.fp-link { color:#ffbb88; border:0; background:none; font-size:14px; padding-inline:0; }
+.fp button.fp-delete { color:#ff9f99; margin-top:6px; }
+.fp button.fp-delete:hover:enabled { color:#ffbcb7; text-decoration:underline; }
 .fp-actions .fp-link { display:block; width:100%; margin-top:6px; }
 .fp-actions:has(.atc-cr-restore:not([hidden])) { gap:7px; }
 .fp-actions:has(.atc-cr-restore:not([hidden])) .fp-back { width:20%; }

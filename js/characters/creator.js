@@ -57,10 +57,13 @@ function retryModels() {
     retry.onclick = async () => {
       retry.disabled = true;
       retry.textContent = 'Načítám postavy…';
+      const { loading }=await import('../loading/screen.js');
+      if (!panel.isOpen) return;
+      const map=loading.characters(panel);
       try {
         const {loadPeople, PEOPLE_BASE} = await import('./peopleload.js');
         if (panel.isOpen) await loadPeople(PEOPLE_BASE,true);
-      } catch { /* Leave the retry available. */ }
+      } catch { /* Leave the retry available. */ } finally { map.close(); }
       if (!panel.isOpen) return;
       ready = !!starterLook(baseId(),hasPremium());
       if (ready) return panel.close();
@@ -113,10 +116,9 @@ export async function showCreator({ code = loadMyLook(), modal = false, commit =
     const list = el('div', 'atc-cr-list');
     card.appendChild(list);
     const foot = el('div', 'atc-cr-foot');
-    const dice = el('button', 'atc-menu-btn atc-cr-quiet atc-cr-random', '🎲 Náhodně'); dice.type = 'button';
     const go = el('button', 'atc-menu-btn primary', start); go.type = 'button';
     const back = el('button', 'atc-menu-btn atc-cr-quiet', 'Zpět'); back.type = 'button';
-    foot.append(back,dice,go);
+    foot.append(back,go);
     card.appendChild(foot);
     side.appendChild(card);
     root.append(stageBox, side);
@@ -133,7 +135,7 @@ export async function showCreator({ code = loadMyLook(), modal = false, commit =
     const fields = creatorFields(list,initial || starterLook(baseId(),hasPremium()),stage,(next,closeup) => {
       stage.setLook(next);
       focus(closeup);
-    }, {go,back,dice,saved,source,cancel:modal ? () => close(null) : null,
+    }, {go,back,saved,source,cancel:modal ? () => close(null) : null,
       onStep:step => { detail=step===2 ? 'torso' : 'face'; },
       finish:choice => {
         if (!isCurrent()) return close(null);

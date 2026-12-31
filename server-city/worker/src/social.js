@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Duels, check, Refusal } from './duel.js';
+import { characterNameKey } from '../../../js/free-slots.js';
 import { Directory } from './directory.js';
 
 const uuid = () => crypto.randomUUID();
@@ -23,11 +24,28 @@ export class SocialHub extends DurableObject {
       CREATE TABLE IF NOT EXISTS throttle(uid TEXT PRIMARY KEY, reset INTEGER, count INTEGER); `);
     this.directory = new Directory(this.sql);
     this.duels = new Duels(this);
+    // Migrate once in stable registration order. Preserve existing profiles,
+    // including duplicates. A later owner has to choose a free name to join.
+    if (!this.first("SELECT 1 FROM sqlite_master WHERE name='character_claims'")) {
+      ctx.storage.transactionSync(()=>{
+        this.sql.exec('CREATE TABLE character_claims(uid TEXT PRIMARY KEY, folded TEXT NOT NULL UNIQUE)');
+        const legacy=this.sql.exec('SELECT uid,name FROM people WHERE name IS NOT NULL ORDER BY rowid').toArray();
+        for (const {uid,name} of legacy) this.#claim(uid,name);
+      });
+    }
   }
   first(q,...args) { return this.sql.exec(q,...args).toArray()[0]; }
   person(uid) {
     return this.first(`SELECT uid,COALESCE(name,username) AS name,rider,username,lookup IS NOT NULL AS hasEmail
       FROM people JOIN handles USING(uid) WHERE uid=?`,uid);
+  }
+  #claim(uid,name) {
+    const folded=characterNameKey(name);
+    if (!folded) return false;
+    const owner=this.first('SELECT uid FROM character_claims WHERE folded=?',folded);
+    if (owner) return owner.uid===uid;
+    this.sql.exec('INSERT INTO character_claims(uid,folded) VALUES(?,?) ON CONFLICT(uid) DO UPDATE SET folded=excluded.folded',uid,folded);
+    return true;
   }
   #ensure(uid,name) {
     if (this.person(uid)) return;
@@ -38,6 +56,7 @@ export class SocialHub extends DurableObject {
     const lookup=await this.directory.digest(verifiedEmail);
     this.revoke(uid,false);
     this.#ensure(uid,name);
+    if (name) this.#claim(uid,name);
     this.directory.bind(uid,lookup);
   }
   links(uid) { return this.sql.exec('SELECT * FROM links WHERE sender=? OR recipient=?',uid,uid).toArray(); }
@@ -65,8 +84,21 @@ export class SocialHub extends DurableObject {
     return ticket;
   }
   rename(uid,name) {
-    this.directory.suggest(uid,name);
-    this.sql.exec('UPDATE people SET name=? WHERE uid=?',name,uid);
+    if (!this.#claim(uid,name)) return false;
+    const before=this.person(uid);
+    if (before?.name===name && this.first('SELECT name FROM people WHERE uid=?',uid).name===name) return true;
+    if (!before) this.#ensure(uid,name);
+    else {
+      this.directory.suggest(uid,name);
+      this.sql.exec('UPDATE people SET name=? WHERE uid=?',name,uid);
+    }
+    this.refresh(uid,'rename');
+    return true;
+  }
+  releaseCharacter(uid) {
+    // Keep the account handle, social sessions, rider ID and links intact.
+    this.sql.exec('DELETE FROM character_claims WHERE uid=?',uid);
+    this.sql.exec('UPDATE people SET name=NULL WHERE uid=?',uid);
     this.refresh(uid,'rename');
   }
   revoke(uid, erase) {
@@ -74,6 +106,7 @@ export class SocialHub extends DurableObject {
     for (const ws of this.ctx.getWebSockets(uid)) this.drop(ws,4001);
     this.duels.gone({uid});
     if (erase) {
+      this.sql.exec('DELETE FROM character_claims WHERE uid=?',uid);
       const peers = this.links(uid).map(l => l.sender === uid ? l.recipient : l.sender);
       this.sql.exec('DELETE FROM links WHERE sender=? OR recipient=?',uid,uid);
       this.sql.exec('DELETE FROM people WHERE uid=?',uid);

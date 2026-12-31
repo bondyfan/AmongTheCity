@@ -3,7 +3,7 @@
 export const previews = [
   ['homes', 'Vlastní bydlení', 'Zařízená garsonka na Stavařově je v ceně. Další byt nebo dům si koupíš za herní peníze.', 'home'],
   ['fleet', 'Až deset aut', 'Další auta koupíš za herní peníze. Po skončení Premium si jedno vybereš a ostatní počkají v archivu.', 'car'],
-  ['creator', 'Vlastní postava', 'Odemkneš 4 ženské postavy a uložíš si vlastní rysy tváře i proporce těla. Vzhled ti zůstane i po skončení Premium.', 'style'],
+  ['creator', 'Vlastní postava', 'Odemkneš všech 60 mužů a 60 žen. Uložíš si věk, vzhled obličeje i míry postavy. Vzhled ti zůstane i po skončení Premium.', 'style'],
   ['routes', 'Vlastní závody', 'Na mapě vyznačíš start, až 30 kontrolních bodů a cíl. Přátelé můžou závodit zdarma.', 'race'],
   ['rooms', 'Soukromý svět', 'Pro svoji partu nastavíš čas, počasí a provoz. Pozvaní hráči se připojí i bez Premium.', 'city'],
   ['tuning', 'Vlastní SPZ a lak', 'Značka, lak i disky ti zůstanou po skončení Premium. Výkon auta se nezmění.', 'car'],

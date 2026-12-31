@@ -38,6 +38,8 @@ export async function accountProxy(request, action, server, worker) {
     if (action === 'logout' && res.status !== 409) return reply({}, 200, '');
     if (action === 'delete' && res.ok) return reply({}, res.status, '');
     // A stale 401 must not clear a newer login in another tab.
+    if (res.status===403 && data.error==='premium_required') return reply({error:'premium_required'},403);
+    if (res.status===409 && data.error==='name_taken') return reply({error:'name_taken'},409);
     if (!res.ok) return reply({}, res.status);
     if (action === 'login' && !sessionRE.test(session)) return reply({}, 502);
     return reply(data, res.status, action === 'login' ? session : action === 'profile' ? key : undefined);

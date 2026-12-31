@@ -291,10 +291,14 @@ body:has(.menu-splash) :is(#atc-gear,#atc-menu button,#atc-menu a) { visibility:
   .mobile-start-help { inset:39dvh 5vw auto; width:auto; }
 }
 
-/* While the roster opens, keep the existing panel's close and backdrop
-   controls. The footer underneath shows actual model progress. */
-.fp.atc-pn-back.fp-loading { background: transparent; backdrop-filter: none; }
-.fp.fp-loading .atc-pn {
+/* The close control and the backdrop stay interactive over the map. */
+.atc-pn-back.fp-loading {
+  container-type:size; background:#090e14; backdrop-filter:none;
+  --paper:#fffaf3; --orange:#ff924a;
+}
+.fp-loading > .menu-splash { pointer-events:none; }
+#enter-overlay.fp-loading > :is(.loading-art,.loading-footer) { display:none; }
+.atc-pn-back.fp-loading .atc-pn {
   position: absolute;
   top: max(14px,env(safe-area-inset-top));
   right: max(14px,env(safe-area-inset-right));
@@ -303,5 +307,5 @@ body:has(.menu-splash) :is(#atc-gear,#atc-menu button,#atc-menu a) { visibility:
   border: none;
   background: #0a101acc;
 }
-.fp.fp-loading .atc-pn-head { padding: 6px; border: 0; }
-.fp.fp-loading :is(h2,.atc-pn-sub,.atc-pn-body) { display:none; }
+.atc-pn-back.fp-loading .atc-pn-head { padding: 6px; border: 0; }
+.atc-pn-back.fp-loading :is(h2,.atc-pn-sub,.atc-pn-body) { display:none; }

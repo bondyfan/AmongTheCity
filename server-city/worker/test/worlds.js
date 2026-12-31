@@ -111,6 +111,29 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   for (const [s, name] of [[A, 'Matěj'], [B, 'Pavel'], [C, 'Jana']]) {
     await api('character', s.session, { name, look: '1-m01-m01' });
   }
+  const look='1-m01-m01';
+  for (const name of ['MATĚJ','Matěj'.normalize('NFD'),'Ma\u200dtěj']) {
+    const conflict=await api('character',B.session,{name,look,version:1},409);
+    assert.deepEqual(conflict,{error:'name_taken'});
+  }
+  assert.equal((await api('profile',B.session)).character.name,'Pavel');
+  await api('character',A.session,{name:'božena černá',look,version:1},409);
+  await api('save',A.session,{...named,slot:'atc-save-free-p-'+'c'.repeat(32),
+    state:{...named.state,freeCharacter:{name:'matěj',realistic:false}}},409);
+  // A single SocialHub arbitrates even simultaneous requests by different accounts.
+  const racers=await Promise.all([login('nick1'),login('nick2')]);
+  const attempt=(p,name)=>fetch(w.base+'/account/character',{method:'POST',
+    headers:{Authorization:'Bearer '+p.session,'Content-Type':'application/json'},body:JSON.stringify({name,look})});
+  const replies=await Promise.all(racers.map((p,i)=>attempt(p,i?'Marek  K':'MAREK K')));
+  assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+  const winner=racers[replies.findIndex(r=>r.ok)], otherPlayer=racers.find(p=>p!==winner);
+  await api('character',winner.session,{name:'Volný',look,version:1});
+  await api('character',otherPlayer.session,{name:'Marek K',look});
+  await api('delete',winner.session,{},409);
+  await api('delete',winner.session,{uid:winner.uid});
+  await api('character',otherPlayer.session,{name:'Volný',look,version:1});
+  await api('logout',otherPlayer.session,{});
+  await api('character',B.session,{name:'Volný',look,version:1},409);
   const a = await join(A.session, 'relaxed');
   assert.ok(a.devModeMs > 0);
   assert.ok(!JSON.stringify(a.hello).includes('devModeMs'));
@@ -191,10 +214,59 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   d.c.send({t:'state',state:initial});
   await saved(again.session,'realistic',initial.x);
   assert.deepEqual((await api('profile',again.session)).positions.relaxed,finalPoint);
-  d.c.ws.close();
+
+  // Removing just the multiplayer character preserves both the account and
+  // social graph. A friend sees the account handle until a new name is set.
+  const social = async user => {
+    const { ticket } = await api('profile',user.session,{social:true,uid:user.uid});
+    const tab = client(w.base.replace('http:', 'ws:') + '/social', { protocols:['atc-social-v2',ticket] });
+    await tab.wait(m => m.type === 'state');
+    return tab;
+  };
+  const me = await social(again), friend = await social(B);
+  me.send({n:1,action:'username',data:{username:'Mates_123'}});
+  await me.wait(m => m.state?.username === 'Mates_123');
+  me.send({n:2,action:'request',data:{uid:B.uid}});
+  await friend.wait(m => m.state?.incoming[0]?.uid === again.uid);
+  friend.send({n:1,action:'accept',data:{uid:again.uid}});
+  await friend.wait(m => m.state?.friends[0]?.name === 'Matěj');
+  const remove = {remove:true,uid:again.uid,version:1};
+  await api('character',again.session,{...remove,uid:B.uid},409);
+  await api('character',again.session,{...remove,uid:undefined},409);
+  await api('character',again.session,{...remove,version:0},409);
+  assert.deepEqual((await api('profile',again.session)).character,again.character);
+  const unused = await api('join',again.session,{world:'relaxed',version:1});
+  assert.deepEqual(await api('character',again.session,remove),{character:null,positions:{}});
+  const cleared = await api('profile',again.session);
+  assert.equal(cleared.uid,again.uid);
+  assert.ok(cleared.devModeMs > 0);
+  assert.equal(cleared.character,null);
+  assert.deepEqual(cleared.positions,{});
+  assert.deepEqual(cleared.saves,again.saves);
+  const fallback = await friend.wait(m => m.state?.friends[0]?.name === 'Mates_123');
+  assert.equal(fallback.state.friends[0].uid,again.uid);
+  assert.equal(fallback.state.friends[0].username,'Mates_123');
+  await api('character',again.session,remove,409);
+  await api('character',again.session,again.character,409);
+  await api('character',B.session,{name:'MATĚJ',look,version:1});
+  const replacement = await api('character',again.session,{name:'Dalibor',look});
+  assert.equal(replacement.character.version,2);
+  await api('character',again.session,remove,409);
+  await api('character',again.session,{name:'Stará karta',look,version:1},409);
+  await api('join',again.session,{world:'relaxed',version:1},409);
+  assert.equal(await refuse('relaxed',unused.ticket),401);
+  await friend.wait(m => m.state?.friends[0]?.name === 'Dalibor' && m.state.friends[0].username === 'Mates_123');
+  // A live socket cannot keep the released name or repopulate the new profile.
+  assert.equal(await d.c.waitClose(),4001);
+  me.ws.close();
+  friend.ws.close();
+  assert.deepEqual((await api('profile',again.session)).positions,{});
   await api('logout', again.session);
   await api('profile', again.session, {}, 401);
   const last = await login('alpha');
+  assert.deepEqual(last.character,replacement.character);
+  assert.deepEqual(last.positions,{});
+  assert.deepEqual(last.saves,again.saves);
   await api('delete', last.session, {}, 409);
   await api('delete', last.session, {uid:last.uid});
   await api('profile', last.session, {}, 401);

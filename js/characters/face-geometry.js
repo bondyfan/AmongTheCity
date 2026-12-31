@@ -4,6 +4,7 @@ import { BufferGeometry, BufferAttribute } from 'three';
 import { FACE_COUNT, FRANK_BODY } from './face-code.js';
 import { frankWeights, sculptFrank, frankMaterial, incisors } from './frank.js';
 import { shapeBody } from './body-geometry.js';
+import { fullness, standardSize } from './measurements.js';
 import { matchesHGSource } from './hg-figure.js';
 
 const pending = new Map();
@@ -101,10 +102,21 @@ function normals(base, result) {
   dst.needsUpdate = true;
 }
 
-export function shapeFace(base, level, face, result, preset) {
+// The morph bank also drives age in the city, including distant LODs.
+function mature(face, delta) {
+  const values=face.slice();
+  for (const [i,gain] of [[0,-3.2],[1,1.3],[15,-1.7],[19,2.1],[22,-1.5],[24,1.1],
+    [25,1.4],[29,-1.6],[40,-1.2],[47,-1.3]]) {
+    values[i]=Math.max(-3,Math.min(3,values[i]+gain*delta));
+  }
+  return values;
+}
+
+export function shapeFace(base, level, face, result, preset, ageDelta=0) {
   if (!matchesFace(base,level)) return base;
   const frank=preset==='frank';
   if (frank) face=frankWeights(face);
+  if (ageDelta) face=mature(face,ageDelta);
   if (!result) {
     result = new BufferGeometry();
     for (const [k,v] of Object.entries(base.attributes)) {
@@ -149,7 +161,7 @@ export function shapeFace(base, level, face, result, preset) {
 
 // The motion layer can replace skin weights without a change of LOD.
 // Work on the actual draw geometry, after its weights have been selected.
-export function bindFace(person, values, redraw, preset, proportions) {
+export function bindFace(person, values, redraw, preset, proportions, size) {
   const mesh=person.parts.cluster, av=person.avatar, dispose=person.dispose;
   let bank, loading, source, result, dirty=true, closed=false;
   const frank=preset==='frank' && av.id===FRANK_BODY;
@@ -192,8 +204,13 @@ export function bindFace(person, values, redraw, preset, proportions) {
       source.addEventListener('dispose',release);
     }
     const level=mesh.geometry.userData.hgLevel;
-    result=shapeFace(g,bank[level],values,result===source ? null : result,person.preset);
-    if (result!==g && proportions) shapeBody(result,av.rig.dims,proportions);
+    const delta=size ? (size.age-standardSize(av.meta).age)/45 : 0;
+    result=shapeFace(g,bank[level],values,result===source ? null : result,person.preset,delta);
+    if (result!==g) {
+      result.userData.ageDelta=delta;
+      if (proportions || size) shapeBody(result,av.rig.dims,proportions,fullness(av.meta,size),
+        av.meta.sex==='f' ? size : null);
+    }
     dirty=false;
     return result;
   };
@@ -204,9 +221,10 @@ export function bindFace(person, values, redraw, preset, proportions) {
     release();
     dispose();
   };
-  return (next,body) => {
+  return (next,body,measurements) => {
     values=next;
     proportions=body;
+    size=measurements;
     dirty=true;
     if (!values) release();
   };

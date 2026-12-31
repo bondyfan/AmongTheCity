@@ -15,7 +15,7 @@ const features = {
     'Uprav si značku, lak nebo kola. Výkon auta zůstane stejný.',
     'Můžeš dál jezdit se současnou značkou a vzhledem.', 'Zpět k autu'),
   creator: choice('Vlastní postava',
-    'S Premium odemkneš 4 ženské postavy a uložíš si vlastní rysy tváře i proporce těla.',
+    'S Premium odemkneš všech 60 mužů a 60 žen. Uložíš si věk, vzhled obličeje i míry postavy.',
     'Zdarma máš na výběr 8 mužů. Svůj uložený vzhled si můžeš ponechat.', 'Zpět do editoru'),
   style: choice('Další uložený outfit',
     'S Premium si můžeš uložit až 20 outfitů.',

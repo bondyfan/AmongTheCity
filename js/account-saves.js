@@ -40,7 +40,7 @@ export function accountSaves({ uid, saves = {} }, send, warn) {
     const key = uid + ':' + slot + ':pending';
     let base = saves[slot]?.revision ?? null;
     let raw = saves[slot]?.state ? JSON.stringify(saves[slot].state) : null;
-    let pending, sending, conflict = false;
+    let pending, sending, transfer, deleting = false, conflict = false;
     try {
       const row = JSON.parse(localStorage.getItem(key));
       if (row && row.revision !== base) {
@@ -58,7 +58,7 @@ export function accountSaves({ uid, saves = {} }, send, warn) {
     function flush() {
       if (!pending || sending || conflict || current !== account) return;
       const row = sending = pending;
-      send('save', { uid, slot, base, revision: row.revision, state: row.state }).then(() => {
+      transfer = send('save', { uid, slot, base, revision: row.revision, state: row.state }).then(() => {
         base = row.revision;
         sending = null;
         if (pending === row) pending = null;
@@ -66,7 +66,7 @@ export function accountSaves({ uid, saves = {} }, send, warn) {
           const disk = JSON.parse(localStorage.getItem(key));
           if (disk?.revision === base) localStorage.removeItem(key);
         } catch { /* nothing to clean */ }
-        flush();
+        return flush();
       }, e => {
         sending = null;
         conflict = e.status === 409;
@@ -74,9 +74,10 @@ export function accountSaves({ uid, saves = {} }, send, warn) {
           ? 'Postup se změnil jinde. Kopie zůstala tady, znovu načti hru.'
           : 'Uloženo v prohlížeči. Přenos na účet se zatím nezdařil.');
       });
+      return transfer;
     }
     function write(value) {
-      if (current !== account) throw Error('Účet se změnil.');
+      if (current !== account || deleting) throw Error('Účet nebo postava se změnily.');
       const disk = JSON.parse(localStorage.getItem(key));
       if (disk && disk.revision !== pending?.revision && disk.revision !== sending?.revision &&
           disk.revision !== base) throw Error('V jiné kartě čeká novější uložení.');
@@ -87,11 +88,33 @@ export function accountSaves({ uid, saves = {} }, send, warn) {
       pending = row;
       flush();
     }
+    // Unlike an autosave, a deletion needs an explicit server acknowledgement.
+    // Never queue a destructive operation to run on a later login.
+    async function deleteFree(stillCurrent) {
+      if (deleting || current !== account || conflict || !raw ||
+          (slot !== regionKey(FREE_SAVE_KEY) && !freeSlotId(slot))) return false;
+      deleting = true;
+      try {
+        if (pending) await (sending ? transfer : flush());
+        if (current !== account || conflict || pending || localStorage.getItem(key) !== null ||
+            !stillCurrent()) return false;
+        const revision = crypto.randomUUID();
+        const reply = await send('save', { uid, slot, base, revision, state:null });
+        if (reply?.revision !== revision) return false;
+        base = revision;
+        raw = null;
+        saves[slot] = {revision,state:null};
+        return true;
+      } finally {
+        deleting = false;
+      }
+    }
     const local = makeStore({
       getItem: k => k === slot ? raw : null,
       setItem(k, v) { if (k === slot) write(v); else localStorage.setItem(uid+':'+k, v); },
       removeItem(k) { if (k === slot) write(null); else localStorage.removeItem(uid+':'+k); },
     }, slot);
+    local.deleteFree = deleteFree;
     stores.set(slot, { store:local, flush });
     flush();
     return local;
@@ -113,7 +136,7 @@ export function guestCopies() {
     const name = person?.name;
     if (person && slot !== SAVE_KEY)
       person.bag = bagSnapshot(freeSlotId(slot) ? slot + '-bag' : regionKey(FREE_BAG_KEY),person.bag);
-    return [{ label: slot === SAVE_KEY ? 'kampaň' : name ? 'postavu ' + name : 'volnou hru',
+    return [{ name,label: slot === SAVE_KEY ? 'kampaň' : name ? 'postavu ' + name : 'volnou hru',
       copy: () => target.peek().reason === 'empty' && target.save(source.state, source.state.savedAt || Date.now()) }];
   });
 }

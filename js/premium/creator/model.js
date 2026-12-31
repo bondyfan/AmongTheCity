@@ -7,9 +7,6 @@ export const FREE_PRESETS = Object.freeze([
   'hg_owen', 'hg_rudolf', 'hg_petr', 'hg_filip',
   'hg_ben', 'hg_zdenek', 'hg_eduard', 'hg_adam',
 ]);
-export const WOMEN_PRESETS = Object.freeze([
-  'hg_gwen', 'hg_vera', 'hg_natalie', 'hg_petra',
-]);
 const presetCodes = new Set(FREE_PRESETS.map(body => encodeLook({body})));
 
 export function freeIdentities(identities = creatorOptions().identities) {
@@ -18,11 +15,15 @@ export function freeIdentities(identities = creatorOptions().identities) {
 }
 
 function premiumIdentity(a) {
-  return a?.sex === 'm' || (a?.sex === 'f' && WOMEN_PRESETS.includes(a.id));
+  return a?.sex === 'm' || a?.sex === 'f';
 }
 
 export function availableIdentities(premium, identities = creatorOptions().identities) {
-  return premium === true ? identities.filter(premiumIdentity) : freeIdentities(identities);
+  const free=freeIdentities(identities);
+  if (premium!==true) return free;
+  const women=identities.filter(a=>a.sex==='f');
+  return [...free,...identities.filter(a=>a.sex==='m' && !FREE_PRESETS.includes(a.id)),
+    ...women.filter(a=>a.id==='hg_kamila'),...women.filter(a=>a.id!=='hg_kamila')];
 }
 
 export function starterLook(seed, premium) {
@@ -41,9 +42,7 @@ export function allowedChoice(code, saved, premium) {
   const body = decodeLook(code).body;
   const person = entry(body);
   if (premium !== true) return person?.sex === 'm' && presetCodes.has(code);
-  // An older slot may use a woman no longer listed. Editing that same
-  // person must not make her available for new characters.
-  return premiumIdentity(person) || (creatorLook(saved) !== null && decodeLook(saved).body === body);
+  return premiumIdentity(person);
 }
 
 // COCO owns the haircut entitlement. It cannot change a face or a body.

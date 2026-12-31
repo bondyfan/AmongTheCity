@@ -9,8 +9,9 @@ import { setCatalog, entry } from '../../../js/characters/cast.js';
 import { validLook, decodeLook } from '../../../js/characters/appearance.js';
 import { sanitizeName } from '../../../js/nickname.js';
 import { parse, SAVE_VERSION } from '../../../js/savegame.js';
-import { validSaveSlot, freeSlotId } from '../../../js/free-slots.js';
+import { validSaveSlot, freeSlotId, characterNameKey } from '../../../js/free-slots.js';
 import { sessionSeconds } from '../../account-proxy.js';
+import { authorizeCharacterLook } from '../../../js/premium/creator/authorize.js';
 import { checkpoint } from './checkpoints.js';
 
 // The profile validator needs both catalogues even when a client streams
@@ -24,6 +25,8 @@ const hash = async input => {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 };
 const keyRE = /^([a-f0-9]{64})\.([a-f0-9]{32})$/;
+const taken = () => ({status:409,error:'name_taken'});
+const soloId = slot => freeSlotId(slot) || (slot.startsWith('atc-save-free') ? 'ordinary' : null);
 const fail = status => ({ status });
 const ok = data => ({ status: 200, ...data });
 // Only the signed-in tab gets this hint. Keep it out of tickets, public
@@ -51,6 +54,12 @@ export class PlayerProfile extends DurableObject {
       saves[slot] = { revision, state: data ? JSON.parse(data) : null };
     return ok({ uid: p.uid, character: p.character, positions: p.positions ?? {}, saves, ...devAccess(p) });
   }
+  hasSoloName(key,except) {
+    for (const row of this.sql.exec("SELECT slot,json_extract(data,'$.freeCharacter.name') AS name FROM saves WHERE data IS NOT NULL")) {
+      if (soloId(row.slot) && soloId(row.slot)!==except && characterNameKey(row.name)===key) return true;
+    }
+    return false;
+  }
   // Synchronous compare and swap. Keep a revision on reset so an old tab
   // cannot resurrect a cleared campaign. Retrying the same write is safe.
   saveGame(p, { uid, slot, base, revision, state }) {
@@ -64,6 +73,12 @@ export class PlayerProfile extends DurableObject {
       if (state?.v !== SAVE_VERSION || !Number.isSafeInteger(state.savedAt) || state.savedAt <= 0) return fail(422);
       const clean = parse(JSON.stringify(state));
       if (!clean.ok || (freeSlotId(slot) && !clean.state.freeCharacter)) return fail(422);
+      const key=characterNameKey(clean.state.freeCharacter?.name);
+      if (key && soloId(slot)) {
+        const old=this.sql.exec("SELECT json_extract(data,'$.freeCharacter.name') AS name FROM saves WHERE slot=?",slot).toArray()[0];
+        if (key!==characterNameKey(old?.name) &&
+            (key===characterNameKey(p.character?.name) || this.hasSoloName(key,soloId(slot)))) return taken();
+      }
       json = JSON.stringify(clean.state);
     }
     this.sql.exec('INSERT OR REPLACE INTO saves(slot,revision,data) VALUES(?,?,?)',slot,revision,json);
@@ -94,6 +109,15 @@ export class PlayerProfile extends DurableObject {
     this.save(p);
     return ok({ uid:p.uid });
   }
+  async leaveWorlds(p) {
+    // Drop the old character before its name is reused. Only address rooms
+    // visited by the authenticated profile, never a world supplied by a client.
+    await Promise.all(WORLDS.filter(world=>p.visits?.[world]).map(async world=>{
+      const room=this.env.COOP.getByName(world,{locationHint:'weur'});
+      const response=await room.fetch('https://coop/profile/leave',{method:'POST',headers:{'x-atc-uid':p.uid}});
+      if (!response.ok) throw Error('Could not close the old character');
+    }));
+  }
   async account(session, action, data) {
     const p = this.load();
     if (!p || p.session !== session || p.until <= Date.now()) return fail(401);
@@ -122,9 +146,11 @@ export class PlayerProfile extends DurableObject {
     if (action === 'save') return this.saveGame(p, data);
     if (action === 'delete') {
       // Older game tabs only asked to delete a multiplayer character.
-      if (data.uid !== p.uid && this.sql.exec('SELECT 1 FROM saves WHERE data IS NOT NULL LIMIT 1').toArray().length)
-        return fail(409);
-      if (p.social) await this.ctx.blockConcurrencyWhile(() => this.env.SOCIAL.getByName('friends').revoke(p.uid, true));
+      if (data.uid !== p.uid) return fail(409);
+      await this.ctx.blockConcurrencyWhile(async()=>{
+        await this.leaveWorlds(p);
+        if (p.social) await this.env.SOCIAL.getByName('friends').revoke(p.uid,true);
+      });
       this.sql.exec('DELETE FROM saves');
       this.sql.exec('DELETE FROM profile');
       return ok({});
@@ -139,21 +165,51 @@ export class PlayerProfile extends DurableObject {
       return ok({});
     }
     if (action === 'character') {
+      if (data.remove === true) {
+        if (data.uid !== p.uid || !p.character || data.version !== p.character.version) return fail(409);
+        return this.ctx.blockConcurrencyWhile(async () => {
+          await this.leaveWorlds(p);
+          await this.env.SOCIAL.getByName('friends').releaseCharacter(p.uid);
+          // Keep the high-water mark so an old tab cannot edit a replacement.
+          p.lastCharacterVersion = p.character.version;
+          p.character = null;
+          delete p.positions;
+          delete p.ticket;
+          delete p.visits;
+          this.save(p);
+          return ok({ character: null, positions: {} });
+        });
+      }
       const { name, look } = data;
       if (!name || typeof name !== 'string' || name !== sanitizeName(name) ||
           !look || validLook(look) !== look || entry(decodeLook(look).head)?.head === false) return fail(422);
-      if (p.character && data.version !== p.character.version) return fail(409);
-      p.character = { name, look, version: (p.character?.version || 0) + 1 };
-      if (p.social) await this.ctx.blockConcurrencyWhile(() => this.env.SOCIAL.getByName('friends').rename(p.uid, name));
-      delete p.ticket;
-      this.save(p);
-      return ok({ character: p.character });
+      if ((data.version ?? 0) !== (p.character?.version ?? 0)) return fail(409);
+      if (!characterNameKey(name)) return fail(422);
+      if (characterNameKey(name)!==characterNameKey(p.character?.name) && this.hasSoloName(characterNameKey(name))) return taken();
+      return this.ctx.blockConcurrencyWhile(async()=>{
+        // Legacy looks remain valid for older clients. New HG selections
+        // use the verified account, never the premium flag from the browser.
+        if (entry(decodeLook(look).body)?.hg && !p.autoDev &&
+            !await authorizeCharacterLook(this.env,p,{look,version:p.character?.version}))
+          return {status:403,error:'premium_required'};
+        if (!await this.env.SOCIAL.getByName('friends').rename(p.uid,name)) return taken();
+        if (p.character && p.character.name!==name) await this.leaveWorlds(p);
+        p.social=true;
+        p.character = { name, look, version: (p.character?.version ?? p.lastCharacterVersion ?? 0) + 1 };
+        delete p.ticket;
+        this.save(p);
+        return ok({ character: p.character });
+      });
     }
     if (action === 'join' && WORLDS.includes(data.world)) {
       if (!p.character || data.version !== p.character.version) return fail(409);
-      p.ticket = { secret: data.secret, world: data.world, until: Date.now() + 30000 };
-      this.save(p);
-      return ok({ uid: p.uid, character: p.character, position: p.positions?.[data.world] ?? null, ...devAccess(p) });
+      return this.ctx.blockConcurrencyWhile(async()=>{
+        if (!await this.env.SOCIAL.getByName('friends').rename(p.uid,p.character.name)) return taken();
+        p.social=true;
+        p.ticket = { secret: data.secret, world: data.world, until: Date.now() + 30000 };
+        this.save(p);
+        return ok({ uid: p.uid, character: p.character, position: p.positions?.[data.world] ?? null, ...devAccess(p) });
+      });
     }
     return fail(400);
   }

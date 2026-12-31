@@ -6,7 +6,7 @@ import { setCatalog } from '../js/characters/cast.js';
 import { creatorLook, creatorOptions, decodeLook, encodeLook, loadMyLook, saveMyLook,
   selectLookSlot, withCut } from '../js/characters/appearance.js';
 import { neutralFace } from '../js/characters/face-code.js';
-import { FREE_PRESETS, WOMEN_PRESETS, availableIdentities, allowedChoice, freeIdentities, starterLook } from '../js/premium/creator/model.js';
+import { FREE_PRESETS, availableIdentities, allowedChoice, freeIdentities, starterLook } from '../js/premium/creator/model.js';
 import { authorizeCharacterLook } from '../js/premium/creator/authorize.js';
 import { bindPremiumAccount, hasPremium, refreshPremium } from '../js/premium/access.js';
 import { parse, serialize } from '../js/savegame.js';
@@ -24,13 +24,14 @@ const styled = withCut(edited,'wave');
 
 beforeEach(() => setCatalog([legacy,...hg]));
 
-test('eight men for free and four Premium women, all with complete morph assets', () => {
+test('eight men for free and the full Premium catalogue, all with complete morph assets', () => {
   const people = freeIdentities();
   assert.deepEqual(people.map(a=>a.id),FREE_PRESETS);
   assert.equal(new Set(FREE_PRESETS).size,8);
   const women = availableIdentities(true).filter(a=>a.sex==='f');
-  assert.deepEqual(new Set(women.map(a=>a.id)),new Set(WOMEN_PRESETS));
-  assert.equal(women.length,4);
+  assert.equal(women[0].id,'hg_kamila');
+  assert.equal(women.length,60);
+  assert.equal(new Set(availableIdentities(true).map(a=>a.id)).size,120);
   assert.ok(people.every(a=>a.sex==='m'));
   for (const group of [people,women]) {
     for (const key of ['build','tone']) assert.equal(new Set(group.map(a=>a[key])).size,4);
@@ -52,17 +53,17 @@ test('partial banks and reordered catalogs never unlock other identities', () =>
   assert.deepEqual(seeds.map(s=>starterLook(s,false)),picks);
   setCatalog(hg.filter(a=>['hg_zoey','hg_petra'].includes(a.id)));
   assert.equal(starterLook('u',false),'');
-  assert.equal(starterLook('u',true),base('hg_petra'));
+  assert.ok([base('hg_petra'),base('hg_zoey')].includes(starterLook('u',true)));
   assert.equal(allowedChoice(base('hg_owen'),null,false),false);
   setCatalog(hg.filter(a=>a.id==='hg_zoey'));
   assert.equal(starterLook('u',false),'');
-  assert.equal(starterLook('u',true),'');
+  assert.equal(starterLook('u',true),base('hg_zoey'));
 });
 
 test('only exact unedited presets and this slot’s original are Free, including after expiry', () => {
   for (const {id,sex} of creatorOptions().identities) {
     assert.equal(allowedChoice(base(id),null,false),FREE_PRESETS.includes(id));
-    assert.equal(allowedChoice(base(id),null,true),sex==='m'||WOMEN_PRESETS.includes(id));
+    assert.equal(allowedChoice(base(id),null,true),true);
     assert.equal(allowedChoice(base(id),base(id),false),true);
   }
   for (const value of ['4-frank',base('hg_gwen'),edited,styled,encodeLook({body:'hg_gwen',face}),
@@ -79,13 +80,13 @@ test('only exact unedited presets and this slot’s original are Free, including
   }
 });
 
-test('a retired female preset can still be customized with Premium in her original slot only', async () => {
+test('a formerly retired preset can now be edited with Premium in any slot', async () => {
   const saved = base('hg_zoey');
   const updated = encodeLook({body:'hg_zoey',face});
   assert.equal(allowedChoice(saved,saved,false),true);
   assert.equal(allowedChoice(updated,saved,false),false);
-  assert.equal(allowedChoice(updated,null,true),false);
-  assert.equal(allowedChoice(updated,base('hg_vera'),true),false);
+  assert.equal(allowedChoice(updated,null,true),true);
+  assert.equal(allowedChoice(updated,base('hg_vera'),true),true);
   assert.equal(allowedChoice(updated,saved,true),true);
   const profile = {uid,character:{look:saved,version:4}};
   const change = {uid,look:updated,version:4};
@@ -168,4 +169,25 @@ test('expired edits remain playable with the exact code, inventory, progress and
   assert.equal(disk.get('atc-save-free'),before);
   assert.deepEqual(decodeLook(profile.code).proportions,[2,-1,3,1]);
   saveMyLook('');
+});
+
+test('v7 measurements round-trip at packet limits and survive a haircut',()=>{
+  for (const [age,cm,kg,bust,seat] of [[15,140,45,0,0],[60,200,150,3,3],[18,177,71,-3,2],[36,187,94,0,0]]) {
+    const size={age,cm,kg,bust,seat};
+    const face=neutralFace().map((_,i)=>i%7-3);
+    const code=encodeLook({body:'hg_kamila',size,face});
+    assert.deepEqual(decodeLook(code).size,size);
+    assert.deepEqual(decodeLook(code).face,face);
+    assert.equal(creatorLook(code),code);
+    assert.equal(allowedChoice(code,null,false),false);
+    assert.equal(withCut(withCut(code,'wave'),''),code);
+    const big=encodeLook({body:'hg_abcdefghi',face:face.map(()=>3),size,cut:'bob'});
+    assert.equal(big.length,39);
+    assert.deepEqual(decodeLook(big).size,size);
+    assert.equal(decodeLook(big.slice(0,-4)+'____'),null);
+  }
+  for (const invalid of [{age:14},{age:61},{age:17,seat:1},{age:16,bust:-1},{kg:151},{cm:201},{cm:139},{seat:4}]) {
+    assert.equal(encodeLook({body:'hg_kamila',size:{age:20,cm:160,kg:65,...invalid}}),'');
+  }
+  assert.equal(creatorLook(encodeLook({body:'hg_owen',size:{age:29,cm:160,kg:65,seat:1}})),null);
 });

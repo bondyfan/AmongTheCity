@@ -17,3 +17,10 @@ export function characterName(value) {
   const name = value.normalize('NFC').trim().replace(/\p{Zs}+/gu,' ');
   return [...name].length <= NAME_LIMIT && /^[\p{L}\p{N}][\p{L}\p{N}\p{M} .’'-]*$/u.test(name) ? name : '';
 }
+
+// Compare what the player can see, independently of the spelling kept in the save.
+export function characterNameKey(name) {
+  return String(name ?? '').normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu,'')
+    .trim().replace(/\s+/gu,' ').toLowerCase().normalize('NFC');
+}
+export const nameTaken='Tohle jméno už používá jiná postava. Vyber jiné.';

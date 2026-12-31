@@ -40,6 +40,31 @@ function destination(sp) {
   placeName.textContent = sp?.devPlace || (near ? sp.place.name : '');
 }
 
+// Reuse the landing map without starting the gameplay artwork or its music.
+// The original panel keeps ownership of Escape, backdrop and cancellation.
+function characters(panel) {
+  if (!root && document.getElementById('enter-overlay')) {
+    if (panel) hide();
+    else mount();
+  }
+  const host=panel?.root ?? root;
+  const map=country?.cloneNode(true);
+  if (!map || !host) return {progress(){},close(){}};
+  map.querySelector('.menu-retry')?.remove();
+  const status=map.querySelector('.menu-status');
+  const progress=(count,total)=>{
+    const n=total>0 ? Math.min(100,Math.floor(count/total*100)) : 0;
+    status.textContent='Načítám postavy · '+n+' %';
+  };
+  progress(0,1);
+  host.classList.add('fp-loading');
+  host.prepend(map);
+  return {progress,close() {
+    map.remove();
+    host.classList.remove('fp-loading');
+  }};
+}
+
 function begin(text) {
   setLoadingAudio(true);
   mount();
@@ -136,9 +161,9 @@ function fail(error) {
 }
 
 export const loading = {
-  begin, enter, phase, step, destination, fail,
+  begin, enter, phase, step, destination, fail, characters,
   country: () => country?.cloneNode(true),
   progress: () => work?.value() ?? 0,
-  catalogueLoaded() { catalogueReady = true; step('people'); },
+  catalogueLoaded() { catalogueReady = true; },
   hide, complete,
 };

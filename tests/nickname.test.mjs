@@ -159,13 +159,22 @@ test('the menu gates the server button on a surviving name', () => {
   const s = src('menu.js');
   const lobby = src('multiplayer.js');
   assert.match(s, /await chooseMultiplayer\(\)/);
-  assert.match(lobby, /value = sanitizeName\(nameIn\.value\);\s+if \(value\) p.close\(\);/);
+  assert.match(lobby, /value = sanitizeName\(nameIn\.value\);\s+if \(freeNameTaken\(value\)\) \{\s+value='';\s+label.textContent=nameTaken;\s+nameIn.focus\(\);\s+\} else if \(value\) p.close\(\);/);
   assert.match(lobby, /if \(!name\) continue/);
   const start = s.indexOf("play.addEventListener('click'");
   const end = s.indexOf("pick('single',choice)",start);
   assert.ok(start >= 0 && end > start);
   const solo = s.slice(start,end);
   assert.match(solo, /await chooseFreeCharacter\(\)/);
-  assert.match(solo, /choice.name = loadName\(\)/);
+  assert.match(solo, /choice\.name = choice\.freeName \|\| loadName\(\)/);
   assert.doesNotMatch(solo, /chooseMultiplayer|sanitizeName|if\s*\(\s*!choice.name/);
+});
+
+test('the same visible character name has one key in the roster and across accounts', async()=>{
+  const {characterNameKey:key}=await import('../js/free-slots.js');
+  const original=key('Štěpán Vlk');
+  for(const name of ['ŠTĚPÁN  VLK',' Štěpán Vlk '.normalize('NFD'),'Štěpán\u200d Vlk','Štěpán Ｖlk'])
+    assert.equal(key(name),original);
+  assert.notEqual(key('Štěpán Vlčák'),original);
+  assert.equal(key('\u200d\ufe0f'),'');
 });

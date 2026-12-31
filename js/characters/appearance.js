@@ -12,6 +12,7 @@
 
 import { catalog, entry, pool, strHash } from './cast.js';
 import { decodeFaceLook, packFace, packBody, zeroFaceCode, FRANK_BODY } from './face-code.js';
+import { packMeasures, unpackMeasures } from './measurements.js';
 
 export const LOOK_VERSION = '2';
 export const LOOK_KEY = 'atc-look';
@@ -30,12 +31,17 @@ export function encodeLook(look) {
   const body = String(look?.body ?? ''), head = String(look?.head ?? body);
   const cut = look?.cut;
   if (cut != null && (typeof cut !== 'string' || !Object.hasOwn(cuts, cut))) return '';
-  if (look?.preset != null || look?.face != null || look?.proportions != null || (cut && body.startsWith('hg_'))) {
+  if (look?.preset != null || look?.face != null || look?.size != null || look?.proportions != null || (cut && body.startsWith('hg_'))) {
     if (head !== body || !/^hg_[a-z]{1,9}$/.test(body)) return '';
     if (look.preset != null && (look.preset !== 'frank' || body !== FRANK_BODY)) return '';
     const payload = look.face == null ? '' : packFace(look.face);
     const shape = look.proportions == null ? '' : packBody(look.proportions);
     if (payload == null || shape == null) return '';
+    if (look.size != null) {
+      if (shape) return '';
+      const packed = packMeasures(look.face ?? Array(50).fill(0),look.size);
+      return packed ? '7'+(cutLetter[cut] || '-')+(look.preset ? 'F' : body.slice(3))+packed : '';
+    }
     if (cut) {
       const edits = shape ? (payload || zeroFaceCode)+shape : payload;
       return '6'+cutLetter[cut]+(look.preset ? 'F' : body.slice(3))+(edits ? '-'+edits : '');
@@ -52,6 +58,14 @@ export function encodeLook(look) {
 export function decodeLook(code) {
   if (typeof code !== 'string' || code.length >= 40) return null;
   if (/^[345]-/.test(code)) return decodeFaceLook(code);
+  if (code[0] === '7') {
+    const m=/^7([-CWHQB])([a-z]{1,9}|F)([A-Za-z0-9_-]{28})$/.exec(code);
+    const data=m && unpackMeasures(m[3]);
+    if (!data) return null;
+    const body=m[2]==='F' ? FRANK_BODY : 'hg_'+m[2];
+    const cut=Object.keys(cutLetter).find(k=>cutLetter[k]===m[1]);
+    return {head:body,body,...data,...(cut && {cut}),...(m[2]==='F' && {preset:'frank'})};
+  }
   if (code[0] === '6') {
     const match = styledHG.exec(code);
     if (!match) return null;
@@ -114,6 +128,7 @@ export function validLook(code) {
   if (!d) return null;
   const b = entry(d.body);
   if (!wearable(b)) return null;
+  if ((d.size?.bust || d.size?.seat) && b.sex!=='f') return null;
   if (b.hg) return encodeLook(d);
   const h = entry(d.head);
   return encodeLook({ body: b.id, head: wearable(h) && fits(h, b) ? h.id : b.id, cut: d.cut });
@@ -159,7 +174,7 @@ export function describeLook(code) {
   const body = entry(d.body), head = entry(d.head);
   return { sex: body.sex, tone: body.tone ?? 0, style: body.style ?? 'casual', head, body,
     ...(d.cut && {cut:d.cut}), ...(d.face && {face:d.face}), ...(d.preset && {preset:d.preset}),
-    ...(d.proportions && {proportions:d.proportions}) };
+    ...(d.proportions && {proportions:d.proportions}), ...(d.size && {size:d.size}) };
 }
 
 // ---- who has chosen what -------------------------------------------------------

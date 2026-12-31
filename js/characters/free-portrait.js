@@ -8,6 +8,7 @@ import { decodeLook, validLook } from './appearance.js';
 import { portraitLight } from './portrait-light.js';
 import { faceMaps, portraitGeometry } from './portrait-detail.js';
 import { bindFace } from './face-geometry.js';
+import { standardSize } from './measurements.js';
 
 const rigid = new Float32Array(new Matrix4().elements);
 const noGuides = new Float32Array(4);
@@ -44,7 +45,7 @@ export async function freePortrait(canvas, signal, failed) {
   const light = new OrthographicCamera(-1,1,1,-1,.1,4.1);
   light.coordinateSystem = WebGPUCoordinateSystem;
   const direction = new Vector3(-.69,.45,-.76).normalize();
-  const transform = new Matrix4(), uniforms = new Float32Array(68);
+  const transform = new Matrix4(), uniforms = new Float32Array(72);
   const resize = new ResizeObserver(schedule);
   function close() {
     if (disposed) return;
@@ -128,6 +129,7 @@ export async function freePortrait(canvas, signal, failed) {
     camera.position.toArray(uniforms,60);
     direction.toArray(uniforms,64);
     uniforms[67] = light.right / 512;
+    uniforms[68] = g.userData.ageDelta || 0;
     let pose = mesh.skeleton?.boneMatrices ?? rigid;
     const garment = m.userData.garment;
     uniforms[43] = 0;
@@ -183,14 +185,14 @@ export async function freePortrait(canvas, signal, failed) {
       target.depth = device.createTexture({...opts,format:'depth24plus'});
       target.color = device.createTexture({...opts,format});
     }
-    const height = actor.avatar.height;
+    const height = actor.avatar.height * actor.group.scale.y;
     const portrait = closeup && target===main && actor.avatar.meta?.hg;
     const frank = portrait && actor.preset==='frank';
     const crest = portrait && actor.cut==='crest';
-    const y = closeup ? height-(crest ? .08 : frank ? .095 : portrait ? .129 : .14) : height*(torso ? .675 : .52);
+    const y = closeup ? height-(crest ? .08 : frank ? .095 : portrait ? .129 : .14) : torso ? height*.675 : 1;
     camera.aspect = w/h;
     camera.fov = crest ? 21 : portrait ? 17 : 28;
-    const distance = frank ? 1.17 : portrait ? 1.27 : closeup ? .93 : height*(torso ? 1.53 : 2.52);
+    const distance = frank ? 1.17 : portrait ? 1.27 : closeup ? .93 : torso ? height*1.53 : 4.55;
     camera.position.set(0,y+(frank ? -.11 : .04), -distance * Math.max(1,.54/camera.aspect));
     camera.lookAt(0,y,0);
     camera.updateMatrixWorld();
@@ -238,6 +240,7 @@ export async function freePortrait(canvas, signal, failed) {
     device.queue.submit([encoder.finish()]);
     canvas.dataset.api = 'webgpu';
     canvas.dataset.body = actor.avatar.id;
+    canvas.dataset.height = String(Math.round(height*100));
     canvas.dataset.preset = actor.preset ?? '';
     canvas.dataset.shaped = String(rows[0].shaped);
     canvas.dataset.proportioned = String(rows[0].proportioned);
@@ -269,7 +272,7 @@ export async function freePortrait(canvas, signal, failed) {
       if (look && updateFace && person.avatar.id === look.body && person.preset===look.preset && outfit === worn) {
         person.haircut(look.cut);
         if (returningTo) returningTo = look;
-        else updateFace(look.face,look.proportions);
+        else updateFace(look.face,look.proportions,look.size);
         current = code;
       } else if (current !== code || outfit !== worn) {
         cancelAnimationFrame(rewindFrame);
@@ -281,7 +284,15 @@ export async function freePortrait(canvas, signal, failed) {
         outfit = worn;
         const av = person.avatar;
         const selected = decodeLook(code);
-        updateFace = av.meta?.hg ? bindFace(person,selected?.face,schedule,selected?.preset,selected?.proportions) : null;
+        updateFace = null;
+        if (av.meta?.hg) {
+          const apply = bindFace(next,selected.face,schedule,selected.preset,selected.proportions,selected.size);
+          updateFace = (face,body,size) => {
+            next.group.scale.setScalar(size ? size.cm/(100*av.height) : 1);
+            apply(face,body,size);
+          };
+          updateFace(selected.face,selected.proportions,selected.size);
+        }
         if (av.selectDetail) {
           av.selectDetail(0,person.parts.cluster.geometry);
           av.detailWait?.then(() => { if (next === person) schedule(); });
@@ -322,6 +333,13 @@ export async function freePortrait(canvas, signal, failed) {
     cancelAnimationFrame(rewindFrame);
     const start = performance.now();
     returningTo = to;
+    const baseSize = standardSize(person.avatar.meta);
+    function blendSize(t) {
+      if (!from.size && !returningTo.size) return;
+      const start = from.size || baseSize, end = returningTo.size || baseSize;
+      const mix = k => end[k] !== (to.size || baseSize)[k] ? end[k] : start[k]*(1-t)+end[k]*t;
+      return {cm:mix('cm'),kg:mix('kg'),age:mix('age'),bust:mix('bust'),seat:mix('seat')};
+    }
     // Let a new slider respond immediately while the previous one eases back.
     function blend(key,t) {
       const a = from[key], b = returningTo[key], base = to[key];
@@ -336,10 +354,10 @@ export async function freePortrait(canvas, signal, failed) {
       const u = Math.min(1,Math.max(0,(now-start)/duration));
       const t = u*u*(3-2*u);
       if (u < 1) {
-        updateFace(blend('face',t),blend('proportions',t));
+        updateFace(blend('face',t),blend('proportions',t),blendSize(t));
         rewindFrame = requestAnimationFrame(tick);
       } else {
-        updateFace(returningTo.face,returningTo.proportions);
+        updateFace(returningTo.face,returningTo.proportions,returningTo.size);
         returningTo = null;
       }
       schedule();

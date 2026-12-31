@@ -5,7 +5,7 @@ import { portraitGarmentShader } from '../webgpu/garments.js';
 export const portraitLight = /* wgsl */ `
 struct View {
   mvp:mat4x4f, model:mat4x4f, tile:vec4f, tint:vec4f, glow:vec4f,
-  shadow:mat4x4f, camera:vec4f, lamp:vec4f
+  shadow:mat4x4f, camera:vec4f, lamp:vec4f, age:vec4f
 }
 @group(0) @binding(0) var<uniform> view:View;
 @group(0) @binding(1) var<storage,read> bones:array<mat4x4f>;
@@ -91,6 +91,26 @@ fn visible(p:vec3f, n:vec3f) -> f32 {
 }
 
 struct Colour { @location(0) rgb:vec4f, @builtin(sample_mask) mask:u32 }
+// Coordinates on the shared 2048 x 1024 HG face atlas. Small ridges on
+// one side soften the folds as they taper into the surrounding skin.
+fn crease(d:f32) -> f32 {
+  return exp(-d*d*.40)-.42*exp(-.30*(d-2.4)*(d-2.4));
+}
+fn folds(uv:vec2f) -> f32 {
+  let x=abs(uv.x*2048.-1536.);
+  let y=uv.y*1024.;
+  let brow=y+.00055*x*x+1.6*sin(.073*x);
+  let lines=(1.-smoothstep(42.,139.,x))*(.62*crease(brow-228.)+.8*crease(brow-251.)+crease(brow-272.));
+  let corner=y-366.;
+  let outer=x-133.;
+  let eyes=smoothstep(0.,19.,outer)*(1.-smoothstep(21.,63.,outer))*
+    (crease(corner+.3*outer)+crease(corner-5.-.06*outer)+crease(corner-10.-.39*outer));
+  let under=(1.-smoothstep(11.,52.,abs(x-95.)))*crease(y-396.+.009*(x-90.)*(x-90.));
+  let smile=smoothstep(448.,478.,y)*(1.-smoothstep(514.,560.,y))*
+    crease(.62*(x-57.-.54*(y-454.)+.002*(y-480.)*(y-480.)));
+  return lines+eyes+under+smile;
+}
+
 @fragment fn shade(v:Portrait) -> Colour {
   let uv = v.localUv;
   let hg = view.glow.x > .5;
@@ -139,6 +159,13 @@ struct Colour { @location(0) rgb:vec4f, @builtin(sample_mask) mask:u32 }
   var rgb = base*lit + (.008*pow(spec,12.)*shadow+.021*edge)*v.color;
   var coverage = tex.a*view.tint.a;
   if (isSkin) {
+    if (uv.x>.5 && view.age.x!=0.) {
+      let age=view.age.x;
+      let fade=smoothstep(0.,.50,age);
+      let tint=vec3f(dot(base,vec3f(.30,.59,.11)));
+      base=mix(base,tint,.16*age);
+      base*=1.-.41*fade*folds(uv);
+    }
     let diffusion = vec3f(.45,.245,.18);
     let wrap = max((nl+diffusion)/(1.+diffusion),vec3f(0.));
     let transmit = mix(vec3f(.17,.067,.042),vec3f(1.),shadow);

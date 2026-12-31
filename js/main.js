@@ -3988,10 +3988,6 @@ function updateHud(dt) {
         + ' · ' + tickets.hintNear(t);
       hint.classList.remove('hidden');
     }
-    else if (!player.inCar && !game.car && express?.hintAt(player.pos.x, player.pos.z) && !byWelcomeCar()) {
-      hint.textContent = express.hintAt(player.pos.x, player.pos.z);
-      hint.classList.remove('hidden');
-    }
     else if (player.boarding?.veh.rotorSpeed !== undefined) {
       const b = player.boarding;
       hint.innerHTML = (b.request && !b.granted ? 'Čekám na volné místo' :
@@ -4062,7 +4058,7 @@ function updateHud(dt) {
       }
       // On touch, the buttons cover taps. Show the hold gesture while stopped.
       const onDials = fpView && !MOBILE && !pump;
-      const ignition = theftActivity?.inCar(c) || ignitionHint(c, !onDials && !pump);
+      const ignition = theftActivity?.inCar(c) || (carCameraHint.starting ? '' : ignitionHint(c, !onDials && !pump));
       // The compact HUD hides the vehicle subtitle while driving. Put the
       // siren gesture in the visible action line for the same three seconds.
       if (c?.service === 'ambulance' && _carNameHold > 0 && !pump && c.ignition === 'running') {
@@ -6840,7 +6836,14 @@ async function start(choice, playLoadingMusic, connectSettings) {
   // runs and the game draws its own figures.
   // The free-play picker usually already loaded the bank.
   loading.phase('Načítám postavy');
-  const people = devPeople !== 'off' && await whenPeople(180000, tell);
+  const rosterMap=devPeople !== 'off' && loading.characters();
+  let people;
+  try {
+    people=devPeople !== 'off' && await whenPeople(180000,(n,total)=>{
+      rosterMap.progress(n,total);
+      tell(n,total);
+    });
+  } finally { if (rosterMap) rosterMap.close(); }
   loading.step('people');
   if (people) {
     // the people seen through car glass are pictures of these same bodies (js/characters/seated.js)

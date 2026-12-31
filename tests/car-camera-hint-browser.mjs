@@ -1,5 +1,6 @@
 // One offline guest page in Chrome. Run through atc-heavy, optionally with
-// TOUCH=1, RACE=1 or RACE=station. CAPTURE_DIR and PLAYWRIGHT_MODULE are optional.
+// TOUCH=1, RACE=1 or RACE=station. FOCUSED=1 skips the reload and second car.
+// CAPTURE_DIR and PLAYWRIGHT_MODULE are optional.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'vite';
@@ -33,6 +34,7 @@ async function snapshot(name, shown, fp = false, capture = true) {
         overlaps.push(other.id || other.className);
     }
     return { graphicsApi, fps, size:[canvas.width,canvas.height], car:game.car?.kind,
+      ignition:game.car?.ignition, speed:game.car?.speed,
       seated:!!game.car && player.inCar === game.car && player.seat === 0,
       hint:hint?.textContent, rect:r?.toJSON(), overlaps, ...cam(), eye:camera.position.toArray(),
       orientation:camera.quaternion.toArray(), tod, preset:settings.preset,
@@ -42,7 +44,9 @@ async function snapshot(name, shown, fp = false, capture = true) {
   console.log(name, JSON.stringify(info));
   if (dir) await writeFile(dir+'/'+prefix+'.json', JSON.stringify(log,null,2));
   assert.equal(info.fpView, fp);
-  assert.equal(info.hint, shown ? (touch ? 'Kamera' : 'Stiskni C pro přepnutí kamery') : undefined);
+  const expected = shown === 'start' ? 'Podrž '+(touch ? 'Světla' : 'F')+' pro nastartování'
+    : shown ? (touch ? 'Kamera' : 'Stiskni C pro přepnutí kamery') : undefined;
+  assert.equal(info.hint, expected);
   assert.deepEqual(info.overlaps, []);
   if (shown) {
     assert.ok(info.seated && info.rect.width && info.rect.height);
@@ -60,20 +64,19 @@ async function start() {
     clock.overrideSky(.5);
   });
   await page.locator('.atc-welcome').click();
-  console.log('Welcome selected');
+  await page.getByRole('button',{name:/^Pokračovat, kde jsem skončil/}).click({timeout:30000});
+  console.log('Guest selected');
   await ready();
-  if (await page.evaluate(() => __atc.career.welcome().phase === 'film')) {
-    await wait(() => document.querySelector('.welcome-film'));
-    await key('c');
-    await snapshot('film', false, false, false);
-    await key('Escape');
-  }
-  await wait(() => {
+  await wait(() => __atc.career.welcomeReady() && __atc.career.debug.garage.car?.owned,30000);
+  await page.evaluate(() => {
     checkGPU();
-    const { parked, player, career } = __atc;
-    return career.welcome().phase === 'explore' && !document.body.classList.contains('story-cinema') &&
-      parked.some(c => c.parkOrigin === 'loan' && Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<3.4);
-  }, 60000);
+    const { player, world, career } = __atc;
+    const c = career.debug.garage.car;
+    c.unlocked = true;
+    const x = c.x-1.6*Math.cos(c.heading), z = c.z+1.6*Math.sin(c.heading);
+    Object.assign(player.pos,{x,z});
+    player.y = world.walkY(x,z);
+  });
 }
 async function ready() {
   await wait(() => {
@@ -81,13 +84,13 @@ async function ready() {
     if (label?.startsWith('Chyba')) throw Error(label);
     if (window.__atc?.game.mode !== 'play' || document.getElementById('enter-overlay')) return false;
     return __atc.graphicsApi === 'webgpu' && document.querySelector('#atc-webgpu')?.width;
-  }, 600000);
+  }, 210000);
   await page.evaluate(() => checkGPU());
   console.log('WebGPU active');
 }
 async function enter() {
   await vehicle();
-  await wait(() => { checkGPU(); return __atc.game.car && !__atc.player.boarding && !__atc.player.doorAnim; });
+  await wait(() => { checkGPU(); return __atc.game.car && !__atc.player.boarding && !__atc.player.doorAnim; },15000);
   await page.waitForTimeout(500);
 }
 async function exit() {
@@ -99,30 +102,63 @@ async function exit() {
   });
 }
 
+async function drive(key = 'w') {
+  await page.keyboard.down(key);
+  try {
+    await wait(() => Math.abs(__atc.game.car.speed) > .5,10000);
+  } finally { await page.keyboard.up(key); }
+  const moving = await page.evaluate(() => performance.now());
+  await snapshot('moving',false,false,false);
+  await wait(() => document.querySelector('.car-camera-hint, .car-camera-tip'),25000);
+  const elapsed = await page.evaluate(() => performance.now()) - moving;
+  console.log('Camera hint after motion (ms)',elapsed);
+  assert.ok(elapsed > 4400);
+}
+
+async function ignite() {
+  if (!touch) await page.keyboard.press('f',{delay:950});
+  else {
+    const b = await page.locator('.touch-actions [data-control="KeyF"]').boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2}]});
+      await page.waitForTimeout(950);
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    } finally { await cdp.detach(); }
+  }
+  await wait(() => __atc.game.car.ignition === 'running',10000);
+  await page.waitForTimeout(5300);
+  const idle = await snapshot('idle',false,false,false);
+  assert.equal(idle.ignition,'running');
+  assert.ok(Math.abs(idle.speed) < .035);
+  await drive('s'); // Back out of the parking space.
+}
+
 async function welcomeTest() {
   await start();
+  if (process.env.FOCUSED) {
+    await enter();
+    assert.equal((await snapshot('first','start')).ignition,'off');
+    await ignite();
+    await snapshot('before',true);
+    await camera();
+    await wait(() => __atc.cam().fpView && __atc.cam().cabin,10000);
+    assert.equal((await snapshot('after',false,true)).used,'1');
+    return;
+  }
   await camera();
   await wait(() => __atc.cam().armFoot);
   await snapshot('foot', false, false, false);
   await camera();
   await wait(() => !__atc.cam().armFoot);
   await enter();
-  await snapshot('first', true);
+  assert.equal((await snapshot('first', 'start')).ignition,'off');
   if (touch) {
     await page.setViewportSize({width:390,height:844});
     await page.waitForTimeout(700);
-    await snapshot('portrait', true);
+    await snapshot('portrait', 'start');
     await page.setViewportSize({width:844,height:390});
   } else {
-    // Simulate only the HUD layout used when a story starts in the cabin.
-    await page.evaluate(() => {
-      const radio = document.getElementById('radio');
-      radio.classList.add('compact');
-      const action = document.getElementById('action-hint').getBoundingClientRect();
-      const hint = document.querySelector('.car-camera-hint').getBoundingClientRect();
-      radio.classList.remove('compact');
-      if (!action.height || action.bottom >= hint.top) throw Error('Ignition prompt overlaps camera');
-    });
     await page.locator('#atc-gear').click();
     await wait(() => document.body.dataset.panelOpen && !document.querySelector('.car-camera-hint'));
     await key('c');
@@ -147,14 +183,14 @@ async function welcomeTest() {
   await exit();
   await snapshot('exit', false);
   await enter();
+  await snapshot('reentry','start');
+  await ignite();
   // Match the straight-ahead angle the game restores when C is pressed.
   await page.evaluate(() => {
     const {input, cam, game} = __atc;
     input.dragX = (cam().camYaw-game.car.heading)/.004;
   });
   await wait(() => Math.abs(__atc.cam().camYaw-__atc.game.car.heading) < .001);
-  await wait(() => !document.getElementById('car-name')?.classList.contains('show'));
-  await page.waitForTimeout(650);
   const before = await snapshot('before', true);
   await camera();
   await wait(() => __atc.cam().fpView && __atc.cam().cabin);
@@ -179,9 +215,9 @@ async function welcomeTest() {
   // Place the guest at a second parked car. Unlock only this test vehicle.
   await page.evaluate(() => {
     const { parked, player, world, bikes } = __atc;
-    const cars = parked.filter(c => !c._show && c.kind !== 'golf4' &&
+    const cars = parked.filter(c => !c._show && c.kind !== 'fabia' &&
       Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<180);
-    const c = cars.find(c => c.kind === 'fabia') ?? cars.find(c => ['octavia','bmw','tesla'].includes(c.kind));
+    const c = cars.find(c => c.kind === 'golf4') ?? cars.find(c => ['octavia','bmw','tesla'].includes(c.kind));
     if (!c) throw Error('No second car nearby');
     c.unlocked = true;
     for (const side of [-1,1]) {
@@ -193,22 +229,15 @@ async function welcomeTest() {
     throw Error('Bikes at both doors');
   });
   await enter();
-  assert.notEqual((await snapshot('other-car', false)).car, 'golf4');
+  assert.notEqual((await snapshot('other-car', false)).car, 'fabia');
 }
 
 async function stationTest() {
   // Simulated post-Kuba guest. Use the actual car and control before changing slots.
-  await page.locator('.atc-welcome').click();
-  await ready();
-  await wait(() => __atc.career.welcomeReady() && __atc.career.debug.garage.car?.owned);
-  await page.evaluate(() => {
-    const { player, world, career } = __atc;
-    const c = career.debug.garage.car;
-    const x = c.x-1.6*Math.cos(c.heading), z = c.z+1.6*Math.sin(c.heading);
-    Object.assign(player.pos,{x,z});
-    player.y = world.walkY(x,z);
-  });
+  await start();
   await enter();
+  await snapshot('start','start');
+  await ignite();
   assert.equal((await snapshot('fabia', true)).car, 'fabia');
   await camera();
   await wait(() => __atc.cam().cabin);
@@ -241,7 +270,7 @@ async function raceTest() {
     assert.equal(info.used, station ? '1' : null);
   }
   await wait(() => document.querySelector('.db-count:empty'));
-  if (!station) await wait(() => document.querySelector('.car-camera-hint'));
+  if (!station) await drive();
   assert.equal((await snapshot('drive', !station)).car, 'octavia');
   await camera();
   await wait(() => __atc.cam().cabin);
@@ -253,10 +282,10 @@ try {
   server = await createServer({server:{host:'127.0.0.1',port:5537,hmr:false,watch:null},logLevel:'error'});
   await server.listen();
   const url = server.resolvedUrls.local[0];
-  browser = await chromium.launch({channel:'chrome',headless:true,args:['--mute-audio']});
+  browser = await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
   page = await browser.newPage({serviceWorkers:'block',hasTouch:touch,isMobile:touch,
     viewport: touch ? {width:844,height:390} : {width:1280,height:720}});
-  page.setDefaultTimeout(90000);
+  page.setDefaultTimeout(20000);
   page.on('pageerror', e => { errors.push(e.message); console.error(e.stack?.slice(0,400)); });
   page.on('console', m => {
     if (/^WebGPU:|Chyba při načítání|^\[welcome\]/.test(m.text()) ||
@@ -271,13 +300,14 @@ try {
     if (!u.startsWith(url) || req.method() !== 'GET' || /\/(api|local-assets|assets\/loading)\//.test(u)) return route.abort();
     return route.continue();
   });
-  await page.addInitScript(({mobile,station,stop}) => {
+  await page.addInitScript(({mobile,seed,stop}) => {
     for (const delay of [15000, 45000, 90000, 180000, 300000, 450000]) setTimeout(() => {
       if (document.getElementById('enter-overlay')) console.warn('[welcome]', document.getElementById('enter-label')?.textContent);
     }, delay);
     localStorage.setItem('atc-look','1-m06-m06');
-    if (station && !localStorage.getItem('atc-save-free-welcome')) {
+    if (seed && !localStorage.getItem('atc-save-free-welcome')) {
       localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2891,played:147,savedAt:10,
+        look:'1-m06-m06',freeCharacter:{name:'Zkušební řidič',realistic:true},
         pos:{...stop,h:0},car:{kind:'fabia',color:0xab7635,x:35,z:-114,h:0,fuel:19,damage:.13},
         welcome:{v:1,phase:'life',revision:'fixture',kuba:{outcome:'delivered'},next:{passed:true}}}));
     }
@@ -287,10 +317,12 @@ try {
     }));
     window.checkGPU = () => {
       const canvas = document.querySelector('#atc-webgpu');
-      if (__atc.graphicsApi !== 'webgpu' || !canvas?.width || !canvas.height || !canvas.clientWidth)
+      const device = canvas?.getContext('webgpu')?.getConfiguration()?.device;
+      if (__atc.graphicsApi !== 'webgpu' || !(device instanceof GPUDevice) || __atc.net ||
+          !canvas?.width || !canvas.height || !canvas.clientWidth)
         throw Error('No active WebGPU surface');
     };
-  }, {mobile:touch,station,stop});
+  }, {mobile:touch,seed:!race||station,stop});
   await page.goto(url+'?devmode'+(race && !station?'#dubina':''),{waitUntil:'domcontentloaded',timeout:85000});
   if (race) await raceTest();
   else await welcomeTest();
@@ -301,6 +333,8 @@ try {
     api: window.__atc?.graphicsApi, mode: window.__atc?.game.mode,
     boot: document.getElementById('enter-label')?.textContent,
     action: document.getElementById('action-hint')?.textContent,
+    ignition: window.__atc?.game.car?.ignition, speed: window.__atc?.game.car?.speed,
+    hint:document.querySelector('.car-camera-hint')?.textContent,
     phase: window.__atc?.career.welcome()?.phase, pos: window.__atc?.player?.pos,
     panel: document.body.dataset.panelOpen,
   })).catch(()=>{}));

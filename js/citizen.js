@@ -119,12 +119,13 @@ function humanFor(look, faceDetail) {
     // their joints are posed by hand, and tags and seats were measured on an adult
     const own = uid != null || faceDetail;
     const spec = bodySpec(look, av, own);
+    if (choice?.body === av.id && choice.size) spec.height = choice.size.cm / 100;
     const cut = choice?.body === av.id && choice.head === (cast.head ?? av.id) ? choice.cut : null;
     const person = makeHuman(av, { ...spec, cut, worn: uid != null ? outfitFor(uid) : 0 }, { near: own, seed: (seed % 100003) / 100003, unit: uid != null ? 5.6 : 1.4,
       head: cast.head ? avatar(cast.head) : null });
     person.build = person.state.build = spec.build;
     if (av.meta?.hg && !cast.head && (!look.role || look.role === 'adult')) {
-      if (choice?.body === av.id && choice.face) bindFace(person,choice.face,null,choice.preset,choice.proportions);
+      if (choice?.body === av.id && choice.face) bindFace(person,choice.face,null,choice.preset,choice.proportions,choice.size);
       else if (uid == null && look.seed != null) bindFace(person,pedestrianFace(seed));
     }
     return person;

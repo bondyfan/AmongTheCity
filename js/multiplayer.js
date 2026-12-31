@@ -6,11 +6,14 @@ import { isDevMode } from './devaccess.js';
 import { makePanel, confirmPanel, anyPanelOpen, el } from './panel.js';
 import { openFriends, bindFriendButton } from './social/friends.js';
 import { chooseCity } from './freecities.js';
+import { nameTaken } from './free-slots.js';
+import { freeNameTaken } from './free-profiles.js';
 import { sanitizeName } from './nickname.js';
+import { loading } from './loading/screen.js';
 import { validLook } from './characters/appearance.js';
 import { allowedChoice, sameIdentity, starterLook } from './premium/creator/model.js';
 import { hasPremium } from './premium/access.js';
-import { REGIONS } from './regions.js';
+import { REGIONS, regionKey } from './regions.js';
 import { placeOf } from './startplace.js';
 
 let gis;
@@ -84,6 +87,31 @@ async function deleteAccount() {
     yes: 'Smazat účet', no: 'Zpět', danger: true })) await request('delete', { uid });
 }
 
+async function removeCharacter({ owner: uid, character: { name, version } }) {
+  if (!await confirmPanel({
+    title: 'Smazat postavu „' + name + '“?',
+    text: 'Natrvalo smažeš postavu a místa návratu na obou serverech. V tomto prohlížeči se smaže i její postup a batoh. Účet, přátelé, Premium, kampaň a volná hra ti zůstanou.',
+    yes: 'Smazat postavu', no: 'Zpět', danger: true,
+  })) return;
+  const user = account();
+  if (!uid || user?.uid !== uid || user.character?.version !== version || user.character?.name !== name)
+    throw Error('Účet nebo postava se změnily. Zkus to znovu.');
+  await request('character', { remove: true, uid, version });
+  // Match career and inventory keys exactly, including separate regional saves.
+  try {
+    for (const world of Object.keys(worlds)) {
+      const key = 'atc-mp-' + uid + '-' + world;
+      for (const region of Object.values(REGIONS)) {
+        const save = regionKey(key, region);
+        for (const suffix of ['', '-corrupt', '-newer']) localStorage.removeItem(save + suffix);
+        localStorage.removeItem(regionKey(key + '-bag', region));
+      }
+    }
+  } catch {
+    await confirmPanel({ title: 'Postava smazána', text: 'Místní postup a batoh se nepodařilo vymazat.', yes:'Zpět', no:'Zavřít' });
+  }
+}
+
 export async function openAccount() {
   const choice = await lobby(true);
   if (choice?.action === 'delete') {
@@ -103,6 +131,12 @@ async function lobby(accountOnly = false) {
         await editAccountLook({ character, owner, name, keep, accountOnly });
       } catch (e) {
         await confirmPanel({ title:'Postavu se nepodařilo uložit', text:e.message, yes:'Zpět', no:'Zavřít' });
+      }
+    } else if (choice?.action === 'removeCharacter') {
+      try { await removeCharacter(choice); }
+      catch (e) {
+        if (e.status === 409) await restoreAccount();
+        await confirmPanel({ title:'Postavu se nepodařilo smazat', text:e.message, yes:'Zpět', no:'Zavřít' });
       }
     } else if (choice?.action === 'friends') await openFriends();
     else return choice;
@@ -128,8 +162,18 @@ async function editAccountLook({ character, owner, name, keep, accountOnly }) {
     checkProfile();
     if (!allowedChoice(look,character?.look,hasPremium())) throw Error('Vlastní úpravy uložíš s Premium.');
   }
-  if (look && (look !== character?.look || name !== character?.name))
-    await request('character', { name, look, version:character?.version });
+  while (look && (look !== character?.look || name !== character?.name)) {
+    try {
+      await request('character', { name, look, version:character?.version });
+      return;
+    } catch (e) {
+      if (e.code!=='name_taken') throw e;
+      ({name}=await nickname({name,look},true));
+      if (!name) return;
+      checkProfile();
+      if (!allowedChoice(look,character?.look,hasPremium())) throw Error('Vlastní úpravy uložíš s Premium.');
+    }
+  }
 }
 
 function lobbyPage(accountOnly) {
@@ -210,12 +254,15 @@ function lobbyPage(accountOnly) {
       page.append(row, friends);
       const owner = account().uid;
       const edit = () => done({ action:'edit', character, owner });
+      const remove = () => done({ action:'removeCharacter', character, owner });
       if (accountOnly) {
         page.append(link(character ? 'Upravit postavu pro multiplayer' : 'Vytvořit postavu pro multiplayer', edit));
+        if (character) page.append(link('Smazat postavu pro multiplayer', remove));
         page.append(el('p', '', 'Kampaň a volná hra se ukládají zvlášť. Jako host máš v tomto prohlížeči vlastní postup.'));
-        for (const { label, copy } of guestCopies()) {
+        for (const { name,label,copy } of guestCopies()) {
           page.append(link('Zkopírovat ' + label + ' hosta na účet', () => {
-            if (copy()) display();
+            if (name && freeNameTaken(name,account()?.character?.name)) note.textContent=nameTaken;
+            else if (copy()) display();
             else note.textContent = 'Kopii se nepodařilo uložit.';
           }));
         }
@@ -246,8 +293,7 @@ function lobbyPage(accountOnly) {
         page.append(b);
       }
       const actions = el('div', 'mp-profile');
-      actions.append(link('Upravit postavu', edit),
-        link('Smazat herní účet', () => done({ action: 'delete' })));
+      actions.append(link('Upravit postavu', edit), link('Smazat postavu', remove));
       page.append(actions);
       page.querySelector('.mp-world:enabled')?.focus();
     }
@@ -270,7 +316,7 @@ function lobbyPage(accountOnly) {
   });
 }
 
-function nickname(character) {
+function nickname(character,retry=false) {
   return new Promise(resolve => {
     let value = '', keep = false;
     const p = makePanel({ title: 'Jméno postavy', onClose() { p.root.remove(); resolve({name:value,keep}); } });
@@ -279,18 +325,22 @@ function nickname(character) {
     nameIn.maxLength = 14; nameIn.autocomplete = 'off';
     nameIn.placeholder = 'Přezdívka'; nameIn.setAttribute('aria-label', 'Přezdívka');
     nameIn.value = character?.name ?? '';
-    const label = el('p', '', 'Tuhle přezdívku uvidí ostatní hráči. Použij nejvýš 14 znaků.');
-    const next = el('button', 'atc-menu-btn primary', 'Vybrat vzhled');
+    const label = el('p', '', retry ? nameTaken : 'Tuhle přezdívku uvidí ostatní hráči. Použij nejvýš 14 znaků.');
+    const next = el('button', 'atc-menu-btn primary', retry ? 'Uložit postavu' : 'Vybrat vzhled');
     function submit(keepLook) {
       keep=keepLook;
       value = sanitizeName(nameIn.value);
-      if (value) p.close();
+      if (freeNameTaken(value)) {
+        value='';
+        label.textContent=nameTaken;
+        nameIn.focus();
+      } else if (value) p.close();
       else { label.textContent = 'Vyplň viditelnou přezdívku.'; nameIn.focus(); }
     }
     next.onclick = () => submit(false);
     nameIn.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) next.click(); };
     p.body.append(label, nameIn, next);
-    if (character?.look) p.body.append(link('Uložit jen přezdívku', () => submit(true)));
+    if (!retry && character?.look) p.body.append(link('Uložit jen přezdívku', () => submit(true)));
     p.open();
     nameIn.focus();
   });
@@ -300,15 +350,11 @@ export async function chooseMultiplayer() {
   for (;;) {
     const pick = await lobby();
     if (!pick) return null;
-    const { character, action, world } = pick;
+    const { character, world } = pick;
     try {
-      if (action === 'delete') {
-        await deleteAccount();
-      } else {
-        const place = await chooseCity(null, null, null, world, pick.lastPlace);
-        if (!place) continue;
-        return { mode: 'server', world, start: place.id, resume: !!place.resume, version: character.version };
-      }
+      const place = await chooseCity(null, null, null, world, pick.lastPlace);
+      if (!place) continue;
+      return { mode: 'server', world, start: place.id, resume: !!place.resume, version: character.version };
     } catch (e) {
       await confirmPanel({ title: 'Postavu se nepodařilo uložit', text: e.message, yes: 'Zpět', no: 'Zavřít' });
     }
@@ -325,12 +371,13 @@ async function loadRoster() {
   const closed = new Promise(resolve => { cancel = resolve; });
   const p = makePanel({ title: 'Načítám postavy', onClose() { p.root.remove(); cancel(false); } });
   p.root.classList.add('atc-cities');
+  const map=loading.characters(p);
   p.open();
   try {
-    const ready = await Promise.race([closed, whenPeople(180000, (n, total) => { p.body.textContent = n + ' / ' + total; })]);
+    const ready = await Promise.race([closed, whenPeople(180000,map.progress)]);
     if (!ready && p.isOpen) throw Error('Nepodařilo se načíst modely postav. Obnov stránku.');
     return { ready };
-  } finally { p.close(); }
+  } finally { map.close(); p.close(); }
 }
 
 export async function updateHaircut(name, version, look) {
@@ -343,7 +390,11 @@ export async function updateHaircut(name, version, look) {
 
 export async function admission(choice, report) {
   if (!account() || !Object.hasOwn(worlds, choice.world)) throw Error('Přihlas se znovu.');
-  if (!await whenPeople(180000, report)) throw Error('Modely postav se nepodařilo načíst.');
+  const map=loading.characters();
+  try {
+    if (!await whenPeople(180000,(n,total)=>{map.progress(n,total);report?.(n,total);}))
+      throw Error('Modely postav se nepodařilo načíst.');
+  } finally { map.close(); }
   report?.(1, 1);
   const result = await request('join', { world: choice.world, version: choice.version });
   if (choice.resume && !canResume(result.position))

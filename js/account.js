@@ -1,3 +1,4 @@
+import { nameTaken } from './free-slots.js';
 import { SERVER_URL } from '../server-config.js';
 import { setAccountDevMode } from './devaccess.js';
 import { fetchAccount } from './account-profile.js';
@@ -6,6 +7,7 @@ import { bindProfilePremium, bindPremiumAccount, invalidatePremiumAccount, refre
 
 const listeners = new Set();
 const marker = 'atc-account-change';
+const characterMarker = 'atc-character-change';
 let profile, saves, generation = 0, refreshTimer, lastCheck = 0;
 let message = '', restoring;
 export const account = () => profile;
@@ -34,8 +36,8 @@ function apply(data) {
   notify();
 }
 
-function announce() {
-  try { localStorage.setItem(marker, crypto.randomUUID()); } catch {}
+function announce(key = marker) {
+  try { localStorage.setItem(key, crypto.randomUUID()); } catch {}
 }
 
 export async function request(action, body = {}, credential) {
@@ -67,6 +69,10 @@ async function send(action, body, credential) {
   if (start !== generation) throw Error('Účet se změnil. Zkus to znovu.');
   if (!res.ok) {
     if (res.status === 401 && action !== 'login') apply(null);
+    if (res.status===403 && data?.error==='premium_required')
+      throw Object.assign(Error('Tento vzhled vyžaduje Premium.'),{status:403});
+    if (res.status===409 && data?.error==='name_taken')
+      throw Object.assign(Error(nameTaken),{status:409,code:'name_taken'});
     const errors = {
       401: 'Přihlášení vypršelo. Přihlas se prosím znovu.',
       403: 'Použij ověřený účet Gmail.',
@@ -90,6 +96,8 @@ async function send(action, body, credential) {
     announce();
   } else if (action === 'character' && profile) {
     profile.character = data.character;
+    if (data.character === null) profile.positions = {};
+    announce(characterMarker);
     notify();
   }
   return data;
@@ -118,6 +126,10 @@ export function restoreAccount() {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', e => {
+    if (e.key === characterMarker) {
+      if (profile) void restoreAccount();
+      return;
+    }
     if (e.key !== marker && e.key !== null) return;
     apply(null);
     restoreAccount();

@@ -62,11 +62,10 @@ button.atc-cr-frank span { width:36px; height:40px; background:center/cover #4b6
 :is(.fp,#atc-creator) button.atc-cr-premium {
   display:inline-flex; align-items:center; gap:5px; width:auto; color:#ffbd86; background:#ff984b12; border:1px solid #ff984b66;
   border-radius:8px; padding:5px 9px; min-height:32px; font:700 12px/1.2 system-ui; cursor:pointer; }
-:is(.fp,#atc-creator) button.atc-cr-women {
-  display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:4px 7px; padding:5px 6px; }
-.atc-cr-women span { display:inline-flex; align-items:center; gap:4px; font:700 11px/1.4 system-ui;
-  color:#ffc28e; padding:3px 6px; background:#ff984b21; border-radius:5px; }
-.atc-cr-women span::before,.atc-cr-premium::before { content:''; width:10px; height:12px; background:currentColor;
+:is(.fp-field,.atc-cr-line) > button[data-field^=sex] {
+  display:flex; align-items:center; justify-content:center; gap:7px; height:40px; padding:0 6px; white-space:nowrap; }
+.atc-cr-women::after { color:#ffc28e; }
+.atc-cr-women::after,.atc-cr-premium::before { content:''; width:10px; height:12px; background:currentColor;
   clip-path:polygon(0 100%,0 40%,15% 40%,15% 21%,25% 7%,38% 0,62% 0,75% 7%,85% 21%,85% 40%,100% 40%,100% 100%,0 100%,30% 40%,70% 40%,70% 22%,60% 13%,40% 13%,30% 22%,30% 40%,0 100%); }
 .atc-cr-reverted { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); pointer-events:none;
   width:max-content; max-width:min(360px,94%); z-index:2; color:#fff5e8; font:600 14px/1.4 system-ui;
@@ -118,6 +117,11 @@ button.atc-cr-frank span { width:36px; height:40px; background:center/cover #4b6
 :is(.fp,#atc-creator) .atc-face-nav button { font-size:12px; min-height:32px; border-radius:16px; padding:4px 1px; }
 .atc-face-group { margin:16px 0 6px; color:#ffb982; font:700 16px/1.3 system-ui; scroll-margin-top:106px; outline:none; }
 .atc-face .atc-cr-note { font-size:12px; margin:6px 0 10px; }
+.atc-measures { display:grid; gap:18px; padding:6px 0 12px; }
+.atc-face.atc-measures label { font-size:16px; font-weight:700; }
+.atc-measures output { font-size:18px; }
+.atc-face.atc-measures input[type=range] { height:38px; }
+.atc-measure-scale { display:flex; justify-content:space-between; color:#bac7d5; font:500 12px system-ui; }
 .atc-face-list .atc-face-row { border-top:1px solid #ffffff16; padding:7px 0; }
 .atc-face label { display:block; min-width:0; flex:1; font:500 14px/1.2 system-ui,sans-serif; }
 .atc-face output { float:right; color:#ffbd86; font-variant-numeric:tabular-nums; }
@@ -136,10 +140,16 @@ button.atc-cr-frank span { width:36px; height:40px; background:center/cover #4b6
 .atc-cr-opt { appearance: none; position: relative; padding: 0; cursor: pointer; overflow: hidden;
   border-radius: 12px; border: 2px solid rgba(255,255,255,0.12); background: #1b1e38 center / cover no-repeat;
   transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease; }
+.atc-face .atc-age { font-weight:700; font-size:16px; margin:4px 0 10px; }
+.atc-age output { font-size:17px; }
+.atc-cr-locked { filter:grayscale(1); }
+.atc-cr-locked::before { content:''; position:absolute; inset:0; background:#0b152749; }
+.atc-cr-locked::after { content:''; position:absolute; top:5px; right:5px; width:23px; height:23px;
+  border-radius:50%; background:#151922df center/15px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 9V6a4 4 0 018 0v3' fill='none' stroke='white' stroke-width='2'/%3E%3Crect x='3' y='8' width='14' height='10' rx='2' fill='white'/%3E%3C/svg%3E"); }
 .atc-cr-opt:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.35); }
 .atc-cr-opt[aria-pressed="true"] { border-color: #ffb067; box-shadow: 0 0 0 3px rgba(255,170,90,0.28); }
 .atc-cr-opt:focus-visible { outline: 2px solid #ffc27a; outline-offset: 2px; }
-.atc-cr-foot { flex: none; display: flex; gap: 10px; margin-top: 16px; }
+.atc-cr-foot { min-height:48px; flex: none; display: flex; gap: 10px; margin-top: 16px; }
 .atc-cr-foot .atc-menu-btn { margin: 0; animation: none; }
 .atc-cr-foot .atc-cr-quiet { flex: 0 0 auto; width: auto; padding: 15px 16px; font-size: 15px; font-weight: 600; }
 /* a low window (a laptop with the dock up): tighter, so nothing needs scrolling */

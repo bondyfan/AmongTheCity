@@ -3,7 +3,7 @@ import {register} from 'node:module';
 import assert from 'node:assert/strict';
 import {freeSlot,validSaveSlot,characterName} from '../js/free-slots.js';
 import {accountSaves,guestCopies,soloKey,soloStore,useSaves} from '../js/account-saves.js';
-import {createFreeCharacter,freeProfiles,freeChoice,nameFreeProfile} from '../js/free-profiles.js';
+import {createFreeCharacter,deleteFreeProfile,freeProfiles,freeChoice,nameFreeProfile} from '../js/free-profiles.js';
 import {blank,browserStore,FREE_SAVE_KEY,SAVE_KEY,welcomeState,parse} from '../js/savegame.js';
 import {welcomeKey,welcomeStore,startVisit,settleOrganizerBet,returnToWelcome,resumeVisit} from '../js/welcome/return.js';
 import {setCatalog} from '../js/characters/cast.js';
@@ -187,7 +187,7 @@ test('two legacy games and a third character keep distinct checkpoints and bags 
   assert.equal(find(id).state.money,5600);
 });
 
-test('same names, pending writes, explicit guest copy and a remote-only login use the correct owner',async()=>{
+test('unique names, pending writes, explicit guest copy and a remote-only login use the correct owner',async()=>{
   const guest=add('Zuzana Černá');
   localStorage.setItem(guest.freeOwner+'-bag','{"voda":3,"atcBagAt":253}');
   const remote={};
@@ -200,8 +200,9 @@ test('same names, pending writes, explicit guest copy and a remote-only login us
   };
   useSaves(accountSaves({uid:'A',saves:{}},async()=>{throw Error('offline');},()=>{}));
   assert.equal(freeProfiles().profiles.length,0);
-  const first=add('Zuzana Černá');
-  const second=add('Zuzana Černá',false);
+  const first=add('Zuzana Bílá');
+  assert.equal(add('zUZANA   BÍLÁ'.normalize('NFD'),false),null);
+  const second=add('Zuzana Šedá',false);
   assert.equal(new Set([first.freeId,second.freeId,guest.freeId]).size,3);
   assert.equal(freeProfiles().profiles.length,2);
   const frozen=find(first.freeId);
@@ -315,4 +316,120 @@ test('invalid addresses, unreadable old games, blocked storage and stale naming 
   localStorage.setItem=()=>{throw Error('quota');};
   assert.equal(add('Martin'),null);
   assert.equal(freeProfiles().profiles.length,1);
+});
+
+test('deleting one guest, ordinary or welcome character only removes its own game, look and bag',async()=>{
+  legacy();
+  nameBoth();
+  const {freeId}=add('Jitka');
+  for (const id of [freeId,'welcome','ordinary']) {
+    const p=find(id);
+    const bag=id==='ordinary'?'atc-bag-free':p.key+'-bag';
+    const look=(id==='ordinary'?'':p.key+':')+'atc-look-free';
+    localStorage.setItem(bag,'{"voda":5}');
+    localStorage.setItem(look,p.code);
+    const selected=find(id);
+    const others=freeProfiles().profiles.filter(row=>row.id!==id);
+    assert.equal(await deleteFreeProfile(selected),true);
+    assert.equal(await deleteFreeProfile(selected),false);
+    assert.deepEqual(freeProfiles().profiles,others);
+    for (const key of [bag,look,p.key]) assert.equal(localStorage.getItem(key),null);
+  }
+  assert.equal(localStorage.getItem('atc-name'),'Multiplayer');
+  assert.equal(localStorage.getItem(SAVE_KEY),'unrelated campaign');
+  assert.equal(freeProfiles().profiles.length,0);
+  assert.ok(add('Jitka'));
+});
+
+test('stale saves, changed bags, changed owners and denied storage cannot delete another selection',async()=>{
+  legacy();
+  const previous=find('ordinary');
+  browserStore(FREE_SAVE_KEY).save({...previous.state,money:300},1001);
+  assert.equal(await deleteFreeProfile(previous),false);
+  const changed=find('welcome');
+  localStorage.setItem(welcomeKey()+'-bag','{"voda":8}');
+  assert.equal(await deleteFreeProfile(changed),false);
+  const current=find('ordinary');
+  useSaves(accountSaves({uid:'A'},assert.fail,assert.fail));
+  assert.equal(await deleteFreeProfile(current),false);
+  useSaves(null);
+  localStorage.removeItem=()=>{throw Error('denied');};
+  assert.equal(await deleteFreeProfile(current),false);
+  assert.equal(find('ordinary').state.money,300);
+  assert.ok(find('welcome'));
+});
+
+test('account deletion waits for the save, uses its revision once and leaves the guest copy alone',async()=>{
+  const guest=add('Zita');
+  const sent=[];
+  useSaves(accountSaves({uid:'A'},(action,row)=>new Promise(resolve=>{
+    sent.push({action,row,finish:()=>resolve({revision:row.revision})});
+  }),assert.fail));
+  assert.ok(guestCopies()[0].copy());
+  const selected=find(guest.freeId);
+  const deleting=deleteFreeProfile(selected);
+  assert.equal(await deleteFreeProfile(selected),false);
+  assert.equal(sent.length,1);
+  sent[0].finish();
+  await tick();
+  assert.equal(sent.length,2);
+  const {action,row}=sent[1];
+  assert.equal(action,'save');
+  assert.equal(row.uid,'A');
+  assert.equal(row.slot,guest.freeOwner);
+  assert.equal(row.base,sent[0].row.revision);
+  assert.equal(row.state,null);
+  assert.ok(find(guest.freeId));
+  sent[1].finish();
+  assert.equal(await deleting,true);
+  assert.equal(find(guest.freeId),undefined);
+  assert.equal(localStorage.getItem(selected.key+':pending'),null);
+  useSaves(null);
+  assert.equal(find(guest.freeId).name,'Zita');
+});
+
+test('a refused account deletion preserves the selection and never retries on login',async()=>{
+  const guest=add('Antonín');
+  const saves={[guest.freeOwner]:{revision:'first',state:find(guest.freeId).state}};
+  let count=0;
+  const account=accountSaves({uid:'A',saves},async()=>{
+    count++;
+    throw Object.assign(Error('conflict'),{status:409});
+  },assert.fail);
+  useSaves(account);
+  const selected=find(guest.freeId);
+  assert.equal(await deleteFreeProfile(selected),false);
+  assert.equal(localStorage.getItem(selected.key+':pending'),null);
+  assert.deepEqual(find(guest.freeId),selected);
+  account.retry();
+  assert.equal(count,1);
+});
+
+test('a local welcome or look-only profile on an account never sends a remote deletion',async()=>{
+  legacy();
+  useSaves(accountSaves({uid:'A'},assert.fail,assert.fail));
+  localStorage.setItem('A:atc-look-free',hg);
+  localStorage.setItem(welcomeKey()+':atc-look-free',hg);
+  assert.equal(find('ordinary').saved,false);
+  assert.equal(await deleteFreeProfile(find('ordinary')),true);
+  assert.equal(await deleteFreeProfile(find('welcome')),true);
+  assert.equal(freeProfiles().profiles.length,0);
+  useSaves(null);
+  assert.equal(freeProfiles().profiles.length,2);
+});
+
+test('switching owner during an outstanding save cancels the follow-up deletion',async()=>{
+  let finish;
+  const rows=[];
+  useSaves(accountSaves({uid:'A'},(_,row)=>new Promise(resolve=>{
+    rows.push(row);
+    finish=resolve;
+  }),assert.fail));
+  const {freeId}=add('Ludvík');
+  const deleting=deleteFreeProfile(find(freeId));
+  useSaves(accountSaves({uid:'B'},assert.fail,assert.fail));
+  finish();
+  assert.equal(await deleting,false);
+  assert.equal(rows.length,1);
+  assert.ok(rows[0].state);
 });

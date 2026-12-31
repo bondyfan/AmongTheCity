@@ -19,7 +19,7 @@ const user = {uid:'synthetic-local',character:{name:'Test',look:'1-m01-m01',vers
 const report = {scenario,checks:[],requests:[],errors:[],sockets:[]};
 let server,browser,page,profile = scenario === 'profile' ? user : scenario === 'selection' ? {...user,saves:{}} : {};
 let failPeople = scenario === 'failure';
-let failHG = scenario === 'selection', randomBody;
+let failHG = scenario === 'selection', selectedBody;
 const log = (label,value=true) => { report.checks.push({label,value}); console.log(label,JSON.stringify(value)); };
 const button = name => page.getByRole('button',{name,exact:true});
 const click = name => touch ? button(name).tap() : button(name).click();
@@ -283,10 +283,11 @@ try {
     } else if (scenario==='guest') {
       assert.equal(await button('Původní modely').count(),0);
       assert.equal(await button('Účes dál').count(),0);
-      await click('Náhodná postava');
-      randomBody = await page.locator('.atc-cr-faces [aria-pressed=true]').evaluate(b=>b.dataset.field.slice(4));
-      assert.match(randomBody,/^hg_/);
-      await page.waitForFunction(id=>document.querySelector('.fp-stage canvas').dataset.body===id,randomBody);
+      assert.equal(await button('Náhodná postava').count(),0);
+      await click('Muž 1');
+      selectedBody = await page.locator('.atc-cr-faces [aria-pressed=true]').evaluate(b=>b.dataset.field.slice(4));
+      assert.match(selectedBody,/^hg_/);
+      await page.waitForFunction(id=>document.querySelector('.fp-stage canvas').dataset.body===id,selectedBody);
       await page.waitForFunction(()=>[...document.querySelectorAll('.atc-cr-opt')].every(b=>b.style.backgroundImage.includes('data:image/')));
       await active('.fp-stage canvas');
       await shot('guest-editor');
@@ -496,9 +497,9 @@ try {
         assert.equal(await page.evaluate(()=>__atc.player._cit?.avatar?.id),scenario==='frank'?'hg_owen':custom?'hg_gwen':'hg_ben');
         log('HG selection matches spawned model',state.look);
       } else {
-        assert.equal(state.look,'1-'+randomBody+'-'+randomBody);
-        assert.equal(await page.evaluate(()=>__atc.player._cit?.avatar?.id),randomBody);
-        log('random HG matches the spawned model',randomBody);
+        assert.equal(state.look,'1-'+selectedBody+'-'+selectedBody);
+        assert.equal(await page.evaluate(()=>__atc.player._cit?.avatar?.id),selectedBody);
+        log('selected HG matches the spawned model',selectedBody);
       }
       assert.ok(Math.hypot(state.x-25,state.z+122)<4);
       assert.equal(after['atc-save-free'],undefined);

@@ -282,6 +282,18 @@ export class CoopRoom {
       this.persist(now);
       return json(this.health());
     }
+    // Private Durable Object route. The public Worker only forwards /ws
+    // and /health and constructs fresh headers on those requests.
+    if (url.pathname==='/profile/leave' && request.method==='POST') {
+      const uid=request.headers.get('x-atc-uid');
+      if (!uid) return new Response(null,{status:400});
+      for (const conn of this.hub.conns) {
+        if (!conn.dead && conn.player?.uid===uid)
+          this.hub.hardClose(conn,CLOSE.REPLACED,'Postava se změnila. Přihlas se znovu.');
+      }
+      this.persist(now);
+      return new Response(null,{status:204});
+    }
     if (url.pathname === '/__test/forget' && this.cfg.testRooms) { this.wake(); return json({ ok: true }); }
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
 

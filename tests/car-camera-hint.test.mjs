@@ -4,7 +4,7 @@ import { createCarCameraHint } from '../js/car-camera-hint.js';
 import { useSaves } from '../js/account-saves.js';
 
 function fixture(t, touch = false) {
-  const game = { mode: 'play', car: { kind: 'octavia' } };
+  const game = { mode: 'play', car: { kind: 'octavia', ignition:'running', speed:5 } };
   const player = { inCar: game.car, seat: 0 };
   const hud = new Set(), styles = new Set();
   const disk = new Map([['atc-save-free-welcome', 'original']]);
@@ -33,7 +33,7 @@ function fixture(t, touch = false) {
   });
   const create = () => createCarCameraHint({ touch, blocked: () => doc.blocked });
   const hint = create();
-  const frame = () => { hint.update(game, player); return hud.size; };
+  const frame = () => { hint.update(game, player,hud.size||styles.size ? 0 : 5); return hud.size; };
   return { game, player, doc, hint, create, frame, hud, disk, styles };
 }
 
@@ -60,7 +60,7 @@ test('only the seated driver, not an approach, a passenger or another machine', 
   }
   game.car = player.inCar = car;
   assert.equal(frame(), 1);
-  assert.equal(disk.size, 1);
+  assert.equal(disk.size, 2);
 });
 
 test('temporary interruptions, changing vehicles and many frames never acknowledge the hint', t => {
@@ -81,11 +81,11 @@ test('temporary interruptions, changing vehicles and many frames never acknowled
   game.car = player.inCar = null;
   assert.equal(frame(), 0);
   doc.cue = 'TEĎ!';
-  game.car = player.inCar = { kind:'fabia' };
+  game.car = player.inCar = { kind:'fabia', ignition:'running', speed:5 };
   assert.equal(frame(), 0);
   doc.cue = '';
   assert.equal(frame(), 1);
-  assert.equal(disk.size, 1);
+  assert.equal(disk.size, 2);
 });
 
 test('one switch per local profile, across the temporary race career, reload and another car', t => {
@@ -96,10 +96,10 @@ test('one switch per local profile, across the temporary race career, reload and
   assert.equal(hud.size, 0);
   game.car = player.inCar = { kind: 'fabia' };
   assert.equal(frame(), 0);
-  game.car = player.inCar = { kind: 'octavia' };
+  game.car = player.inCar = { kind: 'octavia', ignition:'running', speed:5 };
   create().update(game, player);
   assert.equal(hud.size, 0);
-  assert.deepEqual([...disk], [['atc-save-free-welcome', 'original'], ['one:atc-car-camera-used', '1']]);
+  assert.deepEqual([...disk], [['atc-save-free-welcome', 'original'], ['one:atc-car-camera-used-start','1'], ['one:atc-car-camera-used', '1']]);
   useSaves({ uid: 'two' });
   assert.equal(frame(), 1);
   useSaves({ uid: 'one' });
@@ -153,4 +153,62 @@ test('each new roster character learns C independently of the original profile',
     again.update(game,player,.1);
     assert.equal(hud.size,0);
   }
+});
+
+test('hold F first, wait for the motor and actual movement before counting five seconds',t=>{
+  const {game,player,hint,hud}=fixture(t);
+  const car=game.car;
+  const step=dt=>hint.update(game,player,dt);
+  const text=()=>[...hud][0]?.children.map(c=>c.textContent ?? c).join('');
+  Object.assign(car,{speed:0,ignition:'off',fuel:30});
+  step(15);
+  assert.equal(text(),'Podrž F pro nastartování');
+  car.ignition='cranking';
+  step(2);
+  assert.equal(hud.size,0);
+  car.ignition='running';
+  step(60);
+  assert.equal(hud.size,0);
+  car.speed=-1;
+  step(4.9);
+  assert.equal(hud.size,0);
+  step(.11);
+  assert.equal(text(),'Stiskni C pro přepnutí kamery');
+  hint.switched(car);
+  Object.assign(car,{speed:0,ignition:'off'});
+  step(10);
+  assert.equal(hud.size,0);
+});
+
+test('switching camera before ignition leaves the first start hint visible', t => {
+  const {game,player,hint,hud,disk,styles} = fixture(t,true);
+  const car = game.car;
+  Object.assign(car,{speed:0,ignition:'off'});
+  hint.update(game,player,1);
+  hint.switched(car);
+  assert.equal(hint.starting,true);
+  assert.equal([...hud][0].children[1].textContent,'Světla');
+  assert.equal(disk.get('atc-car-camera-used-start'),undefined);
+  Object.assign(car,{ignition:'running',speed:2});
+  hint.update(game,player,6);
+  assert.equal(hud.size,0);
+  assert.equal(styles.size,0);
+  assert.equal(disk.get('atc-car-camera-used-start'),'1');
+});
+
+test('interrupting the engine resets the countdown and time in menus does not advance it', t => {
+  const {game,player,hint,hud,doc} = fixture(t);
+  const step = dt => hint.update(game,player,dt);
+  step(4);
+  Object.assign(game.car,{speed:0,ignition:'off'});
+  step(3);
+  Object.assign(game.car,{speed:2,ignition:'running'});
+  step(2);
+  doc.blocked = true;
+  step(10);
+  doc.blocked = false;
+  step(2.9);
+  assert.equal(hud.size,0);
+  step(.11);
+  assert.equal(hud.size,1);
 });

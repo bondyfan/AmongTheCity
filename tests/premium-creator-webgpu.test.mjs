@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { FREE_PRESETS, WOMEN_PRESETS } from '../js/premium/creator/model.js';
+import { FREE_PRESETS } from '../js/premium/creator/model.js';
 import { decodeLook } from '../js/characters/appearance.js';
 import { setCatalog } from '../js/characters/cast.js';
 import { authorizeCharacterLook } from '../js/premium/creator/authorize.js';
@@ -62,6 +62,11 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
     }
     if (path==='/account/character') {
       const row=r.request().postDataJSON();
+      if (row.remove===true && row.uid===uid && row.version===profile.character?.version) {
+        profile.character=null;
+        return r.fulfill({json:{character:null,positions:{}}});
+      }
+      if (row.name==='Obsazeno') return r.fulfill({status:409,json:{error:'name_taken'}});
       if (!await authorizeCharacterLook(env,profile,row)) {
         errors.push('Rejected character update');
         return r.fulfill({status:403,json:{}});
@@ -107,19 +112,37 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
       await page.screenshot({path:join(CAPTURE_DIR,name+'.jpg'),quality:86});
     }
   }
-  async function steps(){
+  async function steps(woman=false){
     await click('Další');
     const eye=page.locator('[data-face="13"]');
     await eye.waitFor();
     assert.equal(await page.locator('[data-face]').count(),50);
+    if (woman) {
+      const age=page.locator('[data-age]');
+      await age.press('Home');
+      await page.locator('canvas[data-shaped="true"]').waitFor();
+      await layout('age-min');
+      await click('Další');
+      assert.equal(await page.locator('[data-body-field]').count(),2);
+      await click('Zpět');
+      await age.press('End');
+      await layout('age-max');
+    }
     await eye.press('End');
     await page.locator('canvas[data-shaped="true"]').waitFor();
     await click('Další');
     const shoulders=page.locator('[data-body-field="0"]');
     await shoulders.waitFor();
     assert.equal(await button('Náhodné proporce').count(),0);
-    assert.equal(await page.locator('[data-body-field]').count(),4);
+    assert.equal(await page.locator('[data-body-field]').count(),woman?4:2);
+    if (woman) {
+      await page.locator('[data-body-field="2"]').press('ArrowRight');
+      await page.locator('[data-body-field="3"]').press('ArrowLeft');
+      assert.equal(decodeLook(await code()).size.bust,-1);
+      assert.equal(decodeLook(await code()).size.seat,1);
+    }
     await shoulders.press('Home');
+    assert.equal(decodeLook(await code()).size.cm,140);
     await page.locator('canvas[data-proportioned="true"]').waitFor();
   }
   async function refresh(active){
@@ -140,20 +163,26 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   const portraits=()=>page.locator('.atc-cr-opt').evaluateAll(bs=>bs.map(b=>b.dataset.field.slice(4)));
   const loaded=()=>page.waitForFunction(()=>[...document.querySelectorAll('.atc-cr-opt')].every(b=>b.style.backgroundImage));
   const ids=await portraits();
-  assert.deepEqual(ids,FREE_PRESETS);
+  assert.deepEqual(ids.slice(0,8),FREE_PRESETS);
+  assert.equal(await page.locator('.atc-cr-locked').count(),2);
   await loaded();
   await layout('men');
   const chosen=await code();
-  await page.locator('[data-field=sexf]').click();
+  await click('Žena');
+  await page.getByText('Pro výběr ženy potřebuješ Premium.').waitFor();
+  await button('Odemknout s Premium').waitFor();
+  assert.equal(await page.locator('.atc-cr-locked').count(),10);
+  assert.equal((await portraits())[0],'hg_kamila');
+  await loaded();
+  await layout('locked-women');
+  await page.locator('.atc-cr-locked').first().click();
   await page.locator('dialog.atc-premium[open]').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('dialog.atc-premium').waitFor({state:'detached'});
   assert.equal(await code(),chosen);
+  await click('Muž');
   assert.deepEqual(await portraits(),ids);
-  for (let i=0;i<5;i++){
-    await click('🎲 Náhodně');
-    assert.ok(ids.includes(decodeLook(await code()).body));
-  }
+  assert.equal(await page.getByRole('button',{name:/náhodn/i}).count(),0);
   const before=await code();
   await page.evaluate(()=>{
     const side=document.querySelector('.atc-cr-side');
@@ -174,7 +203,12 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
     await (await import('/js/premium/access.js')).bindPremiumAccount(null);
     const template=new DOMParser().parseFromString(await (await fetch('/')).text(),'text/html');
     document.body.append(template.getElementById('enter-overlay'),Object.assign(document.createElement('div'),{id:'atc-menu'}));
-    window.choice=(await import('/js/free-character.js')).chooseFreeCharacter();
+    const {chooseFreeCharacter}=await import('/js/free-character.js');
+    window.choice=chooseFreeCharacter();
+    const map=document.querySelector('.fp-loading .menu-splash');
+    if (!map?.querySelector('.load-map[src="/assets/menu/cesko.svg"]') || !map.querySelector('.load-glint') ||
+      map.querySelector('.load-scene') || !map.querySelector('.menu-status').textContent.includes('Načítám postavy'))
+      throw Error('Missing animated Czech loading map');
   });
   await active();
   await click('Nová postava');
@@ -182,16 +216,24 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   await click('Vybrat vzhled');
   const intro=await page.locator('.atc-cr-access').innerText();
   assert.match(intro,/8 mužů zdarma/);
+  assert.equal(await page.getByRole('button',{name:/náhodn/i}).count(),0);
   assert.doesNotMatch(intro,/připravujeme/iu);
   await view(390,844);
-  await button('Owen').tap();
+  await button('Muž 1').tap();
   await loaded();
   await layout('free-mobile');
+  const sexHeights=await page.locator('.fp-field [data-field^=sex]').evaluateAll(nodes=>nodes.map(b=>b.offsetHeight));
+  assert.deepEqual(sexHeights,[40,40]);
+  assert.equal(await button('Žena').innerText(),'Žena');
+  await click('Žena');
+  await loaded();
+  await layout('free-mobile-locked');
+  await click('Muž');
   await click('Další');
   const eyes=page.locator('[data-face="13"]');
   await eyes.waitFor();
   assert.equal(await page.locator('.atc-cr-access:visible').count(),0);
-  assert.equal(await button('Náhodná tvář').count(),1);
+  assert.equal(await button('Náhodná tvář').count(),0);
   assert.equal(await button('Náhodné proporce').count(),0);
   await eyes.press('End');
   await page.locator('canvas[data-shaped="true"]').waitFor();
@@ -201,7 +243,7 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   assert.equal(await eyes.inputValue(),'0');
   await page.locator('.atc-cr-reverted:visible').waitFor();
   await page.locator('canvas[data-shaped="false"]').waitFor();
-  await click('Náhodná tvář');
+  await eyes.press('End');
   await page.locator('canvas[data-shaped="true"]').waitFor();
   await click('Vynulovat');
   await page.locator('canvas[data-shaped="false"]').waitFor();
@@ -217,18 +259,20 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   assert.equal(await button('Náhodné proporce').count(),0);
   assert.equal(await page.locator('.atc-cr-access:visible').count(),0);
   assert.doesNotMatch(await page.locator('.fp-fields').innerText(),/Jen na zkoušku|Uložit s Premium/i);
+  const baseHeight=await shoulder.inputValue();
+  const baseWeight=await page.locator('[data-body-field="1"]').inputValue();
   await shoulder.press('End');
   const chest=page.locator('[data-body-field="1"]');
   await chest.press('Home');
-  assert.equal(await shoulder.inputValue(),'0');
-  assert.equal(await chest.inputValue(),'-3');
+  assert.equal(await shoulder.inputValue(),baseHeight);
+  assert.equal(await chest.inputValue(),'45');
   await page.locator('.atc-cr-reverted:visible').waitFor();
   await page.locator('canvas[data-proportioned="true"]').waitFor();
   await page.locator('.atc-cr-reverted').waitFor({state:'hidden'});
-  assert.equal(await chest.inputValue(),'-3');
+  assert.equal(await chest.inputValue(),'45');
   await layout('free-body');
   await shoulder.press('Home');
-  assert.equal(await chest.inputValue(),'0');
+  assert.equal(await chest.inputValue(),baseWeight);
   await page.locator('canvas[data-proportioned="true"]').waitFor();
   assert.equal(await page.locator('.atc-offer').count(),0);
   await view(844,390);
@@ -237,7 +281,7 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   await page.locator('dialog.atc-premium[open]').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('dialog.atc-premium').waitFor({state:'detached'});
-  assert.equal(await shoulder.inputValue(),'0');
+  assert.equal(await shoulder.inputValue(),baseHeight);
   assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('atc-save'))),false);
   await shoulder.press('End');
   await page.locator('canvas[data-proportioned="true"]').waitFor();
@@ -247,6 +291,24 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   assert.equal(choice.freeLook,'1-hg_owen-hg_owen');
   assert.equal(choice.freeName,'Jana Testovací');
   t.diagnostic('A free preview reverts on focus, navigation and submit, without a paid write');
+  await page.evaluate(async()=>{window.roster=(await import('/js/free-character.js')).chooseFreeCharacter();});
+  await active();
+  await click('Nová postava');
+  await page.locator('.fp-name input').fill('JANA  TESTOVACÍ');
+  await click('Vybrat vzhled');
+  await page.getByText('Tohle jméno už používá jiná postava. Vyber jiné.').waitFor();
+  await click('Zpět');
+  await page.locator('.fp-delete').click();
+  await page.getByText(/Postava „Jana Testovací“/).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.fp-profile').waitFor();
+  await page.locator('.fp-delete').click();
+  await page.locator('.atc-btn.danger').click();
+  await page.locator('.fp-empty').waitFor();
+  assert.equal(await page.locator('.fp-profile').count(),0);
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>window.roster);
+  t.diagnostic('Czech map, unique solo names, cancel and confirm deletion passed');
   await view(1280,760);
   paid=true;
   await page.evaluate(async()=>{
@@ -259,14 +321,20 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   await click('Vybrat vzhled');
   await active();
   await click('Žena');
-  assert.deepEqual(new Set(await portraits()),new Set(WOMEN_PRESETS));
-  await click('Gwen');
+  assert.equal(decodeLook(await code()).body,'hg_kamila');
+  const allWomen=new Set();
+  for(let i=0;i<6;i++) {
+    for(const id of await portraits()) allWomen.add(id);
+    await click('Další postavy');
+  }
+  assert.equal(allWomen.size,60);
+  await click('Kamila');
   await loaded();
   await layout('women');
-  await steps();
-  assert.match(await code(),/^5-gwen-/);
+  await steps(true);
+  assert.match(await code(),/^7-kamila/);
   await refresh(false);
-  assert.deepEqual(await portraits(),FREE_PRESETS);
+  assert.deepEqual((await portraits()).slice(0,8),FREE_PRESETS);
   assert.ok(ids.includes(decodeLook(await code()).body));
   assert.deepEqual(writes,[]);
   await refresh(true);
@@ -275,7 +343,7 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   await click('Frank');
   await steps();
   const draft=await code();
-  assert.match(draft,/^5-F-/);
+  assert.match(draft,/^7-F/);
   await click('Uložit postavu');
   await button('Upravit postavu pro multiplayer').waitFor();
   assert.equal(writes.length,1);
@@ -291,7 +359,7 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   assert.equal(await code(),draft);
   await view(390,844);
   await layout('expired');
-  await click('Owen');
+  await click('Muž 1');
   assert.equal(await code(),'1-hg_owen-hg_owen');
   await click('Uložený vzhled');
   assert.equal(await code(),draft);
@@ -302,11 +370,25 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   assert.equal(await code(),draft);
   await click('Uložit postavu');
   await click('Upravit postavu');
-  await page.locator('input[aria-label="Přezdívka"]').fill('Petra');
+  await page.locator('input[aria-label="Přezdívka"]').fill('Obsazeno');
   await click('Uložit jen přezdívku');
+  await page.getByText('Tohle jméno už používá jiná postava. Vyber jiné.').waitFor();
+  await page.locator('input[aria-label="Přezdívka"]').fill('Petra');
+  await click('Uložit postavu');
   await button('Upravit postavu').waitFor();
   assert.equal(writes.length,2);
   assert.deepEqual(writes[1],{uid,name:'Petra',version:1,look:draft});
+  await click('Smazat postavu');
+  await page.getByText('Smazat postavu „Petra“?').waitFor();
+  await page.keyboard.press('Escape');
+  await click('Smazat postavu');
+  await page.locator('.atc-btn.danger').click();
+  await button('Vytvořit postavu').waitFor();
+  assert.deepEqual(await page.evaluate(async()=>{
+    const a=(await import('/js/account.js')).account();
+    return [a.uid,a.character];
+  }),[uid,null]);
+  t.diagnostic('Multiplayer name retry and character-only deletion passed');
   await page.keyboard.press('Escape');
   assert.deepEqual(errors,[]);
 });

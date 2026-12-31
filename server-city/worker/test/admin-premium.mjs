@@ -81,8 +81,8 @@ test('Premium follows the verified administrator through login, reload, logout a
     assert.ok(await canvas.evaluate(c=>c.getContext('webgpu')?.getConfiguration()?.device instanceof GPUDevice));
     const click=name=>page.getByRole('button',{name,exact:true}).click();
     await click('Žena');
-    assert.equal(await page.locator('.atc-cr-opt').count(),4);
-    await click('Gwen');
+    assert.equal(await page.locator('.atc-cr-opt').count(),10);
+    await click('Kamila');
     await click('Další');
     await page.locator('[data-face="13"]').press('End');
     await click('Další');
@@ -95,18 +95,28 @@ test('Premium follows the verified administrator through login, reload, logout a
       await request('character',{name:'Admin',look});
       return look;
     });
-    assert.match(look,/^5-gwen-/);
+    assert.match(look,/^7-kamila/);
     await logout();
     await check(null);
     await login('owner');
     assert.equal(await page.evaluate(async()=>(await import('/js/account.js')).account().character?.look),look);
-    t.diagnostic('WebGPU: owner saved a customized Gwen and recovered the same appearance on a new login');
+    t.diagnostic('WebGPU: owner saved a customized Kamila and recovered the same appearance on a new login');
     await logout();
     await login('guest');
     await page.evaluate(async()=>{
       await (await import('/js/account.js')).request('profile',{devModeMs:3600000,autoDev:true,email:'owner@gmail.com'});
     });
     await check(null);
+    const rejected=await page.evaluate(async look=>{
+      const {request}=await import('/js/account.js');
+      try { await request('character',{name:'Host',look,autoDev:true}); }
+      catch (e) { return [e.status,e.message]; }
+    },look);
+    assert.deepEqual(rejected,[403,'Tento vzhled vyžaduje Premium.']);
+    await page.evaluate(async()=>{
+      const {request}=await import('/js/account.js');
+      await request('character',{name:'Host',look:'1-hg_owen-hg_owen'});
+    });
     await logout();
     assert.deepEqual(errors,[]);
   });
