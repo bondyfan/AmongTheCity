@@ -41,7 +41,9 @@ test('first play requires a custom name and a complete creator look before reser
   assert.equal(choice.freeName,'Jiří Vlk');
   assert.equal(choice.freeOwner,'atc-save-free-p-'+choice.freeId);
   assert.equal(freeProfiles().profiles[0].name,choice.freeName);
-  assert.equal(createFreeCharacter('Jiří Vlk','4-frank',true,'').freeLook,'4-frank');
+  assert.equal(createFreeCharacter('Jiří Vlk',hg,true,''),null);
+  assert.equal(createFreeCharacter('Jan Vlk','4-frank',true,''),null);
+  assert.equal(createFreeCharacter('Jan Vlk',hg,true,'').freeName,'Jan Vlk');
   assert.equal(freeProfiles().profiles.length,2);
   assert.ok(!disk.has(FREE_SAVE_KEY) && !disk.has(welcomeKey()));
 });

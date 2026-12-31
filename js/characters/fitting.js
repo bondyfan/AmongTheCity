@@ -66,7 +66,7 @@ export function fittingRoom(player) {
   const right = el('div', 'fit-right');
   panel.body.append(view, right);
   panel.open();
-  stage = makeStage(canvas);
+  stage = makeStage(canvas,{fitting:true});
   const look = lookOf(player.baseUid);
   let shown;
   dispose = wardrobeView(right, panel.sub, actions, {

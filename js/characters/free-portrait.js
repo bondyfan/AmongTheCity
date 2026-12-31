@@ -8,6 +8,7 @@ import { decodeLook, validLook } from './appearance.js';
 import { portraitLight } from './portrait-light.js';
 import { faceMaps, portraitGeometry } from './portrait-detail.js';
 import { bindFace } from './face-geometry.js';
+import { previewHead, previewOutfit } from './preview-outfit.js';
 import { standardSize } from './measurements.js';
 
 const rigid = new Float32Array(new Matrix4().elements);
@@ -32,7 +33,7 @@ function model(code, worn) {
   return person;
 }
 
-export async function freePortrait(canvas, signal, failed) {
+export async function freePortrait(canvas, signal, failed, picker=false) {
   const adapter = await navigator.gpu?.requestAdapter();
   if (signal.aborted) return;
   if (!adapter) throw Error('WebGPU');
@@ -90,10 +91,11 @@ export async function freePortrait(canvas, signal, failed) {
     sampler = device.createSampler({magFilter:'linear',minFilter:'linear'});
   } catch (e) { close(); throw e; }
 
-  function prepare(mesh,row,av,surface,closeup) {
+  function prepare(mesh,row,av,surface,closeup,clothes,body=false) {
     const m = mesh.material;
-    let g = mesh.hgFace ? mesh.hgFace(mesh.geometry) : mesh.geometry;
-    if (mesh.hgCut) g = mesh.hgCut(g);
+    let g = body ? clothes : mesh.hgFace ? mesh.hgFace(mesh.geometry) : mesh.geometry;
+    if (!body && mesh.hgCut) g = mesh.hgCut(g);
+    if (!body && clothes) g = previewHead(g,av);
     if (av) {
       row.shaped = !!g.userData.shaped;
       row.proportioned = !!g.userData.proportioned;
@@ -130,10 +132,11 @@ export async function freePortrait(canvas, signal, failed) {
     direction.toArray(uniforms,64);
     uniforms[67] = light.right / 512;
     uniforms[68] = g.userData.ageDelta || 0;
+    uniforms[69] = body ? 1 : 0;
     let pose = mesh.skeleton?.boneMatrices ?? rigid;
     const garment = m.userData.garment;
     uniforms[43] = 0;
-    if (garment && (garment[4] || garment[5] || garment[6])) {
+    if (!clothes && garment && (garment[4] || garment[5] || garment[6])) {
       uniforms[43] = -pose.length / 16;
       const data = new Float32Array(pose.length + garment.length);
       data.set(pose);
@@ -217,10 +220,13 @@ export async function freePortrait(canvas, signal, failed) {
       cluster.material.map = actor.avatar.material.map;
     }
     const surface = faceMap(portrait ? actor.avatar : null);
+    const clothes=picker && actor.avatar.meta?.hg ? previewOutfit(actor) : null;
     let count = 0;
     actor.group.traverseVisible(mesh => {
       if (mesh.isSkinnedMesh || (mesh.isMesh && mesh.parent === actor.parts.headS)) {
-        prepare(mesh,rows[count++] ??= {},mesh===cluster ? actor.avatar : null,surface,portrait);
+        const av=mesh===cluster ? actor.avatar : null;
+        prepare(mesh,rows[count++] ??= {},av,surface,portrait,av && clothes);
+        if (av && clothes) prepare(mesh,rows[count++] ??= {},av,surface,false,clothes,true);
       }
     });
     const encoder = device.createCommandEncoder();
@@ -240,6 +246,7 @@ export async function freePortrait(canvas, signal, failed) {
     device.queue.submit([encoder.finish()]);
     canvas.dataset.api = 'webgpu';
     canvas.dataset.body = actor.avatar.id;
+    canvas.dataset.outfit = clothes ? actor.avatar.sex==='f' ? 'white-shorts' : 'white-pants' : '';
     canvas.dataset.height = String(Math.round(height*100));
     canvas.dataset.preset = actor.preset ?? '';
     canvas.dataset.shaped = String(rows[0].shaped);
@@ -289,9 +296,15 @@ export async function freePortrait(canvas, signal, failed) {
           const apply = bindFace(next,selected.face,schedule,selected.preset,selected.proportions,selected.size);
           updateFace = (face,body,size) => {
             next.group.scale.setScalar(size ? size.cm/(100*av.height) : 1);
+            next.preview={size,proportions:body};
             apply(face,body,size);
           };
           updateFace(selected.face,selected.proportions,selected.size);
+        }
+        if (picker && av.sex==='f') {
+          const shorts=avatar('hg_kamila');
+          shorts?.selectStreet?.();
+          shorts?.streetWait?.then(schedule);
         }
         if (av.selectDetail) {
           av.selectDetail(0,person.parts.cluster.geometry);

@@ -1,4 +1,4 @@
-import { nameTaken } from './free-slots.js';
+import { FREE_SAVE_KEY, nameConflict } from './free-slots.js';
 import { SERVER_URL } from '../server-config.js';
 import { setAccountDevMode } from './devaccess.js';
 import { fetchAccount } from './account-profile.js';
@@ -8,7 +8,7 @@ import { bindProfilePremium, bindPremiumAccount, invalidatePremiumAccount, refre
 const listeners = new Set();
 const marker = 'atc-account-change';
 const characterMarker = 'atc-character-change';
-let profile, saves, generation = 0, refreshTimer, lastCheck = 0;
+let profile, saves, generation = 0, profileRequest = 0, refreshTimer, lastCheck = 0;
 let message = '', restoring;
 export const account = () => profile;
 export const accountNotice = () => message;
@@ -24,6 +24,8 @@ function apply(data) {
     generation++;
     saves = user ? accountSaves(user, request, notify) : null;
     useSaves(saves);
+  } else if (user?.saves) {
+    user.saves = saves.refresh(user.saves);
   }
   profile = user;
   void bindProfilePremium(user);
@@ -58,6 +60,7 @@ export async function request(action, body = {}, credential) {
 
 async function send(action, body, credential) {
   const start = generation;
+  const sequence = action === 'profile' ? ++profileRequest : null;
   const headers = { 'Content-Type': 'application/json' };
   if (credential) headers.Authorization = 'Bearer ' + credential;
   const encoded = JSON.stringify({ ...(profile && {uid:profile.uid}), ...body });
@@ -67,12 +70,14 @@ async function send(action, body, credential) {
     keepalive:action === 'save' && encoded.length < 16000, body:encoded,
   });
   if (start !== generation) throw Error('Účet se změnil. Zkus to znovu.');
+  // A slow profile read must not undo a newer read or a confirmed deletion.
+  if (sequence !== null && sequence !== profileRequest) return profile ?? {};
   if (!res.ok) {
     if (res.status === 401 && action !== 'login') apply(null);
     if (res.status===403 && data?.error==='premium_required')
       throw Object.assign(Error('Tento vzhled vyžaduje Premium.'),{status:403});
     if (res.status===409 && data?.error==='name_taken')
-      throw Object.assign(Error(nameTaken),{status:409,code:'name_taken'});
+      throw Object.assign(Error(nameConflict(data.mode)),{status:409,code:'name_taken',mode:data.mode});
     const errors = {
       401: 'Přihlášení vypršelo. Přihlas se prosím znovu.',
       403: 'Použij ověřený účet Gmail.',
@@ -95,44 +100,49 @@ async function send(action, body, credential) {
     apply(null);
     announce();
   } else if (action === 'character' && profile) {
+    profileRequest++;
     profile.character = data.character;
     if (data.character === null) profile.positions = {};
     announce(characterMarker);
     notify();
+  } else if (action === 'save' && body.slot?.startsWith(FREE_SAVE_KEY)) {
+    profileRequest++;
+    if (body.state === null || (body.base === null && body.state?.freeCharacter)) announce(characterMarker);
   }
   return data;
 }
 
-export function restoreAccount() {
+export function restoreAccount(force = false) {
   if (!SERVER_URL) { apply(null); return Promise.resolve(); }
-  if (restoring) return restoring;
+  if (restoring && !force) return restoring;
   const start = generation;
   let previous;
   try { previous = sessionStorage.getItem('atc-multiplayer'); } catch {}
-  restoring = request('profile', {}, previous).then(() => {
+  const attempt = request('profile', {}, previous).then(() => {
+    if (restoring !== attempt) return;
     try { sessionStorage.removeItem('atc-multiplayer'); } catch {}
     saves?.retry();
   }).catch(e => {
-    if (start !== generation && profile) return;
+    if (restoring !== attempt || (start !== generation && profile)) return;
     if (e.status === 401) {
       try { sessionStorage.removeItem('atc-multiplayer'); } catch {}
     }
     if (!profile) apply(null);
     if (e.status !== 401) invalidatePremiumAccount();
     notify(e.status === 401 ? e.message : 'Účet se nepodařilo načíst. Zkus to znovu.');
-  }).finally(() => { restoring = null; });
-  return restoring;
+  }).finally(() => { if (restoring === attempt) restoring = null; });
+  return restoring = attempt;
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', e => {
     if (e.key === characterMarker) {
-      if (profile) void restoreAccount();
+      if (profile) void restoreAccount(true);
       return;
     }
     if (e.key !== marker && e.key !== null) return;
     apply(null);
-    restoreAccount();
+    restoreAccount(true);
   });
   window.addEventListener('online', () => { if (profile || message) restoreAccount(); });
   window.addEventListener('pageshow', e => {

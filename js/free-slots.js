@@ -24,3 +24,8 @@ export function characterNameKey(name) {
     .trim().replace(/\s+/gu,' ').toLowerCase().normalize('NFC');
 }
 export const nameTaken='Tohle jméno už používá jiná postava. Vyber jiné.';
+export function nameConflict(mode) {
+  if (mode==='solo') return 'Tohle jméno už má tvoje jiná postava ve volné hře. Vyber jiné.';
+  if (mode==='multiplayer') return 'Tohle jméno už má tvoje postava v multiplayeru. Vyber jiné.';
+  return nameTaken;
+}

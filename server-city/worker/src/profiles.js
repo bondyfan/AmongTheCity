@@ -9,7 +9,7 @@ import { setCatalog, entry } from '../../../js/characters/cast.js';
 import { validLook, decodeLook } from '../../../js/characters/appearance.js';
 import { sanitizeName } from '../../../js/nickname.js';
 import { parse, SAVE_VERSION } from '../../../js/savegame.js';
-import { validSaveSlot, freeSlotId, characterNameKey } from '../../../js/free-slots.js';
+import { validSaveSlot, freeSlot, freeSlotId, characterNameKey } from '../../../js/free-slots.js';
 import { sessionSeconds } from '../../account-proxy.js';
 import { authorizeCharacterLook } from '../../../js/premium/creator/authorize.js';
 import { checkpoint } from './checkpoints.js';
@@ -25,8 +25,9 @@ const hash = async input => {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 };
 const keyRE = /^([a-f0-9]{64})\.([a-f0-9]{32})$/;
-const taken = () => ({status:409,error:'name_taken'});
+const taken = mode => ({status:409,error:'name_taken',...(mode && {mode})});
 const soloId = slot => freeSlotId(slot) || (slot.startsWith('atc-save-free') ? 'ordinary' : null);
+const regionalSuffixes = ['-us-cape','-be-liege'];
 const fail = status => ({ status });
 const ok = data => ({ status: 200, ...data });
 // Only the signed-in tab gets this hint. Keep it out of tickets, public
@@ -40,6 +41,29 @@ export class PlayerProfile extends DurableObject {
     this.sql = ctx.storage.sql;
     this.sql.exec('CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS saves (slot TEXT PRIMARY KEY, revision TEXT NOT NULL, data TEXT)');
+    // Keep retired snapshots intact, but present a new revision and an empty
+    // slot to clients. Old tabs cannot revive them using the previous revision.
+    if (!this.sql.exec("SELECT 1 FROM sqlite_master WHERE name='retired_regions'").toArray().length) {
+      ctx.storage.transactionSync(() => {
+        this.sql.exec('CREATE TABLE retired_regions(slot TEXT PRIMARY KEY, revision TEXT NOT NULL)');
+        this.sql.exec(`CREATE VIEW live_saves AS SELECT s.slot, COALESCE(r.revision,s.revision) AS revision,
+          CASE WHEN r.slot IS NULL THEN s.data END AS data FROM saves s LEFT JOIN retired_regions r USING(slot)`);
+        // A pre-existing tombstone proves ownership only for an ID-specific
+        // slot. Legacy ordinary slots can hold unrelated names in each region.
+        for (const {slot} of this.sql.exec("SELECT slot FROM saves WHERE data IS NULL AND slot LIKE 'atc-save-free-p-%'").toArray()) {
+          const id=freeSlotId(slot);
+          if (id && slot===freeSlot(id)) this.retireRegions(slot);
+        }
+      });
+    }
+  }
+  retireRegions(primary, key) {
+    for (const suffix of regionalSuffixes) {
+      const slot=primary+suffix;
+      const row=this.sql.exec("SELECT json_extract(data,'$.freeCharacter.name') AS name FROM live_saves WHERE slot=? AND data IS NOT NULL",slot).toArray()[0];
+      if (row && (!key || characterNameKey(row.name)===key))
+        this.sql.exec('INSERT INTO retired_regions VALUES(?,?)',slot,crypto.randomUUID());
+    }
   }
   load() {
     const row = this.sql.exec('SELECT data FROM profile WHERE id=1').toArray()[0];
@@ -50,12 +74,12 @@ export class PlayerProfile extends DurableObject {
   }
   ownProfile(p) {
     const saves = {};
-    for (const { slot, revision, data } of this.sql.exec('SELECT * FROM saves'))
+    for (const { slot, revision, data } of this.sql.exec('SELECT * FROM live_saves'))
       saves[slot] = { revision, state: data ? JSON.parse(data) : null };
     return ok({ uid: p.uid, character: p.character, positions: p.positions ?? {}, saves, ...devAccess(p) });
   }
   hasSoloName(key,except) {
-    for (const row of this.sql.exec("SELECT slot,json_extract(data,'$.freeCharacter.name') AS name FROM saves WHERE data IS NOT NULL")) {
+    for (const row of this.sql.exec("SELECT slot,json_extract(data,'$.freeCharacter.name') AS name FROM live_saves WHERE data IS NOT NULL")) {
       if (soloId(row.slot) && soloId(row.slot)!==except && characterNameKey(row.name)===key) return true;
     }
     return false;
@@ -65,22 +89,29 @@ export class PlayerProfile extends DurableObject {
   saveGame(p, { uid, slot, base, revision, state }) {
     if (uid !== p.uid || !validSaveSlot(slot) ||
         typeof revision !== 'string' || !revisionRE.test(revision)) return fail(422);
-    const current = this.sql.exec('SELECT revision FROM saves WHERE slot=?', slot).toArray()[0]?.revision ?? null;
+    const old = this.sql.exec("SELECT revision,json_extract(data,'$.freeCharacter.name') AS name FROM live_saves WHERE slot=?",slot).toArray()[0];
+    const current = old?.revision ?? null;
     if (current === revision) return ok({ revision });
     if (current !== base) return fail(409);
+    const primary=soloId(slot) && freeSlot(freeSlotId(slot));
+    const before=characterNameKey(old?.name);
     let json = null;
     if (state !== null) {
       if (state?.v !== SAVE_VERSION || !Number.isSafeInteger(state.savedAt) || state.savedAt <= 0) return fail(422);
       const clean = parse(JSON.stringify(state));
       if (!clean.ok || (freeSlotId(slot) && !clean.state.freeCharacter)) return fail(422);
       const key=characterNameKey(clean.state.freeCharacter?.name);
-      if (key && soloId(slot)) {
-        const old=this.sql.exec("SELECT json_extract(data,'$.freeCharacter.name') AS name FROM saves WHERE slot=?",slot).toArray()[0];
-        if (key!==characterNameKey(old?.name) &&
-            (key===characterNameKey(p.character?.name) || this.hasSoloName(key,soloId(slot)))) return taken();
+      if (primary && primary!==slot && !before &&
+          this.sql.exec('SELECT 1 FROM saves WHERE slot=? AND data IS NULL',primary).toArray().length) return fail(409);
+      if (key && primary && key!==before) {
+        if (key===characterNameKey(p.character?.name)) return taken('multiplayer');
+        if (this.hasSoloName(key,soloId(slot))) return taken('solo');
       }
       json = JSON.stringify(clean.state);
+    } else if (primary===slot && before) {
+      this.retireRegions(primary,before);
     }
+    if (primary && primary!==slot) this.sql.exec('DELETE FROM retired_regions WHERE slot=?',slot);
     this.sql.exec('INSERT OR REPLACE INTO saves(slot,revision,data) VALUES(?,?,?)',slot,revision,json);
     return ok({ revision });
   }
@@ -151,6 +182,7 @@ export class PlayerProfile extends DurableObject {
         await this.leaveWorlds(p);
         if (p.social) await this.env.SOCIAL.getByName('friends').revoke(p.uid,true);
       });
+      this.sql.exec('DELETE FROM retired_regions');
       this.sql.exec('DELETE FROM saves');
       this.sql.exec('DELETE FROM profile');
       return ok({});
@@ -185,7 +217,7 @@ export class PlayerProfile extends DurableObject {
           !look || validLook(look) !== look || entry(decodeLook(look).head)?.head === false) return fail(422);
       if ((data.version ?? 0) !== (p.character?.version ?? 0)) return fail(409);
       if (!characterNameKey(name)) return fail(422);
-      if (characterNameKey(name)!==characterNameKey(p.character?.name) && this.hasSoloName(characterNameKey(name))) return taken();
+      if (characterNameKey(name)!==characterNameKey(p.character?.name) && this.hasSoloName(characterNameKey(name))) return taken('solo');
       return this.ctx.blockConcurrencyWhile(async()=>{
         // Legacy looks remain valid for older clients. New HG selections
         // use the verified account, never the premium flag from the browser.

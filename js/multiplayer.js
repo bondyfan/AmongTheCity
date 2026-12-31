@@ -6,8 +6,8 @@ import { isDevMode } from './devaccess.js';
 import { makePanel, confirmPanel, anyPanelOpen, el } from './panel.js';
 import { openFriends, bindFriendButton } from './social/friends.js';
 import { chooseCity } from './freecities.js';
-import { nameTaken } from './free-slots.js';
-import { freeNameTaken } from './free-profiles.js';
+import { nameConflict } from './free-slots.js';
+import { freeNameConflict, freeNameTaken } from './free-profiles.js';
 import { sanitizeName } from './nickname.js';
 import { loading } from './loading/screen.js';
 import { validLook } from './characters/appearance.js';
@@ -168,7 +168,7 @@ async function editAccountLook({ character, owner, name, keep, accountOnly }) {
       return;
     } catch (e) {
       if (e.code!=='name_taken') throw e;
-      ({name}=await nickname({name,look},true));
+      ({name}=await nickname({name,look},e.message));
       if (!name) return;
       checkProfile();
       if (!allowedChoice(look,character?.look,hasPremium())) throw Error('Vlastní úpravy uložíš s Premium.');
@@ -261,7 +261,8 @@ function lobbyPage(accountOnly) {
         page.append(el('p', '', 'Kampaň a volná hra se ukládají zvlášť. Jako host máš v tomto prohlížeči vlastní postup.'));
         for (const { name,label,copy } of guestCopies()) {
           page.append(link('Zkopírovat ' + label + ' hosta na účet', () => {
-            if (name && freeNameTaken(name,account()?.character?.name)) note.textContent=nameTaken;
+            const conflict=freeNameConflict(name,account()?.character?.name);
+            if (conflict) note.textContent=nameConflict(conflict);
             else if (copy()) display();
             else note.textContent = 'Kopii se nepodařilo uložit.';
           }));
@@ -325,14 +326,24 @@ function nickname(character,retry=false) {
     nameIn.maxLength = 14; nameIn.autocomplete = 'off';
     nameIn.placeholder = 'Přezdívka'; nameIn.setAttribute('aria-label', 'Přezdívka');
     nameIn.value = character?.name ?? '';
-    const label = el('p', '', retry ? nameTaken : 'Tuhle přezdívku uvidí ostatní hráči. Použij nejvýš 14 znaků.');
+    const label = el('p', '', retry || 'Tuhle přezdívku uvidí ostatní hráči. Použij nejvýš 14 znaků.');
     const next = el('button', 'atc-menu-btn primary', retry ? 'Uložit postavu' : 'Vybrat vzhled');
-    function submit(keepLook) {
+    async function submit(keepLook) {
+      if (next.disabled) return;
+      const entered=sanitizeName(nameIn.value);
+      if (entered && account() && freeNameTaken(entered)) {
+        next.disabled=true;
+        label.textContent='Ověřuji jméno…';
+        await restoreAccount(true);
+        if (!p.isOpen) return;
+        next.disabled=false;
+        if (sanitizeName(nameIn.value)!==entered) { label.textContent=''; return; }
+      }
       keep=keepLook;
       value = sanitizeName(nameIn.value);
       if (freeNameTaken(value)) {
         value='';
-        label.textContent=nameTaken;
+        label.textContent=nameConflict('solo');
         nameIn.focus();
       } else if (value) p.close();
       else { label.textContent = 'Vyplň viditelnou přezdívku.'; nameIn.focus(); }

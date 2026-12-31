@@ -73,7 +73,7 @@ struct Portrait {
 
 @fragment fn castDepth(v:Portrait) {
   let a = textureSample(picture,linearSampler,v.uv).a;
-  if (a < .47 || abs(v.fibre.x) > .71 || (v.fibre.y<0. && v.fibre.y>-.36)) { discard; }
+  if ((view.age.y==0. && a < .47) || abs(v.fibre.x) > .71 || (v.fibre.y<0. && v.fibre.y>-.36)) { discard; }
 }
 
 // Sample a disk on the key light. Bias the receiver along its normal and
@@ -116,8 +116,9 @@ fn folds(uv:vec2f) -> f32 {
   let hg = view.glow.x > .5;
   let frank = view.glow.x > 1.5;
   let isHair = hg && v.bind.w > 1.5;
-  let isEye = hg && abs(v.bind.w-1.)<.1 && uv.x >= .375 && uv.x < .5 && uv.y < .25;
-  let isSkin = hg && abs(v.bind.w-1.)<.1 && (uv.x > .5 || uv.x < .375);
+  let uniformBody = view.age.y>0.;
+  let isEye = !uniformBody && hg && abs(v.bind.w-1.)<.1 && uv.x >= .375 && uv.x < .5 && uv.y < .25;
+  let isSkin = hg && abs(v.bind.w-1.)<.1 && (uniformBody || uv.x > .5 || uv.x < .375);
   let centre = vec2f(.4375,.125);
   let irisScale = select(1.,1.09,frank);
   let irisUV = (uv-centre)*vec2f(2.,1.)*irisScale;
@@ -134,7 +135,7 @@ fn folds(uv:vec2f) -> f32 {
   let H = normalize(E+L);
   var N = normalize(v.normal);
   let shadow = visible(v.position,N);
-  let detail = isSkin && uv.x > .5 && faceUV.y < 1. && view.glow.y > 0.;
+  let detail = !uniformBody && isSkin && uv.x > .5 && faceUV.y < 1. && view.glow.y > 0.;
   if (detail) {
     // Surface gradients keep mirrored UV islands and posed heads consistent.
     let a = cross(dy,N);
@@ -156,8 +157,17 @@ fn folds(uv:vec2f) -> f32 {
   let lit = fill + direct*max(nl,0.)*shadow + rim*.65;
   var base = tex.rgb*v.color;
   if (view.glow.w < 0.) { base = garmentColour(v.bind,Item(view.glow),base); }
+  if (uniformBody) {
+    // The borrower's atlas has other clothes in these cells. Keep the
+    // wearer's skin tone, then light plain cotton with the woven folds.
+    let swatch = view.tile.xy + vec2f(522./2048.,416./1024.)*view.tile.zw;
+    let skin = textureSampleLevel(picture,linearSampler,swatch,0.).rgb;
+    let cotton = select(vec3f(.78,.80,.83),vec3f(.92,.925,.93),v.bind.w > -.5);
+    let fabric = select(cotton,vec3f(.58,.61,.65),v.bind.w < -1.5);
+    base = select(fabric,skin,isSkin)*v.color;
+  }
   var rgb = base*lit + (.008*pow(spec,12.)*shadow+.021*edge)*v.color;
-  var coverage = tex.a*view.tint.a;
+  var coverage = select(tex.a,1.,uniformBody)*view.tint.a;
   if (isSkin) {
     if (uv.x>.5 && view.age.x!=0.) {
       let age=view.age.x;

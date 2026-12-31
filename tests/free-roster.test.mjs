@@ -3,7 +3,7 @@ import {register} from 'node:module';
 import assert from 'node:assert/strict';
 import {freeSlot,validSaveSlot,characterName} from '../js/free-slots.js';
 import {accountSaves,guestCopies,soloKey,soloStore,useSaves} from '../js/account-saves.js';
-import {createFreeCharacter,deleteFreeProfile,freeProfiles,freeChoice,nameFreeProfile} from '../js/free-profiles.js';
+import {createFreeCharacter,deleteFreeProfile,freeProfiles,freeChoice,freeNameConflict,freeNameError,nameFreeProfile} from '../js/free-profiles.js';
 import {blank,browserStore,FREE_SAVE_KEY,SAVE_KEY,welcomeState,parse} from '../js/savegame.js';
 import {welcomeKey,welcomeStore,startVisit,settleOrganizerBet,returnToWelcome,resumeVisit} from '../js/welcome/return.js';
 import {setCatalog} from '../js/characters/cast.js';
@@ -432,4 +432,92 @@ test('switching owner during an outstanding save cancels the follow-up deletion'
   assert.equal(await deleting,false);
   assert.equal(rows.length,1);
   assert.ok(rows[0].state);
+});
+
+test('Frank can be recreated immediately after deleting a character on an account, without importing a guest',async()=>{
+  const guest=add('Frank');
+  const remote={};
+  const send=async(_,row)=>{
+    assert.equal(row.base,remote[row.slot]?.revision ?? null);
+    remote[row.slot]={revision:row.revision,state:row.state};
+    return {revision:row.revision};
+  };
+  useSaves(accountSaves({uid:'A'},send,assert.fail));
+  assert.equal(freeNameConflict('Frank'),null);
+  assert.equal(freeNameConflict(' FRANK ','Frank'),'multiplayer');
+  const first=add('Frank');
+  assert.equal(freeNameConflict('frank'),'solo');
+  assert.equal(await deleteFreeProfile(find(first.freeId)),true);
+  assert.equal(freeNameConflict('Frank'),null);
+  const second=add('Frank');
+  assert.notEqual(second.freeId,first.freeId);
+  assert.equal(await freeNameError(second),null);
+  useSaves(accountSaves({uid:'A',saves:remote},send,assert.fail));
+  assert.deepEqual(freeProfiles().profiles.map(p=>p.id),[second.freeId]);
+  assert.ok(await deleteFreeProfile(find(second.freeId)));
+  useSaves(accountSaves({uid:'A',saves:remote},send,assert.fail));
+  assert.equal(freeNameConflict('Frank'),null);
+  useSaves(null);
+  assert.equal(find(guest.freeId).name,'Frank');
+});
+
+test('refreshing the same account forgets deleted slots, retains pending progress and rejects old handles',async()=>{
+  const guest=add('Frank');
+  const old=find(guest.freeId).state;
+  const original={[guest.freeOwner]:{revision:'1',state:old}};
+  const account=accountSaves({uid:'A',saves:original},async()=>{throw Error('offline');},()=>{});
+  useSaves(account);
+  const oldStore=soloStore(guest.freeOwner);
+  assert.equal(freeNameConflict('Frank'),'solo');
+  const second=add('Marie');
+  await tick();
+  account.refresh({[guest.freeOwner]:{revision:'2',state:null}});
+  assert.equal(freeNameConflict('Frank'),null);
+  assert.equal(oldStore.save(old),false);
+  assert.equal(find(second.freeId).name,'Marie');
+  assert.ok(localStorage.getItem(second.freeOwner+':pending'));
+  localStorage.setItem('A:atc-look-free',hg);
+  account.refresh({[FREE_SAVE_KEY]:{revision:'3',state:null}});
+  assert.equal(find('ordinary'),undefined);
+  assert.ok(add('Frank'));
+  await tick();
+});
+
+test('a remote deletion retires an older offline checkpoint without losing its progress',async()=>{
+  const {freeId,freeOwner:slot}=add('Frank');
+  const state=find(freeId).state;
+  const account=accountSaves({uid:'A',saves:{[slot]:{revision:'first',state}}},
+    async()=>{throw Error('offline');},()=>{});
+  useSaves(account);
+  const store=soloStore(slot);
+  assert.ok(store.save({...state,money:4817},200));
+  await tick();
+  account.refresh({[slot]:{revision:'deleted',state:null}});
+  const key=soloKey(slot)+':pending';
+  assert.equal(localStorage.getItem(key),null);
+  assert.equal(JSON.parse(localStorage.getItem(key+':conflict')).state.money,4817);
+  assert.equal(freeNameConflict('Frank'),null);
+  assert.equal(store.save(state),false);
+});
+
+test('rejected names retain a recovery copy without retrying or reserving that name on the next login',async()=>{
+  const warnings=[];
+  const send=async()=>{throw Object.assign(Error('taken'),{status:409,code:'name_taken',mode:'multiplayer'});};
+  const original={...blank(),pos:{x:1,z:2},money:7851,look:hg,savedAt:2};
+  const saves={[FREE_SAVE_KEY]:{revision:'rev',state:original}};
+  useSaves(accountSaves({uid:'A',saves},send,msg=>warnings.push(msg)));
+  const saved=nameFreeProfile(find('ordinary'),'Frank');
+  assert.match(await freeNameError(saved),/multiplayeru/);
+  assert.equal(find('ordinary').name,'');
+  assert.equal(find('ordinary').state.money,7851);
+  const draft=add('Frank');
+  assert.match(await freeNameError(draft),/multiplayeru/);
+  assert.equal(freeNameConflict('Frank'),null);
+  assert.equal(warnings.length,2);
+  const key=draft.freeOwner+':pending';
+  assert.equal(localStorage.getItem(key),null);
+  assert.equal(JSON.parse(localStorage.getItem(key+':conflict')).state.freeCharacter.name,'Frank');
+  useSaves(accountSaves({uid:'A',saves},assert.fail,assert.fail));
+  assert.equal(freeNameConflict('Frank'),null);
+  assert.equal(find('ordinary').state.money,7851);
 });

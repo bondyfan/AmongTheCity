@@ -3,7 +3,7 @@
 // write for its original account and revision.
 import { browserStore, makeStore, SAVE_KEY, FREE_SAVE_KEY } from './savegame.js';
 import { regionKey } from './regions.js';
-import { freeSlot, freeSlotId } from './free-slots.js';
+import { freeSlot, freeSlotId, nameConflict } from './free-slots.js';
 import { bagSnapshot } from './free-bag.js';
 import { FREE_BAG_KEY } from './playrules.js';
 
@@ -35,12 +35,35 @@ export function freeIds(account = current) {
 
 export function accountSaves({ uid, saves = {} }, send, warn) {
   const stores = new Map();
+  // Keep the same account and running game. Only replace clean free-play
+  // slots whose server revision actually changed, including deletion markers.
+  function refresh(snapshot) {
+    if (current !== account || !snapshot) return;
+    for (const slot of new Set([...Object.keys(saves), ...Object.keys(snapshot)])) {
+      if (!slot.startsWith(FREE_SAVE_KEY)) continue;
+      const next = snapshot[slot];
+      if (saves[slot]?.revision === next?.revision) continue;
+      const cached = stores.get(slot);
+      if (cached && !cached.invalidate(next)) continue;
+      if (next) saves[slot] = next;
+      else delete saves[slot];
+    }
+    return saves;
+  }
   function store(slot) {
     if (stores.has(slot)) return stores.get(slot).store;
     const key = uid + ':' + slot + ':pending';
     let base = saves[slot]?.revision ?? null;
     let raw = saves[slot]?.state ? JSON.stringify(saves[slot].state) : null;
-    let pending, sending, transfer, deleting = false, conflict = false;
+    let pending, sending, transfer, rejectedName, deleting = false, conflict = false;
+    function keepConflict(row) {
+      const backup = key + ':conflict';
+      const previous = localStorage.getItem(backup);
+      const value = JSON.stringify(row);
+      localStorage.setItem(previous && previous !== value ? backup + ':' + row.revision : backup, value);
+      const disk = JSON.parse(localStorage.getItem(key));
+      if (disk?.revision === row.revision) localStorage.removeItem(key);
+    }
     try {
       const row = JSON.parse(localStorage.getItem(key));
       if (row && row.revision !== base) {
@@ -48,8 +71,7 @@ export function accountSaves({ uid, saves = {} }, send, warn) {
           pending = { ...row, base };
           raw = row.state ? JSON.stringify(row.state) : null;
         } else {
-          localStorage.setItem(key + ':conflict', JSON.stringify(row));
-          localStorage.removeItem(key);
+          keepConflict(row);
           warn('Na účtu je jiný postup. Místní kopie zůstala v prohlížeči.');
         }
       } else if (row) localStorage.removeItem(key);
@@ -60,6 +82,7 @@ export function accountSaves({ uid, saves = {} }, send, warn) {
       const row = sending = pending;
       transfer = send('save', { uid, slot, base, revision: row.revision, state: row.state }).then(() => {
         base = row.revision;
+        saves[slot] = {revision:base,state:row.state};
         sending = null;
         if (pending === row) pending = null;
         try {
@@ -69,6 +92,18 @@ export function accountSaves({ uid, saves = {} }, send, warn) {
         return flush();
       }, e => {
         sending = null;
+        if (e.code === 'name_taken') {
+          // A rejected name is not an offline save. Keep its data for recovery
+          // without reserving that name or silently submitting it on login.
+          rejectedName = nameConflict(e.mode);
+          try {
+            keepConflict(pending);
+            pending = null;
+            raw = saves[slot]?.state ? JSON.stringify(saves[slot].state) : null;
+          } catch { conflict = true; }
+          if (current === account) warn(rejectedName);
+          return;
+        }
         conflict = e.status === 409;
         if (current === account) warn(conflict
           ? 'Postup se změnil jinde. Kopie zůstala tady, znovu načti hru.'
@@ -77,13 +112,15 @@ export function accountSaves({ uid, saves = {} }, send, warn) {
       return transfer;
     }
     function write(value) {
-      if (current !== account || deleting) throw Error('Účet nebo postava se změnily.');
+      if (current !== account || deleting || stores.get(slot)?.store !== local)
+        throw Error('Účet nebo postava se změnily.');
       const disk = JSON.parse(localStorage.getItem(key));
       if (disk && disk.revision !== pending?.revision && disk.revision !== sending?.revision &&
           disk.revision !== base) throw Error('V jiné kartě čeká novější uložení.');
       const row = { base, previous: sending?.revision, revision: crypto.randomUUID(),
         state: value ? JSON.parse(value) : null };
       localStorage.setItem(key, JSON.stringify(row));
+      rejectedName = null;
       raw = value;
       pending = row;
       flush();
@@ -115,11 +152,30 @@ export function accountSaves({ uid, saves = {} }, send, warn) {
       removeItem(k) { if (k === slot) write(null); else localStorage.removeItem(uid+':'+k); },
     }, slot);
     local.deleteFree = deleteFree;
-    stores.set(slot, { store:local, flush });
+    local.deleted = () => base !== null && !raw;
+    local.nameError = async () => {
+      if (sending) await transfer;
+      return rejectedName;
+    };
+    function invalidate(next) {
+      if (sending || deleting) return false;
+      if (pending) {
+        // A confirmed deletion with an unrelated revision cannot accept a
+        // checkpoint from before the deletion. Preserve it outside the roster.
+        const deleted = next?.state === null && next.revision &&
+          ![pending.base,pending.previous,pending.revision].includes(next.revision);
+        if (!conflict && !deleted) return false;
+        try { keepConflict(pending); } catch { return false; }
+      }
+      raw = null;
+      stores.delete(slot);
+      return true;
+    }
+    stores.set(slot, { store:local, flush, invalidate });
     flush();
     return local;
   }
-  const account = { uid, store, slots:() => [...Object.keys(saves), ...stores.keys()],
+  const account = { uid, store, refresh, slots:() => [...Object.keys(saves), ...stores.keys()],
     retry() { for (const s of stores.values()) s.flush(); } };
   return account;
 }

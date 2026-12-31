@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { join as joinPath } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import { WebSocket } from 'ws';
 import { startWorker, client, sleep } from './helpers.js';
@@ -14,7 +17,7 @@ test('return points keep only valid ground coordinates', () => {
     assert.equal(checkpoint({ ...spot, ...change }), null);
 });
 
-test('verified profiles survive restart, tickets are single-use and rooms are isolated', async () => {
+test('verified profiles survive restart, tickets are single-use and rooms are isolated', async testContext => {
   const keys = await generateKeyPair('RS256');
   const audience = 'atc-test.apps.googleusercontent.com';
   const vars = { GOOGLE_CLIENT_ID: audience, LOCAL_OAUTH_JWK: JSON.stringify(await exportJWK(keys.publicKey)),
@@ -112,6 +115,44 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
     await api('character', s.session, { name, look: '1-m01-m01' });
   }
   const look='1-m01-m01';
+  await testContext.test('Frank can be reused after deletion without reviving regional saves or stealing a live name', async () => {
+    const owner=await login('reuse'), peer=await login('reuse-peer');
+    const {uid,session}=owner;
+    const primary='atc-save-free-p-'+'1'.repeat(32);
+    const other='atc-save-free-p-'+'2'.repeat(32);
+    const solo=(slot,name='Frank')=>({uid,slot,base:null,revision:crypto.randomUUID(),
+      state:{...save.state,freeCharacter:{name,realistic:true}}});
+    const clear=row=>api('save',session,{uid,slot:row.slot,base:row.revision,revision:crypto.randomUUID(),state:null});
+    const mp={uid,name:'Frank',look:'1-hg_owen-hg_owen'};
+    const main=solo(primary), regional=solo(primary+'-us-cape'), untouched=solo(other+'-be-liege','Bára');
+    for (const row of [main,regional,untouched]) await api('save',session,row);
+    const before=(await api('profile',session)).saves;
+    await clear(main);
+    const replacement=solo('atc-save-free-p-'+'3'.repeat(32));
+    await api('save',session,replacement);
+    const after=(await api('profile',session)).saves;
+    assert.deepEqual(after[untouched.slot],before[untouched.slot]);
+    assert.ok(!after[regional.slot]?.state);
+    await api('save',session,{...regional,base:regional.revision,revision:crypto.randomUUID()},409);
+    await api('save',session,solo(primary+'-be-liege'),409);
+    assert.deepEqual(await api('character',session,mp,409),{error:'name_taken',mode:'solo'});
+    await clear(replacement);
+    assert.equal((await api('character',session,mp)).character.version,1);
+    await api('character',session,{uid,remove:true,version:1});
+    assert.equal((await api('character',session,mp)).character.version,2);
+    assert.deepEqual(await api('save',session,solo('atc-save-free','FRANK'),409),{error:'name_taken',mode:'multiplayer'});
+    assert.deepEqual(await api('character',peer.session,{name:'FRANK',look},409),{error:'name_taken'});
+    await api('character',session,{uid,remove:true,version:2});
+    await api('character',peer.session,{name:'Frank',look});
+    const legacy=solo('atc-save-free'), same=solo('atc-save-free-be-liege'), different=solo('atc-save-free-us-cape','Ema');
+    for (const row of [legacy,same,different]) await api('save',session,row);
+    await clear(legacy);
+    await api('save',session,solo('atc-save-free-p-'+'4'.repeat(32)));
+    const final=(await api('profile',session)).saves;
+    assert.ok(!final[same.slot]?.state);
+    assert.equal(final[different.slot].state.freeCharacter.name,'Ema');
+    assert.deepEqual(await api('character',session,{...mp,name:'Ema'},409),{error:'name_taken',mode:'solo'});
+  });
   for (const name of ['MATĚJ','Matěj'.normalize('NFD'),'Ma\u200dtěj']) {
     const conflict=await api('character',B.session,{name,look,version:1},409);
     assert.deepEqual(conflict,{error:'name_taken'});
@@ -195,8 +236,40 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   const finalPoint = await saved(A.session,'relaxed',end.x);
   assert.deepEqual(finalPoint, { ...end, at: finalPoint.at });
   assert.ok(finalPoint.at > 0);
+  const legacyOwner=await login('legacy-reuse');
+  const root='atc-save-free-p-'+'5'.repeat(32);
+  for (const slot of [root,root+'-be-liege']) {
+    await api('save',legacyOwner.session,{...save,slot,uid:legacyOwner.uid,revision:crypto.randomUUID(),
+      state:{...save.state,freeCharacter:{name:'LegacyFrank',realistic:true}}});
+  }
+  await api('character',legacyOwner.session,{name:'OldFrank',look});
   await w.stop();
+  // Only the fresh temporary Wrangler fixture. Reproduce a deletion made
+  // before regional retirement, with a stale social claim and no character.
+  let seeded=false;
+  for (const file of readdirSync(w.dir,{recursive:true}).filter(path=>path.endsWith('.sqlite'))) {
+    const db=new DatabaseSync(joinPath(w.dir,file));
+    try {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='profile'").get() ||
+          !db.prepare("SELECT 1 FROM profile WHERE json_extract(data,'$.uid')=?").get(legacyOwner.uid)) continue;
+      db.exec('DROP VIEW live_saves; DROP TABLE retired_regions;');
+      db.prepare('UPDATE saves SET data=NULL WHERE slot=?').run(root);
+      db.exec("UPDATE profile SET data=json_set(data,'$.character',NULL)");
+      seeded=true;
+      break;
+    } finally { db.close(); }
+  }
+  assert.ok(seeded);
   w = await startWorker(vars, { persist: w.dir });
+  await testContext.test('legacy regional snapshots and stale claims are reconciled on the owning login', async () => {
+    const peer=await login('migration-peer');
+    await api('character',peer.session,{name:'OldFrank',look},409);
+    const owner=await login('legacy-reuse');
+    assert.equal(owner.saves[root+'-be-liege'].state,null);
+    assert.equal(owner.character,null);
+    await api('character',peer.session,{name:'OldFrank',look});
+    await api('character',owner.session,{name:'LegacyFrank',look});
+  });
   const again = await login('alpha');
   assert.equal(again.saves[slot].state.money,4521);
   assert.deepEqual(again.saves[extra].state.freeCharacter,named.state.freeCharacter);

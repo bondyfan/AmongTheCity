@@ -1,5 +1,5 @@
 import { el } from '../panel.js';
-import { creatorLook, creatorOptions, describeLook, encodeLook, styleName } from './appearance.js';
+import { creatorLook, creatorOptions, describeLook, encodeLook } from './appearance.js';
 import { CREATOR_CSS } from './creatorstyle.js';
 import { bodyEdits, shapeDraft, shapeEditor } from './creator-face.js';
 import { FRANK_BODY } from './face-code.js';
@@ -165,7 +165,7 @@ export function creatorFields(box, initial, stage, changed, controls) {
     return !premium && step===0 && browse==='f' && current.sex!=='f' && paid.find(a=>a.sex==='f');
   }
   function whole() {
-    const {sex,body,style} = current;
+    const {sex,body} = current;
     const locked=lockedPreview();
     const title = current.preset === 'frank' ? 'Frank' : name(body);
     const row = line('Pohlaví');
@@ -190,8 +190,7 @@ export function creatorFields(box, initial, stage, changed, controls) {
     detail.setAttribute('aria-live','polite');
     const shown=locked || body;
     detail.append(el('strong','',locked ? name(locked) : title),el('span','',
-      [(locked ? locked.ageYears : draft().face.age)+' let',builds[shown.build] && builds[shown.build]+' postava',
-        styleName(locked ? locked.style : style)+' styl'].filter(Boolean).join(' · ')));
+      [(locked ? locked.ageYears : draft().face.age)+' let',builds[shown.build] && builds[shown.build]+' postava'].filter(Boolean).join(' · ')));
     if (premium && frank && tab==='m') {
       const b=option('Frank','frank',current.preset==='frank',()=>select(frank,true,'frank'),'atc-cr-frank');
       const icon=el('span');

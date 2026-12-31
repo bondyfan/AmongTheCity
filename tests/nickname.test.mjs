@@ -159,7 +159,7 @@ test('the menu gates the server button on a surviving name', () => {
   const s = src('menu.js');
   const lobby = src('multiplayer.js');
   assert.match(s, /await chooseMultiplayer\(\)/);
-  assert.match(lobby, /value = sanitizeName\(nameIn\.value\);\s+if \(freeNameTaken\(value\)\) \{\s+value='';\s+label.textContent=nameTaken;\s+nameIn.focus\(\);\s+\} else if \(value\) p.close\(\);/);
+  assert.match(lobby, /value = sanitizeName\(nameIn\.value\);\s+if \(freeNameTaken\(value\)\) \{\s+value='';\s+label.textContent=nameConflict\('solo'\);\s+nameIn.focus\(\);\s+\} else if \(value\) p.close\(\);/);
   assert.match(lobby, /if \(!name\) continue/);
   const start = s.indexOf("play.addEventListener('click'");
   const end = s.indexOf("pick('single',choice)",start);

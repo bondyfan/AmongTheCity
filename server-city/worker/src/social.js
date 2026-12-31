@@ -56,7 +56,11 @@ export class SocialHub extends DurableObject {
     const lookup=await this.directory.digest(verifiedEmail);
     this.revoke(uid,false);
     this.#ensure(uid,name);
-    if (name) this.#claim(uid,name);
+    // Login carries the authoritative private profile. Reconcile only this
+    // account, never infer that another player's reservation has expired.
+    if (name) this.rename(uid,name);
+    else if (this.first(`SELECT uid FROM people WHERE uid=? AND name IS NOT NULL
+      UNION ALL SELECT uid FROM character_claims WHERE uid=?`,uid,uid)) this.releaseCharacter(uid);
     this.directory.bind(uid,lookup);
   }
   links(uid) { return this.sql.exec('SELECT * FROM links WHERE sender=? OR recipient=?',uid,uid).toArray(); }

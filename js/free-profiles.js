@@ -27,7 +27,7 @@ function inspect(local, freeId) {
   const key = local ? store.key : soloKey(store.key);
   const address = {local,freeId,key};
   const look = loadMyLook(lookKeyFor(address));
-  if (!ok && (!look || freeId)) return null;
+  if (!ok && (!look || freeId || store.deleted?.())) return null;
   const legacy = !local && !freeId && loadMyLook(soloKey(LOOK_KEY));
   const code = (local || freeId || soloKey('') ? state.look : look) || state.look || look ||
     (legacy && legacy.startsWith('1-') ? legacy : '');
@@ -49,11 +49,15 @@ export function freeProfiles() {
   return { profiles, blocked:rows.some(p => p?.blocked) };
 }
 
-export function freeNameTaken(value, onlineName) {
+export function freeNameConflict(value, onlineName) {
   const key=characterNameKey(value);
-  return !!key && (key===characterNameKey(onlineName) ||
-    freeProfiles().profiles.some(row=>characterNameKey(row.name)===key));
+  if (!key) return null;
+  if (key===characterNameKey(onlineName)) return 'multiplayer';
+  return freeProfiles().profiles.some(row=>characterNameKey(row.name)===key) ? 'solo' : null;
 }
+
+export const freeNameTaken = (value, onlineName) => !!freeNameConflict(value,onlineName);
+export const freeNameError = p => !p.local && storeFor(false,p.freeId).nameError?.();
 
 function recheck(p) {
   if (!p?.stamp || (p.local && (regionId() !== 'cz' || p.freeId !== undefined)) ||

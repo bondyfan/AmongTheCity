@@ -1,13 +1,13 @@
 import { nativeDisplay } from './render-host.js';
 import { confirmPanel, el, makePanel } from './panel.js';
-import { account, onAccountChange } from './account.js';
+import { account, onAccountChange, restoreAccount } from './account.js';
 import { baseId } from './identity.js';
 import { fmtPlayed } from './savegame.js';
 import { kc } from './prices.js';
 import { regionId } from './regions.js';
 import { soloKey } from './account-saves.js';
-import { NAME_LIMIT, characterName, nameTaken } from './free-slots.js';
-import { createFreeCharacter, deleteFreeProfile, freeChoice, freeNameTaken, freeProfiles, nameFreeProfile } from './free-profiles.js';
+import { NAME_LIMIT, characterName, nameConflict } from './free-slots.js';
+import { createFreeCharacter, deleteFreeProfile, freeChoice, freeNameConflict, freeNameError, freeProfiles, nameFreeProfile } from './free-profiles.js';
 import { preparePardubice } from './free-preload.js';
 import { loading } from './loading/screen.js';
 import { creatorLook, decodeLook, defaultLook, missingModel, validLook } from './characters/appearance.js';
@@ -25,11 +25,11 @@ export function chooseFreeCharacter() {
   return new Promise(resolve => {
     const scope = soloKey('');
     let {profiles,blocked} = freeProfiles();
-    const owner = account()?.uid, person = account()?.character;
+    const owner = account()?.uid;
     const cz = regionId() === 'cz';
     if (!cz && !profiles.some(p => p.resume)) return resolve({redirect:true});
     let selected = profiles[0], code, zoom, portrait, result, timer, timeout, editor, rosterLoad;
-    let confirming=false, ownerChanged=false;
+    let confirming=false, ownerChanged=false, refreshRoster;
     const stopWarm = preparePardubice();
     const panel = makePanel({ title:'Moje postavy', onClose() {
       // confirmPanel temporarily closes its sibling. Keep the roster and
@@ -49,7 +49,7 @@ export function chooseFreeCharacter() {
       if (account()?.uid !== owner) {
         ownerChanged=true;
         panel.close();
-      }
+      } else refreshRoster?.();
     });
     panel.root.classList.add('fp');
     panel.card.setAttribute('aria-label','Moje postavy');
@@ -132,6 +132,7 @@ export function chooseFreeCharacter() {
       const active = () => panel.isOpen && soloKey('') === scope && account()?.uid === owner;
       function redirect() { result = {redirect:true}; panel.close(); }
       function heading(title) {
+        refreshRoster=null;
         editor?.dispose();
         editor=null;
         panel.setTitle(title);
@@ -160,8 +161,8 @@ export function chooseFreeCharacter() {
         label.append(input);
         const note = el('p','fp-warning');
         note.setAttribute('role','status');
-        const go = button(title,() => {
-          if (!active()) return;
+        const go = button(title,async () => {
+          if (!active() || go.disabled) return;
           const name = characterName(input.value);
           if (!name) {
             input.setAttribute('aria-invalid','true');
@@ -169,9 +170,20 @@ export function chooseFreeCharacter() {
             input.focus();
             return;
           }
-          if (freeNameTaken(name,account()?.character?.name)) {
+          let conflict=freeNameConflict(name,account()?.character?.name);
+          if (owner && conflict) {
+            go.disabled=true;
+            note.textContent='Ověřuji jméno…';
+            await restoreAccount(true);
+            if (!active() || !go.isConnected) return;
+            note.textContent='';
+            go.disabled=false;
+            if (characterName(input.value)!==name) return;
+            conflict=freeNameConflict(name,account()?.character?.name);
+          }
+          if (conflict) {
             input.setAttribute('aria-invalid','true');
-            note.textContent=nameTaken;
+            note.textContent=nameConflict(conflict);
             input.focus();
             return;
           }
@@ -216,7 +228,15 @@ export function chooseFreeCharacter() {
       }
       function roster(p=selected) {
         heading('Moje postavy');
+        ({profiles,blocked}=freeProfiles());
+        p=profiles.find(row=>row.id===p?.id) ?? profiles[0];
         selected=p;
+        refreshRoster=() => {
+          if (!active() || !contents.isConnected || contents.querySelector('input[type=text]')) return;
+          const next=freeProfiles();
+          if (next.blocked!==blocked || next.profiles.length!==profiles.length ||
+              next.profiles.some((row,i)=>row.stamp!==profiles[i].stamp)) roster();
+        };
         worn=0;
         caption.textContent=p?.name || '';
         if (blocked) contents.append(el('p','fp-warning','Některou uloženou hru nelze načíst. Její data zůstanou zachovaná.'));
@@ -266,13 +286,20 @@ export function chooseFreeCharacter() {
         showLook();
         if (!p.name) {
           details.append(el('p','','Pojmenuj postavu. Vzhled i postup zůstanou zachované.'));
-          const input=nameField('Uložit jméno',(name,note) => {
+          const input=nameField('Uložit jméno',async (name,note) => {
             const saved=nameFreeProfile(p,name);
             if (!saved) {
               note.textContent='Jméno se nepodařilo uložit. Zkontroluj volné místo a otevři výběr znovu.';
               return;
             }
-            profiles[profiles.indexOf(p)]=saved;
+            if (owner && !saved.local) {
+              actions.inert=true;
+              note.textContent='Ukládám postavu…';
+              const issue=await freeNameError(saved);
+              actions.inert=false;
+              if (!active() || !input.isConnected) return;
+              if (issue) { note.textContent=issue; return; }
+            }
             roster(saved);
             actions.firstChild.focus();
           });
@@ -309,6 +336,7 @@ export function chooseFreeCharacter() {
         caption.textContent='';
         worn=0;
         const premium=hasPremium();
+        const person=account()?.character;
         const fresh=(allowedChoice(draft,null,premium) && draft) || (allowedChoice(person?.look,null,premium) && person.look)
           || starterLook(baseId(),premium);
         const back=button('Zpět',() => roster(),'fp-link');
@@ -338,7 +366,7 @@ export function chooseFreeCharacter() {
         const go=button('Začít v Pardubicích',null,'fp-go');
         const status=el('p','fp-warning');
         status.setAttribute('role','status');
-        const fromAccount=creatorLook(person?.look);
+        const fromAccount=creatorLook(account()?.character?.look);
         const copy=button('Použít vzhled z účtu',() => edit(name,fromAccount),'fp-link');
         contents.append(fields);
         if (fromAccount) contents.append(copy);
@@ -352,15 +380,25 @@ export function chooseFreeCharacter() {
             rule.hidden=step!==2;
             copy.hidden=step!==0 || !allowedChoice(fromAccount,null,hasPremium());
           },
-          finish(value) {
-            if (!active() || !allowedChoice(value,null,hasPremium())) return;
-            if (freeNameTaken(name,account()?.character?.name)) return begin(name,value,nameTaken);
-            result=createFreeCharacter(name,value,realistic,scope);
-            if (!result) {
+          async finish(value) {
+            if (!active() || form.inert || !allowedChoice(value,null,hasPremium())) return;
+            const conflict=freeNameConflict(name,account()?.character?.name);
+            if (conflict) return begin(name,value,nameConflict(conflict));
+            const choice=createFreeCharacter(name,value,realistic,scope);
+            if (!choice) {
               status.textContent='Postavu se nepodařilo uložit. Zkontroluj volné místo a zkus to znovu.';
               status.scrollIntoView?.({block:'nearest'});
               return;
             }
+            if (owner) {
+              form.inert=true;
+              go.textContent='Ukládám postavu…';
+              const issue=await freeNameError(choice);
+              form.inert=false;
+              if (!active() || !go.isConnected) return;
+              if (issue) return begin(name,value,issue);
+            }
+            result=choice;
             panel.close();
           }});
         fields.querySelector('.atc-cr-step').focus({preventScroll:true});

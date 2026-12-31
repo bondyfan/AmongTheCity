@@ -5,7 +5,7 @@ import { encodeLook } from './appearance.js';
 import { freePortrait } from './free-portrait.js';
 import { faceBank, matchesFace } from './face-geometry.js';
 
-export function makeStage(canvas) {
+export function makeStage(canvas,{fitting=false}={}) {
   const Controller = canvas.ownerDocument?.defaultView?.AbortController ?? AbortController;
   const controller = new Controller();
   const { signal } = controller;
@@ -23,7 +23,7 @@ export function makeStage(canvas) {
   function show() {
     if (code) renderer?.show(code,face,worn);
   }
-  freePortrait(canvas,signal,failed).then(api => {
+  freePortrait(canvas,signal,failed,!fitting).then(api => {
     if (!api || signal.aborted) return;
     renderer = api;
     show();
@@ -79,7 +79,7 @@ export function makeStage(canvas) {
     },
     setLook(look) {
       code = typeof look === 'string' ? look : encodeLook(look);
-      worn = look?.worn;
+      worn = fitting ? look?.worn : undefined;
       show();
     },
     focus(mode) { face = mode === 'torso' ? mode : mode === 'face'; show(); },
