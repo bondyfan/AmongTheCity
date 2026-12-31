@@ -2,8 +2,9 @@ import { HALL } from '../m4/site.js';
 import { passenger } from '../../kuba/passenger.js';
 import { storyRecording, playRecording } from '../../../audio.js';
 import { releaseCar } from '../car-release.js';
+import { waitingCar } from '../waiting.js';
 import { fill } from '../../../fuel.js';
-import { devTimeMode, overrideTod, tod } from '../../../worldclock.js';
+import { missionClock } from '../../../worldclock.js';
 import { scenery } from '../../../prologue-kit.js';
 import { Group } from 'three';
 import { CAR, LOOKOUT, at, tags, dist } from './layout.js';
@@ -14,22 +15,22 @@ import { nightShift } from './shift.js';
 
 export const start = HALL;
 
-function night(free) {
-  // The world keeps ticking underneath. Never reset a shared clock, an
-  // existing story override or someone's paused dev preview on teardown.
-  const own=devTimeMode()==='auto';
-  let last;
-  free.push(()=>{ if (own && tod()===last) overrideTod(null); });
-  return time=>{
-    if (own && (last===undefined || tod()===last)) {
-      last=23.35/24+Math.min(time,1800)/86400;
-      overrideTod(last);
-    }
-  };
+const blocked = ctx => [...ctx.vehicles.cars].some(c=>dist(c,CAR)<(c.len ?? 5)*.5+2.7);
+const park = ctx => ctx.storyCars.addCar('bmw',CAR.x,CAR.z,CAR.h,0xc51219);
+
+export function stage(ctx) {
+  if (blocked(ctx) || dist(ctx.player.pos,CAR)<2.7) return;
+  const car=park(ctx);
+  try {
+    const kuba=passenger(ctx,LOOKOUT);
+    return waitingCar(ctx,{car,kuba},()=>kuba.dispose());
+  } catch (error) {
+    ctx.storyCars.removeCar(car);
+    throw error;
+  }
 }
 
-function redBMW(ctx,free,mission) {
-  const car=ctx.storyCars.addCar('bmw',CAR.x,CAR.z,CAR.h,0xc51219);
+function redBMW(ctx,free,mission,car) {
   free.push(()=>releaseCar(ctx,mission,car));
   car.story=true;
   car._lockTried=true;
@@ -57,15 +58,18 @@ function report(wanted,free) {
 }
 
 function createView(ctx,free,mission) {
-  const clock=night(free);
-  const car=redBMW(ctx,free,mission);
+  const waiting=mission.waiting?.take();
+  if (waiting) free.push(()=>waiting.kuba.dispose());
+  const car=redBMW(ctx,free,mission,waiting?.car ?? park(ctx));
   const plate=car.mesh.userData.registration;
   const keyTags=tags(plate);
   const room=bay(ctx,keyTags,free);
   const notes=file(plate,free);
-  const kuba=passenger(ctx,LOOKOUT);
-  free.push(()=>kuba.dispose());
+  const kuba=waiting?.kuba ?? passenger(ctx,LOOKOUT);
+  if (!waiting) free.push(()=>kuba.dispose());
   const body=kuba.body;
+  const clock=missionClock(23.35/24,1800);
+  if (clock) free.push(clock.dispose);
   let siren, retry=0, sound, locked=false;
   free.push(()=>siren?.stop(),()=>sound?.stop());
   function foley(id) {
@@ -78,6 +82,7 @@ function createView(ctx,free,mission) {
     kuba.board(car);
   }
   return {
+    kubaPosition:kuba.position,
     car,plate,tags:keyTags,foley,
     paper:notes.show,
     camera(pos,shot,age) {
@@ -110,7 +115,7 @@ function createView(ctx,free,mission) {
       if (value) siren?.set(0);
     },
     frame({dt,time,beam,seen,open,alarm,overhead,d,stage}) {
-      clock(time);
+      clock?.tick(dt);
       notes.tick(dt);
       room.update(dt,time,beam,seen,open,alarm,overhead,d<140);
       if (siren) {
@@ -141,14 +146,14 @@ export function mount(ctx,mission) {
     }
   }
   try {
-    const blocked=[...ctx.vehicles.cars].some(c=>dist(c,CAR)<(c.len ?? 5)*.5+2.7);
-    if (blocked) {
+    if (!mission.waiting && blocked(ctx)) {
       mission.fail('U vrat není místo pro BMW. Přeparkuj k bráně.');
       return {update(){},use:()=>false,dispose};
     }
-    const scene=nightShift(ctx,mission,createView(ctx,free,mission));
+    const view=createView(ctx,free,mission);
+    const scene=nightShift(ctx,mission,view);
     free.push(scene.dispose);
-    return {...scene,dispose};
+    return {...scene,kubaPosition:view.kubaPosition,dispose};
   } catch (error) {
     dispose();
     throw error;

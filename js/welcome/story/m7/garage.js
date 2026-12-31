@@ -15,6 +15,11 @@ export function garageVisit(ctx, mission, { returning = false } = {}) {
   const walking = () => !player.inCar && !ctx.game.car && !player.boarding && !player.exiting && !player.bike;
   const near = () => walking() && dist(player.pos,garage) < 5;
   let stage, age, doorHint, raise, room, knock, motor, ring, ended = false;
+  if (returning && mission.waiting) {
+    const prepared = mission.waiting.take();
+    raise = prepared.raise;
+    street.own(prepared.street.clear);
+  }
 
   function step(next, hint = '') {
     stage = next;

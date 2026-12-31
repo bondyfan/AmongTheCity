@@ -2,15 +2,40 @@ import { STATION_DROPOFF } from '../../station-meet.js';
 import { phoneBusy } from '../../activity.js';
 import { trainPending } from '../../organizer-bet.js';
 import { mount as train } from './train/index.js';
+import { DESTINATION } from './train/station.js';
 import { companion } from './train/kuba.js';
 import { besidePlayer } from './walk.js';
 import { guide } from './train/guide.js';
 import { towardsCars } from './forecourt.js';
 import { start as forecourt, mount as drive } from './drive/index.js';
+import { prepareCars } from './drive/parked.js';
+import { offset } from './drive/site.js';
+import { passenger } from '../../kuba/passenger.js';
+import { waitingFriend } from '../waiting.js';
 import { lines } from './lines.js';
 
 export const start = { ...STATION_DROPOFF, h:0, label:'Pardubice · před hlavním nádražím' };
 export const returning = next => next.transfer === 'drive' || next.trainReturn === true;
+export function stage(ctx) {
+  if (!returning(ctx.state.next)) {
+    // The station walk still owns the passenger getting out after M1.
+    if (trainPending(ctx.state)) return { get at() { return ctx.stationBody?.()?.pos; } };
+    return waitingFriend(ctx,passenger(ctx,{x:130,z:-72.2}));
+  }
+  let cars = prepareCars(ctx), friend;
+  return {
+    get at() { return friend?.at; },
+    update(dt) {
+      if (!friend && cars.step())
+        friend = waitingFriend(ctx,passenger(ctx,offset(cars.playerCar,1.95,0)));
+      friend?.update(dt);
+    },
+    takeKuba: () => friend?.takeKuba(),
+    takeCars() { const pair = cars; cars = null; return pair; },
+    dispose() { friend?.dispose(); cars?.dispose(); },
+  };
+}
+
 export function entry(ctx) {
   if (!returning(ctx.state.next)) return start;
   const p = ctx.player.pos;
@@ -21,9 +46,12 @@ export function entry(ctx) {
 // in Přelouč can resume at the cars without a second ticket.
 export function mount(ctx, mission, legs = { train, drive }) {
   let phase = returning(ctx.state.next) ? 'walk' : 'train';
-  let scene, voice, foot, advance = false, disposed = false;
+  let scene, voice, foot, parked, advance = false, disposed = false;
   // Legs borrow Kuba. Only the mission owns the passenger and releases him.
   const kuba = ctx.scene && companion(ctx,phase==='walk' ? besidePlayer(ctx,towardsCars(ctx.player.pos)) : null);
+  function prepare() {
+    if (ctx.storyCars) (parked ??= prepareCars(ctx)).step();
+  }
   function clear() {
     foot?.dispose();
     foot = null;
@@ -34,8 +62,10 @@ export function mount(ctx, mission, legs = { train, drive }) {
     previous?.dispose();
   }
   function walk(dt) {
-    const goal = towardsCars(ctx.player.pos);
-    const cars = goal === forecourt;
+    const turn = towardsCars(ctx.player.pos);
+    const cars = turn === forecourt;
+    // An occupied bay can shift the waiting Mazda beyond the nominal pin.
+    const goal = cars ? parked?.playerCar ?? forecourt : turn;
     const hint = cars ? 'Dojdi s Kubou k autům před nádražím' : 'Obejdi s Kubou nádražní budovu po chodníku';
     const label = cars ? 'Auta před nádražím' : goal.label;
     if (typeof document !== 'undefined') foot ??= guide(ctx,mission,()=>{});
@@ -46,7 +76,7 @@ export function mount(ctx, mission, legs = { train, drive }) {
     }
     if (!dt || ctx.player.inCar || ctx.game.car || ctx.player.bike || ctx.trains?.riding) return false;
     if (kuba && !kuba.follow(dt,goal)) return false;
-    return cars;
+    return cars && Math.hypot(ctx.player.pos.x-goal.x,ctx.player.pos.z-goal.z) <= 12;
   }
   function launch(key) {
     phase = key;
@@ -72,15 +102,14 @@ export function mount(ctx, mission, legs = { train, drive }) {
         phase = 'failed';
         mission.fail(reason);
       },
-    },kuba);
+    },kuba,parked);
     if (!scene) throw new Error('Chybí část mise ' + key);
   }
   function update(dt) {
     if (disposed) return;
     if (phase === 'walk') {
-      const {player} = ctx;
-      if (!ctx.active || phoneBusy(ctx) || !walk(dt) ||
-          Math.hypot(player.pos.x-forecourt.x,player.pos.z-forecourt.z) > 12) return;
+      prepare();
+      if (!ctx.active || phoneBusy(ctx) || !walk(dt)) return;
       clear();
       mission.target(null);
       mission.hint('');
@@ -88,20 +117,40 @@ export function mount(ctx, mission, legs = { train, drive }) {
       return;
     }
     if (!advance) scene?.update(dt);
-    if (!advance || phase !== 'train') return;
+    if (phase !== 'train') return;
+    if (!advance) {
+      // Start on departure, before the conversation can unlock a fast ride.
+      const t = ctx.trains?.riding;
+      if (t && t === ctx.express?.train && (!t.halted || t.stopName === DESTINATION)) prepare();
+      return;
+    }
     phase = 'walk';
     clear();
     advance = false;
     if (trainPending(ctx.state)) ctx.state.next.transfer = 'drive';
     else ctx.state.next.trainReturn = true;
     if (!ctx.save()) ctx.hint('Postup v Přelouči se nepodařilo uložit.');
+    prepare();
     walk();
   }
-  if (phase === 'train') {
-    try { launch(phase); }
-    catch (error) { kuba?.dispose(); throw error; }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    try { clear(); }
+    finally { parked?.dispose(); kuba?.dispose(); }
+  }
+  try {
+    if (phase === 'train') launch(phase);
+    else {
+      parked = mission.waiting?.takeCars?.();
+      prepare();
+    }
+  } catch (error) {
+    dispose();
+    throw error;
   }
   return {
+    kubaPosition: kuba?.passenger.position,
     update,
     use: () => !disposed && !advance && scene?.use?.() === true,
     afterCamera(dt) {
@@ -109,11 +158,6 @@ export function mount(ctx, mission, legs = { train, drive }) {
       foot?.frame();
       scene?.afterCamera?.(dt);
     },
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      try { clear(); }
-      finally { kuba?.dispose(); }
-    },
+    dispose,
   };
 }

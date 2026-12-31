@@ -41,9 +41,6 @@ export function finalePanel(receipt,{skip,proceed,retry,leave}) {
   const result=receipt ?? {};
   const {mission,outcome,balance,stake,delta}=result;
   const won=outcome==='win';
-  const failed=mission && (outcome==='loss' || outcome==='forfeit');
-  let returnIn=0;
-  const countdown=failed && el('div','db-note');
   let victory;
   const again=['loss','forfeit','draw'].includes(outcome) && (mission || balance>0);
   let picking=false, closed=false, hiding=false, voice;
@@ -86,7 +83,6 @@ export function finalePanel(receipt,{skip,proceed,retry,leave}) {
   const alert=el('div','db-return-error');
   alert.setAttribute('role','alert');
   function exit() {
-    returnIn=0;
     voice?.stop();
     if (leave()===false) show('Návrat se nezdařil. Zkus to znovu.');
   }
@@ -106,11 +102,6 @@ export function finalePanel(receipt,{skip,proceed,retry,leave}) {
         victory=body.firstElementChild;
       } else body.replaceChildren(victory);
     } else body.append(el('div','db-note',report(result)));
-    if (failed && !error) {
-      returnIn=6;
-      countdown.textContent='Návrat k nádraží za 6 s';
-      body.append(countdown);
-    }
     if (receipt && Number.isSafeInteger(balance)) {
       const ledger=el('dl','db-reckoning');
       for (const [label,value] of [
@@ -133,7 +124,6 @@ export function finalePanel(receipt,{skip,proceed,retry,leave}) {
   }
   function choose() {
     if (closed) return;
-    returnIn=0;
     picking=true;
     const zero=mission && balance<=0;
     title(zero ? 'Odveta o postup' : 'Nová sázka',zero ? 'retryFree' : 'bet');
@@ -194,13 +184,6 @@ export function finalePanel(receipt,{skip,proceed,retry,leave}) {
   }
   return {
     show,hide,
-    update(dt) {
-      if (!returnIn || picking || closed) return;
-      const before=Math.ceil(returnIn);
-      returnIn=Math.max(0,returnIn-dt);
-      if (!returnIn) exit();
-      else if (Math.ceil(returnIn)!==before) countdown.textContent='Návrat k nádraží za '+Math.ceil(returnIn)+' s';
-    },
     caption(text) { if (text!==caption.textContent) caption.textContent=text; },
     dispose() {
       closed=true;

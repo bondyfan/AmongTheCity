@@ -107,13 +107,14 @@ test('7A walking to the house without the estate cannot teleport Vašek from the
   } finally { part.close(); }
 });
 
-test('7A a wreck names the lost estate and hands off once to the failure card',t=>{
+for (const cause of ['damage','sinking']) test('7A '+cause+' hands off immediately and once to the failure card',t=>{
   const {scene,world,map,player,car,fields}=fixture(t);
   const failures=[];
   const part=meetVasek(car,scene,world,map,()=>assert.fail(),player,reason=>failures.push(reason));
   try {
-    car.damage=1;
+    car[cause]=cause==='damage'?1:true;
     part.update(player);
+    assert.deepEqual(failures,['estate']);
     assert.match(fields[0].textContent,/Mise selhala/);
     assert.match(fields[1].textContent,/kombík/);
     assert.match(fields[2].textContent,/Kolína/);

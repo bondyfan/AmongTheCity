@@ -44,12 +44,13 @@ import * as vitals from './vitals.js';
 import * as fuel from './fuel.js';
 import * as wanted from './wanted.js';
 import { PRICE, kc } from './prices.js';
-import { automaticTod, setSoloTime } from './worldclock.js';
+import { automaticTod, devTimeMode, setSoloTime } from './worldclock.js';
 import { soloKey, soloStore } from './account-saves.js';
 import { browserStore, blank, SAVE_KEY, makeStore, welcomeState, sanitize } from './savegame.js';
 import { freeSlot, validFreeId } from './free-slots.js';
 import { characterBag } from './free-bag.js';
-import { welcomeStore, welcomeKey } from './welcome/return.js';
+import { welcomeStore, welcomeKey, takeRaceParking } from './welcome/return.js';
+import { missionParking } from './welcome/mission-parking.js';
 import { currentMemory, leaveMemory } from './welcome/memories/index.js';
 import { freeFilm } from './welcome/free-menu.js';
 import { STATION_HOST } from './welcome/station-meet.js';
@@ -100,6 +101,11 @@ export function restoreBuildings(world) {
 }
 let freeroam = false;
 let memory = null, memoryResult;
+// The first sky and traffic update precede apply(). Keep the checkpoint
+// hour until the first frame back in town, including races and train trips.
+export let campaignTime = null;
+let parkOnReturn = false;
+export const returningFromMission = () => parkOnReturn;
 export const memoryPart = () => memory?.part;
 let welcomeOwner = null;
 let freeGuard = null;
@@ -159,6 +165,7 @@ export function choose(choice) {
   memoryResult = choice?.memoryResult;
   heistOn = memory?.part === 2;
   replaying = null;
+  selectedReplay = null;
   retry.isolate(memory);
   // An in-place race still needs the attached world until the return reload.
   if (!choice?.race) {
@@ -221,6 +228,9 @@ export function choose(choice) {
     if (!freeIntro && state.welcome.phase === 'film') state.welcome.phase = 'explore';
   } else if (!freeroam || choice.race || choice.campaign) delete state.welcome;
   if (kubaCampaign()) restoreKuba(state.welcome);
+  campaignTime = solo && kubaCampaign() && !arrival() && state.savedAt > 0 && Number.isFinite(state.tod)
+    ? state.tod : null;
+  parkOnReturn = (takeRaceParking(store,state) || memoryResult > 0) && !!kubaCampaign();
   const carried = arrival()?.carry?.live;
   if (carried?.wardrobe && carried.choice?.uid === choice.uid && carried.choice?.world === choice.world)
     state.wardrobe = readWardrobe(carried.wardrobe);
@@ -281,7 +291,7 @@ export function checkpointStory(stage) {
   if (memory && stage === 'done') return leaveMemory(memory, true);
   // part one of the campaign is a mission completed: its end is a point, and
   // the one write made while part two is still ahead (only part one holds it)
-  if (stage === 'done' && applied) write('mission', partOneRunning());
+  if (stage === 'done' && applied) savePassed({held:partOneRunning()});
   if (stage === 'done') {
     if (replaying === 'part1') replaying = null;
     const next = nextPart();
@@ -327,7 +337,7 @@ export function completeHeist() {
   state.heist = 'done';
   replaying = null;
   heistOn = false;
-  if (applied) autosave('mission');      // part two is a mission completed too
+  if (applied) savePassed({held:storyRunning()});
   missionPassed(PARTS[1].title,{amount,detail:pay ? 'Peníze z kufříku jsou tvoje.' : 'Odměnu už máš, podruhé se nevyplácí.'});
 }
 /** What finishing part two would pay now: the briefcase, or 0 once it has been paid. */
@@ -347,6 +357,7 @@ export function heistRewardNote() {
 // to its start, nothing is written while it runs, and its end writes the same
 // 'done' the save already held. Closing the tab in the middle changes nothing.
 let replaying = null;          // 'part1' | 'part2' while a finished part is played again
+let selectedReplay = null;     // Only a start mark, never a running or saved replay
 export const replayOf = () => replaying;
 /** The campaigns there are, for the settings tab. */
 // (a part being replayed is still a finished one: its card must not say otherwise)
@@ -375,6 +386,12 @@ export function nextPart() {
 }
 /** May this part be started now: a finished one again, or the one that waits. */
 export const canStart = (part) => canReplay(part) || nextPart()?.id === part;
+export function choosePart(part) {
+  if (!canStart(part)) return null;
+  selectedReplay = canReplay(part) ? partOf(part) : null;
+  return partOf(part);
+}
+export const waitingPart = () => selectedReplay ?? nextPart();
 /**
  * Start `part`: the replay of a finished one, or the first play of the one
  * that waits. Returns where it begins ({ x, z, h? }), or null. main.js moves
@@ -383,6 +400,7 @@ export const canStart = (part) => canReplay(part) || nextPart()?.id === part;
 export function beginPart(part) {
   if (canReplay(part)) return beginReplay(part);
   if (nextPart()?.id !== part) return null;
+  selectedReplay = null;
   if (part === 'part1') { beginStory(); return startPoint(); }
   heistOn = true;
   return { ...partOf('part2').at };
@@ -415,6 +433,7 @@ export function canReplay(part) {
  */
 export function beginReplay(part) {
   if (!canReplay(part)) return null;
+  selectedReplay = null;
   replaying = part;
   retry.mark();                // he has seen its films: T skips them
   if (part === 'part1') { beginStory(); return startPoint(); }
@@ -623,9 +642,7 @@ function tellUnsaved() {
       : 'Prohlížeč nepovolil úložiště. Postup po zavření zmizí.' });
 }
 
-// Put the saved game into the live one. Once, on the first step: by then
-// boot() has finished and main.js has set its own dawn, which a saved hour has
-// to come after.
+// Put the saved game into the live one on the first step after boot.
 function apply() {
   applied = true;
   const s = state;
@@ -826,8 +843,22 @@ export function saveHome(previous, id, action) {
 
 // Welcome checkpoints include the whole career in the same local write.
 // The activity itself supplies the feedback for these milestones.
-export function saveWelcome() {
-  return !!kubaCampaign() && write('mission', false, null, true);
+export function saveWelcome({ passed = false } = {}) {
+  if (!kubaCampaign()) return false;
+  return passed ? savePassed({quiet:true}) : write('mission', false, null, true);
+}
+
+// Commit the new bay with the mission. A refused save leaves the car
+// where the previous checkpoint and the other tab expect to find it.
+function savePassed({held = false, quiet = false, returning = false}) {
+  const parking = !held && solo && applied && missionParking(h, garage);
+  if (returning && !parking) return;
+  // A return already has its checkpoint. Do not copy any startup defaults
+  // over the saved time, player, wardrobe or inventory while loading.
+  const changes = parking ? { ...(returning && state), car:parking.saved } : null;
+  if (!write('mission', held, changes, quiet)) return false;
+  if (parking) parking.apply();
+  return true;
 }
 // Hand over the revision we actually wrote, never a later tab's checkpoint.
 export function saveForMemory() {
@@ -838,16 +869,17 @@ export function saveForMemory() {
 
 // Each real second behind the loading screen would cost a minute in town.
 export function revealMemoryReturn() {
+  if (campaignTime !== null && devTimeMode() === 'auto') setSoloTime(campaignTime);
+  campaignTime = null;
   if (memoryResult === undefined) return;
-  if (state.tod !== null) setSoloTime(state.tod);
   if (memoryResult>0) {
     missionPassed(memoryResult===1 ? '7A · Poslední vlak' : '7B · Auto pod Kunětickou horou',{
-      detail:memoryResult===1 ? 'Zpátky v současnosti · Další vzpomínka je v telefonu.' :
+      detail:memoryResult===1 ? 'Další vzpomínku najdeš u Vaškovy garáže Na Staré poště.' :
         'Peníze z kufříku patří tátovi na operaci dcery.',
     });
   } else toast(memoryResult < 0 ? 'Vzpomínku se nepodařilo uložit' : 'Zpátky v současnosti', {
     icon:'🎬', kind:memoryResult < 0 ? 'warn' : 'good', ms:5500,
-    sub:'Vrať se k ní přes Mobil · Kampaně.',
+    sub:'U Vaškovy garáže ji můžeš zkusit znovu. Trasu najdeš v mobilu v Kampaních.',
   });
   memoryResult = undefined;
 }
@@ -1095,6 +1127,12 @@ export function update(dt) {
   if (!h || !h.player) return;
   if (pendingStand) standSaved(dt);
   if (!applied) apply();
+  // M3 and the two memories run in separate worlds. Wait for the real
+  // garage, the player's restored level and the local collision data.
+  if (parkOnReturn && !pendingStand) {
+    parkOnReturn = false;
+    savePassed({quiet:true, returning:true});
+  }
   now += dt;
   played += dt;
   const p = h.player, g = h.game, car = g.car;
@@ -1260,7 +1298,7 @@ function rebuildMarks(x, z) {
   for (const m of airportMarks()) marks.push(m);
   if (region().id === 'cz') marks.push(...clubMarks,hotelMark,{...HALL.door,kind:'arena',label:HALL.label});
   // the part of the campaign that waits at its start (js/campaignparts.js)
-  const next = nextPart();
+  const next = waitingPart();
   if (next) marks.push({ x: next.at.x, z: next.at.z, kind: 'story', rim: true, label: next.title });
   const c = garage.car;
   if (c && h.game.car !== c) marks.push({ x: c.x, z: c.z, kind: 'car', rim: true });

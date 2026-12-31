@@ -2,7 +2,7 @@
 // actual campaign buttons and inject a single star into the real wanted API.
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
-import { STATION } from '../js/welcome/kuba/route.js';
+import { STATION, PAVEMENT } from '../js/welcome/kuba/route.js';
 import { start as cars } from '../js/welcome/story/m2/drive/site.js';
 
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
@@ -40,14 +40,23 @@ async function enter(url,leg) {
   assert.ok(await page.evaluate(()=>!__atc.net && __atc.wanted.stars()===0));
 }
 
-async function start(leg,retry=false) {
+async function start(leg) {
   if (!await page.evaluate(()=>__atc.phone.isOpen)) await page.keyboard.press('p');
   await button('Kampaně').click();
-  const action = leg==='ride' ? (retry?'Zavolat zpět':'Zavolat Kubovi') :
-    leg==='train' ? 'Spustit misi 2' : 'Pokračovat u aut v Přelouči';
+  const action = leg==='ride' ? 'Navigovat ke Kubovi' :
+    leg==='train' ? 'Navigovat ke Kubovi na hlavák' : 'Navigovat k autům v Přelouči';
   await page.locator('.atc-phone').getByRole('button',{name:action,exact:true}).click();
+  await wait(()=>__atc.scene.getObjectByName('Kuba'));
+  await page.evaluate(()=>{
+    const {scene,player,world}=__atc;
+    const {x,z}=scene.getObjectByName('Kuba').position;
+    Object.assign(player.pos,{x:x-1.1,z});
+    player.y=world.walkY(x-1.1,z);
+  });
+  await button('Začít').waitFor();
+  assert.equal(await page.locator('.kb-trip,.kb-objective,.kb-failure').count(),0);
+  await button('Začít').click();
   if (leg==='ride') {
-    await button('Přijedu').click();
     await page.locator('.kb-trip').waitFor();
   } else {
     await page.locator('.kb-objective').filter({hasText:leg==='train'?/vchodu|haly/:/klíčky/i}).waitFor();
@@ -68,7 +77,7 @@ async function fail(leg) {
     __atc.wanted.add(18);
     return {money,x,z};
   });
-  const alert = page.locator('.kb-failure[role=alert]');
+  const alert = page.locator('.kb-failure [role=dialog]');
   await alert.waitFor({timeout:3000});
   await gpu();
   const result = await alert.evaluate((el,{x,z})=>{
@@ -79,19 +88,18 @@ async function fail(leg) {
       onFoot:!__atc.player.inCar && !__atc.game.car && !__atc.player.boarding,
       outcome:kuba.outcome,paid:!!kuba.paid,transfer:next.transfer,phone:__atc.phone.isOpen,
       fits:b.left>=0 && b.top>=0 && b.right<=innerWidth && b.bottom<=innerHeight,
-      passive:getComputedStyle(el).pointerEvents==='none',
-      abovePhone:!__atc.phone.isOpen || Number(getComputedStyle(el).zIndex)>
-        Number(getComputedStyle(document.querySelector('.atc-phone-back')).zIndex),
-      cars:__atc.parked.filter(c=>c.story && (c.kind==='rx7' || c.kind==='silvia')).length};
+      cars:[...__atc.vehicles.cars].filter(c=>c.story && (c.kind==='rx7' || c.kind==='silvia')).length};
   },before);
   console.log(leg,result);
-  assert.match(result.text,/Mise selhala.*policie/);
-  assert.match(result.text,leg==='ride'?/Mise 1.*Zpráv/:/Mise 2.*Kampaně/);
-  assert.ok(result.fits && result.passive && result.abovePhone);
+  assert.match(result.text,/Mise selhala[\s\S]*policie/);
+  assert.match(result.text,leg==='ride'?/Mise 1/:/Mise 2/);
+  assert.ok(result.fits);
+  assert.ok(await button('Opakovat misi').isDisabled());
+  assert.ok(await button('Pokračovat ve volné hře').isEnabled());
   assert.equal(result.stars,1);
   assert.equal(result.money,before.money);
   assert.ok(result.gap<.5 && result.onFoot);
-  assert.equal(result.phone,leg==='train');
+  assert.equal(result.phone,false);
   assert.equal(result.phase,leg==='ride'?'explore':'station');
   assert.equal(result.outcome,leg==='ride'?'missed':'delivered');
   assert.equal(result.paid,leg!=='ride');
@@ -100,7 +108,10 @@ async function fail(leg) {
   await wait(()=>__atc.career.welcomeReady());
   assert.equal(await page.locator('.kb-trip,.kb-objective,.kb-subtitle').count(),0);
   await page.evaluate(()=>__atc.wanted.clear());
-  await start(leg,true);
+  await button('Opakovat misi').click();
+  await alert.waitFor({state:'detached'});
+  await page.locator(leg==='ride'?'.kb-trip':'.kb-objective').waitFor();
+  assert.equal(await page.evaluate(()=>__atc.phone.isOpen),false);
 }
 
 try {
@@ -122,9 +133,9 @@ try {
     if (!u.startsWith(url) || u.includes('/local-assets/') || !['HEAD','GET'].includes(req.method())) return route.abort();
     return route.continue();
   });
-  await page.addInitScript(({station,cars})=>{
+  await page.addInitScript(({station,cars,pavement})=>{
     const leg = new URLSearchParams(location.search).get('policeTest');
-    const pos = leg==='drive' ? cars : leg==='train' ? station : {x:25,z:-122};
+    const pos = leg==='drive' ? cars : leg==='train' ? station : pavement;
     const mission = leg==='ride' ? {phase:'explore'} :
       {phase:'station',kuba:{paid:true,outcome:'delivered'},next:{transfer:leg}};
     localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',mouseLook:false,preset:'low',
@@ -132,7 +143,7 @@ try {
     localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2500,played:50,savedAt:10,
       freeCharacter:{name:'Marek Test',initial:true},pos:{...pos,h:1.55},look:'1-m06-m06',
       welcome:{v:1,revision:'police-'+leg,elapsed:50,...mission}}));
-  },{station:STATION,cars});
+  },{station:STATION,cars,pavement:PAVEMENT});
   for (const leg of ['ride','train','drive']) {
     await enter(url,leg);
     await start(leg);

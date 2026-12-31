@@ -148,10 +148,13 @@ export function installRide(Trains) {
     },
 
     _enter(t, at) {
+      // Recheck at the threshold. A door can still support somebody
+      // stepping out after the right to start a new ride has ended.
+      if (this.opts.onBoard?.(t) === false) return false;
       this.riding = t;
       this._at = at;
       this._baseY = t.frames[at.i].y;
-      this.opts.onBoard?.(t);
+      return true;
     },
 
     _leave() {
@@ -179,7 +182,7 @@ export function installRide(Trains) {
       if (player) this.player = player;
       const i = train.frames.findIndex(f => f.spec?.passenger !== false);
       if (i < 0) return false;
-      this._enter(train, { i, u: train.family ? 0 : 3, v: 0 });
+      if (!this._enter(train, { i, u: train.family ? 0 : 3, v: 0 })) return false;
       this._syncRide(true);
       return true;
     },

@@ -9,21 +9,27 @@ import { appTile, groupNames } from './premium/personal/launcher.js';
 import '../css/phone-home.css';
 
 const missions = [
-  ['Hoď mě na nádraží', 'Zpátky můžeš zavolat ze Zpráv. Vyzvedni Kubu u Paláce na Palackého třídě. Hlídej si rychlost, ať tě nechytí policie.'],
-  ['Jedna zastávka', 'S Kubou do Přelouče pro dvě auta. Kup si v mobilu jízdenku na rychlík do Prahy a vystup v první stanici.'],
+  ['Hoď mě na nádraží', 'Sejdi se s Kubou u Paláce na Palackého třídě. Na odvoz potřebuješ auto s volným místem.'],
+  ['Jedna zastávka', 'Sejdi se s Kubou na parkovišti u hlavního nádraží v Pardubicích. Společně pojedete vlakem do Přelouče pro dvě auta.'],
   ['První jízda', 'Vyzvi pořadatele u hlaváku. Počkej na výstřel, brzdi před zatáčkou a dojeď k Lidlu na Dubině dřív než on.'],
 ];
 
 const steps = {
-  offer:   { index: 0, label: 'Nová kampaň', action: 'Zavolat Kubovi' },
-  ringing: { index: 0, label: 'Příchozí hovor', action: 'Zvednout telefon' },
-  missed:  { index: 0, label: 'Zmeškaný hovor', action: 'Zavolat zpět' },
+  offer:   { index: 0, label: 'Nová kampaň', action: 'Navigovat ke Kubovi' },
+  ringing: { index: 0, label: 'Příchozí hovor', action: 'Navigovat ke Kubovi' },
+  missed:  { index: 0, label: 'Zmeškaný hovor', action: 'Navigovat ke Kubovi' },
   pickup:  { index: 0, label: 'Mise 1 z 9', action: 'Navigovat ke Kubovi' },
   drive:   { index: 0, label: 'Mise 1 z 9', action: 'Navigovat na parkoviště' },
-  train:   { index: 1, label: 'Mise 2 z 9', action: 'Spustit misi 2' },
+  train:   { index: 1, label: 'Mise 2 z 9', action: 'Navigovat ke Kubovi na hlavák' },
   race:    { index: 2, label: 'Mise 3 z 9', action: 'Navigovat k pořadateli' },
-  done:    { index: 3, label: 'Dohráno', action: 'Hrát znovu od Paláce' },
+  done:    { index: 3, label: 'Dohráno', action: 'Navigovat k Paláci · opakovat odvoz' },
 };
+
+function routeLabel(state) {
+  if (state.reboard) return steps.pickup.action;
+  if (state.stage === 'train' && state.returning) return 'Navigovat k autům v Přelouči';
+  return steps[state.stage].action;
+}
 
 function button(label, cls, click) {
   const b = el('button', cls, label);
@@ -101,10 +107,9 @@ function showMissions(body, state, run) {
     const result = state.won ? 'Vyhrál jsi závod na Dubinu.' : 'Kampaň je za tebou.';
     body.append(el('p', 'ph-result', result + ' U nádraží můžeš znovu vyzvat pořadatele a zvolit si sázku.'));
   }
-  const action = state.stage === 'train' && state.returning ? 'Pokračovat u aut v Přelouči' : step.action;
-  body.append(button(state.reboard ? steps.pickup.action : action, 'ph-primary', run('action')));
+  body.append(button(routeLabel(state), 'ph-primary', run('action')));
   if (state.train && state.stage !== 'train')
-    body.append(button(state.returning ? 'Pokračovat u aut v Přelouči' : 'Jedna zastávka · vlakem do Přelouče', 'ph-secondary', run('train')));
+    body.append(button(state.returning ? 'Navigovat k autům v Přelouči' : 'Navigovat na začátek mise 2', 'ph-secondary', run('train')));
   if (state.cancel) body.append(button(state.replaying ? 'Ukončit opakování' : 'Odložit odvoz', 'ph-secondary', run('cancel')));
   else if (state.stage !== 'race' && state.stage !== 'train') body.append(button('Navigovat k pořadateli', 'ph-secondary', run('organizer')));
 }
@@ -138,7 +143,7 @@ function showMessages(body, state, run, offer) {
   contact.append(el('span', 'ph-avatar', 'K'), el('strong', '', 'Kuba'));
   chat.append(contact, el('p', '', state.message || messages[state.stage]));
   if (state.stage === 'done') chat.append(button('Navigovat k pořadateli', 'ph-primary', run('organizer')));
-  else chat.append(button(state.reboard ? steps.pickup.action : steps[state.stage].action, 'ph-primary', run('action')));
+  else chat.append(button(routeLabel(state), 'ph-primary', run('action')));
   body.append(chat);
 }
 
@@ -182,14 +187,14 @@ function bankScreen(balance) {
   };
 }
 
-export function makePhoneHome({ phone, map, contacts, tickets, campaign, balance, classic, playClassic }) {
+export function makePhoneHome({ phone, map, contacts, tickets, campaign, balance, classic, navigateClassic }) {
   const missionsApp = campaignScreen('Kampaně', campaign, (body,state,run) => {
     const parts = !state && classic?.();
     if (!parts) return showMissions(body,state,run);
     // Standalone Kolín saves use the original two parts, not Kuba's memories.
     for (const part of parts) {
-      body.append(el('h3','',part.title),el('p','',part.sub),
-        button(part.done ? 'Hrát znovu' : 'Spustit misi','ph-primary',()=>playClassic(part.id)));
+      body.append(el('h3','',part.title), el('p','',part.sub), el('p','ph-result',part.place),
+        button(part.done ? 'Navigovat na start opakování' : 'Navigovat na start','ph-primary',()=>navigateClassic(part.id)));
     }
   });
   let offer;

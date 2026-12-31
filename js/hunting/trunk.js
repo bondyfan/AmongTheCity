@@ -25,6 +25,7 @@ const inside=(ctx,car)=>ctx.manifest(car).filter(e=>!roofItem(e));
 const onTop=(ctx,car)=>ctx.manifest(car).find(roofItem);
 const name=e=>ANIMALS[e.animal.species].name;
 const needsGate=(ctx,car)=>car.kind==='ranger' && ctx.manifest(car).some(e=>e.overGate);
+const kitHint='Popruhy hledej v kufru, na benzínce nebo v hobby marketu.';
 
 function tieAction(ctx,car,e,valid,remove) {
   const bag=ctx.world?.stores?.bag;
@@ -34,18 +35,19 @@ function tieAction(ctx,car,e,valid,remove) {
     else ctx.notify('Sada vrácena · náklad není zajištěný!');
     return true;
   }};
-  return {label:'Upnout · nezajištěno!',alt:remove,run() {
+  return {label:'Upnout · nezajištěno!',alt:remove,note:strapCount(bag)?'':kitHint,run() {
     if(!valid() || e.bag) return false;
-    // Pull a shifted stag back against the bulkhead before tensioning
-    // the two fixed pairs of rings. Failed inventory writes undo the pull.
-    const {x,z}=e;
-    if(e.overGate) {
-      e.x=0;
-      e.z=e.space.front+e.d/2;
-      locate(e);
+    if(!strapCount(bag)) {
+      ctx.notify(kitHint);
+      return true;
     }
+    // Centre a shifted load before tightening. A failed save undoes the pull.
+    const {x,z}=e;
+    e.x=0;
+    e.z=e.tieZ;
+    locate(e);
     if(!secure(e,car,bag)) {
-      if(e.overGate) {e.x=x;e.z=z;locate(e);}
+      e.x=x;e.z=z;locate(e);
       ctx.notify('Chybí sada nebo nejde uložit. Náklad není zajištěný!');
     } else ctx.notify('Náklad zajištěn · v tašce '+strapCount(bag));
     return true;
@@ -144,7 +146,7 @@ export function createHuntTrunk() {
         if(!unload(ctx,car,entry)) m.move(1);
       } else if(m.t<1 || m.out) continue;
       else if(entry.overGate) ctx.notify('Čelo zůstane sklopené. Před jízdou upni jelena popruhy.');
-      else if(side) ctx.notify('Nezajištěný náklad! U zadních dveří utáhni popruhy.');
+      else if(side) ctx.notify('Bez popruhů může úlovek za jízdy sklouznout!');
       motions.delete(car);
     }
     for(const [car,state] of active) {
@@ -235,9 +237,8 @@ export function createHuntTrunk() {
         if(roof) return message('Střecha je obsazená','Použij kufr nebo větší vůz.');
         const plan=()=>placement(held,roofSpace(car),[]);
         if(!plan()) return message('Na střechu se nevejde','Zkus větší vůz nebo dodávku.');
-        if(!strapCount(bag)) return message('Chybí upínací sada','Hledej v kufru nebo kup popruhy na benzínce či v hobby marketu.');
-        return {label:'Položit na střechu',run() {
-          if(!ready() || onTop(ctx,car) || !strapCount(bag)) return false;
+        return {label:'Položit na střechu'+(strapCount(bag)?'':' · bez popruhů'),run() {
+          if(!ready() || onTop(ctx,car)) return false;
           const e=plan();
           return !!e && start(e,false);
         }};
@@ -254,11 +255,11 @@ export function createHuntTrunk() {
       if(!plan) {
         const option=!roof && placement(held,roofSpace(car),[]);
         return option ? message('Nevejde se · střecha z boku',
-          'Přistup k zadním bočním dveřím s upínací sadou nebo zkus dodávku.',close)
+          'U zadních bočních dveří můžeš úlovek položit na střechu i bez popruhů.',close)
           : message('Nevejde se · '+capacity,'Zkus větší vůz nebo uvolni místo.',close);
       }
-      if(plan.overGate && !strapCount(bag)) return message('Chybí upínací sada',
-        'Odlož jelena stranou a vezmi popruhy z auta, benzínky nebo hobby marketu.',close);
+      if(plan.overGate && !strapCount(bag)) return message('Chybí upínací sada na korbu',
+        !roof && placement(held,roofSpace(car),[]) ? 'Z boku můžeš jelena položit na střechu i bez popruhů.' : kitHint,close);
       return {label:'Naložit úlovek · '+capacity+' (+'+units(held)+')',alt:close,
         note:plan.overGate?'Čelo zůstane dole. Po naložení upni jelena.':'',run() {
         if(!ready()) return false;

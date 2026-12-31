@@ -240,7 +240,8 @@ test('main.js asks the same rule where a death goes, card included, and again be
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   const down = main.slice(main.indexOf('vitals.onDown((cause) => {'), main.indexOf('const chapter = career.activeStory();'));
   assert.match(down, /const inStory = \(\) => deathGoesTo\(\{ chapter: career\.activeStory\(\), journeys: !!startJourney, heist: !!heist, card: !!storyOver \}\) === 'story';/);
-  assert.match(down, /if \(inStory\(\)\) \{\s+\/\/[^\n]*\n\s+\/\/[^\n]*\n\s+setTimeout\(/, 'the campaign branch is chosen by it');
+  assert.match(down, /if \(inStory\(\)\) \{\s+if \(game\.mode === 'play' && vitals\.down\(\)\) failStory\('death'\);\s+return;\s+\}/,
+    'a failed campaign returns immediately, before the ordinary hospital timer');
   const bed = down.slice(down.lastIndexOf('setTimeout(() => {'));
   assert.match(bed, /if \(game\.mode !== 'play'\) return;\s+\/\/[^\n]*\n\s+if \(inStory\(\)\) \{ if \(vitals\.down\(\)\) failStory\('death'\); return; \}/);
   assert.ok(bed.indexOf('inStory()') < bed.indexOf('nearestHospital('), 'asked before he is moved or billed');

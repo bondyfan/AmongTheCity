@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import { lines } from '../js/welcome/kuba/dialogue.js';
-import { FARE, PALAC } from '../js/welcome/kuba/route.js';
+import { FARE, PALAC, PAVEMENT } from '../js/welcome/kuba/route.js';
 
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
@@ -28,9 +28,8 @@ async function ring() {
 }
 
 async function callback() {
-  await press('p');
-  await hit(button('Zprávy'));
-  await hit(button('Zavolat zpět'));
+  await ring();
+  await hit(page.locator('.kb-banner .kb-yes'));
   await phone().waitFor();
 }
 
@@ -45,6 +44,14 @@ async function checkChoices() {
 }
 
 async function checkPickup() {
+  assert.equal(await page.evaluate(()=>__atc.career.kubaCampaign().phase),'explore');
+  assert.deepEqual(await page.evaluate(()=>__atc.worldMap.waypoint),PAVEMENT);
+  await page.evaluate(({x,z})=>{
+    const {player,world}=__atc;
+    Object.assign(player.pos,{x:x+1.6,z});
+    player.y=world.walkY(x+1.6,z);
+  },PAVEMENT);
+  await hit(button('Začít'));
   await wait(()=>__atc.career.kubaCampaign().phase==='kuba' && document.querySelector('.kb-trip'));
   assert.equal(await phone().count(),0);
   assert.deepEqual(await page.evaluate(()=>__atc.worldMap.waypoint),PALAC);
@@ -111,7 +118,7 @@ try {
   await wait(()=>voices.includes('call'));
   await press('Escape');
   assert.deepEqual(await page.evaluate(()=>[speaking(),voices]),[false,['call']]);
-  console.log('Unanswered, missed, Messages callback and Escape OK');
+  console.log('Unanswered call, missed call and Escape OK');
 
   await page.evaluate(async()=>{ (await import('/js/settings.js')).getSettings().chatVoice=false; });
   await callback();
@@ -152,10 +159,10 @@ try {
   await wait(()=>voices.at(-1)==='accepted');
   await press('p');
   await hit(button('Kampaně'));
-  assert.match(await page.locator('.ph-missions').innerText(),/ze Zpráv.*rychlost/);
+  assert.match(await page.locator('.ph-missions').innerText(),/Paláce.*volným místem/);
   await hit(button('Odložit odvoz'));
   assert.equal(await page.evaluate(()=>speaking()),false);
-  console.log('Fast choices, immediate pickup, navigation and cancellation OK');
+  console.log('Fast choices, physical pickup, navigation and cancellation OK');
 
   await callback();
   for (const [,who,words] of lines.call) {
@@ -172,11 +179,11 @@ try {
   }
   await checkChoices();
   await hit(button('Přijedu'));
-  await checkPickup();
   for (const [,who,words] of lines.accepted) await wait(([who,words])=>
     document.querySelector('.kb-subtitle b')?.textContent===who &&
     document.querySelector('.kb-subtitle span')?.textContent===words,[who,words]);
   await wait(()=>!speaking());
+  await checkPickup();
   assert.deepEqual(await page.evaluate(()=>voices.slice(-2)),['call','accepted']);
   console.log('Full phone and hands-free exchanges OK',lines.call.length,lines.accepted.length);
 

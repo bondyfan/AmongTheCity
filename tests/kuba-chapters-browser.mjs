@@ -1,9 +1,10 @@
 // Disposable offline save. Verify the campaign hub against the actual game
 // without writing to a player's profile. The optional connection scenario
-// also enters the station and checks the phone after simulated checkpoints.
+// checks the phone after simulated station and garage checkpoints.
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import { chapters } from '../js/welcome/story/chapters.js';
+import { storyStart } from '../js/welcome/story/starts.js';
 
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
@@ -51,27 +52,23 @@ try {
   const notice = page.locator('.ph-notice');
   assert.ok((await notice.innerText()).includes(title));
   await notice.click();
-  await button('Hrát znovu od Paláce').waitFor();
-  assert.equal(await button('Spustit misi '+(n+1)).count(),0);
-  await button('Spustit misi '+n).click();
-  await page.waitForFunction(()=>document.querySelector('.kb-objective')?.textContent.includes('Zastav na místě'));
-  const start = await page.evaluate(async n => {
-    const {start} = await import('/js/welcome/story/m'+n+'/index.js');
-    return {x:start.x,z:start.z};
-  },n);
+  await button('Navigovat k Paláci · opakovat odvoz').waitFor();
+  const action='Navigovat na začátek mise ';
+  assert.equal(await button(action+(n+1)).count(),0);
+  await button(action+n).click();
+  const {x,z}=storyStart({state:{next:{}}},n);
+  const start={x,z};
   const pin = ()=>page.evaluate(()=>__atc.worldMap.waypoint);
   assert.deepEqual(await pin(),start);
+  assert.equal(await page.locator('.kb-objective').count(),0);
   console.log('Phone and route',title,start);
   await page.evaluate(()=>__atc.worldMap.setWaypoint(891,-225));
   await phone();
   await button('Kampaně').click();
-  await button('Obnovit navigaci').click();
+  assert.equal(await button('Ukončit misi').count(),0);
+  await button(action+n).click();
   assert.deepEqual(await pin(),start);
-  await phone();
-  await button('Kampaně').click();
-  await button('Ukončit misi').click();
-  await page.locator('.kb-objective').waitFor({state:'detached'});
-  assert.deepEqual(await pin(),{x:891,z:-225});
+  assert.equal(await page.locator('.kb-objective').count(),0);
   const after = await page.evaluate(()=>[__atc.wallet.money(),__atc.career.kubaCampaign()]);
   assert.equal(after[0],5782);
   assert.equal(after[1].next.story?.through??3,n-1);
@@ -79,41 +76,29 @@ try {
   assert.equal(after[1].kuba.paid,true);
   await phone();
   await button('Kampaně').click();
-  await button('Spustit misi '+n).waitFor();
+  await button(action+n).waitFor();
   if (process.env.ATC_CONNECTION) {
     await page.evaluate(()=>{
       const state=__atc.career.kubaCampaign();
       state.phase='station';
       state.next={transfer:'train'};
     });
-    await button('Spustit misi 2').waitFor();
+    await button('Navigovat ke Kubovi na hlavák').waitFor();
     assert.equal(await button('Navigovat k pořadateli').count(),0);
-    await button('Spustit misi 2').click();
-    await page.waitForFunction(()=>document.querySelector('.kb-objective')?.textContent.includes('Zastav na místě'));
-    const drop=await page.evaluate(async()=>{
-      const {STATION_DROPOFF:p}=await import('/js/welcome/station-meet.js');
-      Object.assign(__atc.player.pos,p);
-      return p;
-    });
-    await page.waitForFunction(()=>document.querySelector('.kb-objective')?.textContent.includes('hlavnímu vchodu'));
-    console.log('Station active, on foot',drop,await pin());
-    await phone();
-    await button('Kampaně').click();
-    await button('Ukončit misi').click();
-    await page.locator('.kb-objective').waitFor({state:'detached'});
+    await button('Navigovat ke Kubovi na hlavák').click();
+    const drop=storyStart({state:{next:{}}},2);
+    assert.deepEqual(await pin(),{x:drop.x,z:drop.z});
+    assert.equal(await page.locator('.kb-objective').count(),0);
     await page.evaluate(()=>{__atc.career.kubaCampaign().next.transfer='drive';});
     await phone();
     await button('Kampaně').click();
-    await button('Pokračovat u aut v Přelouči').click();
-    await page.waitForFunction(()=>document.querySelector('.kb-objective')?.textContent.includes('Přelouč'));
+    await button('Navigovat k autům v Přelouči').click();
+    assert.equal(await page.locator('.kb-objective').count(),0);
     const lot=await page.evaluate(async()=>{
       const {start}=await import('/js/welcome/story/m2/drive/site.js');
       return {x:start.x,z:start.z};
     });
     assert.deepEqual(await pin(),lot);
-    await phone();
-    await button('Kampaně').click();
-    await button('Ukončit misi').click();
     await page.evaluate(()=>{__atc.career.kubaCampaign().next.transfer='done';});
     await phone();
     await button('Kampaně').click();
@@ -123,21 +108,27 @@ try {
       w.phase='life';
       Object.assign(w.next,{completed:true,won:true,interlude:true,story:{through:7}});
     });
-    for (const [i,label] of ['Spustit 7A','Spustit 7B','Vrátit se k Vaškovi'].entries()) {
-      await button(label).waitFor();
-      assert.equal(await button('Spustit misi 8').count(),0);
+    for (const [i,label] of ['7A','7B','garage'].entries()) {
+      await page.locator('.ph-cover').filter({hasText:i===2?'Zpátky u Vaška':label}).waitFor();
+      assert.equal(await button(action+8).count(),0);
+      await button(i===2?'Navigovat k Vaškovi':'Navigovat k Vaškově garáži').click();
+      const {x,z}=storyStart({state:{next:{}}},label);
+      assert.deepEqual(await pin(),{x,z});
+      assert.equal(await page.locator('.kb-objective').count(),0);
       await page.evaluate(i=>{
         const {next}=__atc.career.kubaCampaign();
         if (i===2) next.returned=true;
         else next.past=i+1;
       },i);
+      await phone();
+      await button('Kampaně').click();
     }
-    await button('Spustit misi 8').waitFor();
+    await button(action+8).waitFor();
     assert.equal(await page.evaluate(()=>__atc.wallet.money()),5782);
     console.log('Train, Přelouč checkpoint, race, 7A, 7B, Vašek and 8 OK');
   }
   assert.deepEqual(errors,[]);
-  console.log('Campaign cancellation, previous destination, race wallet and replay OK');
+  console.log('Phone navigation, unchanged progress and race wallet OK');
 } catch (error) {
   console.error(errors.slice(-4));
   if (page && !page.isClosed()) console.error(await page.evaluate(()=>({

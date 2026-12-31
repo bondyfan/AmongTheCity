@@ -72,7 +72,7 @@ export function friendLayout(points, T, R, a, wp, dpr, measure) {
   return r;
 }
 
-export function drawDiscFriends(g, points, T, R, a, wp, dpr) {
+export function drawDiscFriends(g, points, T, R, a, wp, dpr, pin = friendPin) {
   g.save();
   g.translate(T.cx,T.cy);
   g.font = 'bold ' + Math.max(10*dpr,a) + 'px system-ui, sans-serif';
@@ -90,7 +90,7 @@ export function drawDiscFriends(g, points, T, R, a, wp, dpr) {
     }
   }
   for (const p of points) {
-    friendPin(g,p.mx,p.my,r);
+    pin(g,p.mx,p.my,r);
     if (!p.label) continue;
     const {x,y,w,h} = p.label;
     g.beginPath();

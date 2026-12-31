@@ -75,8 +75,8 @@ function checkFoot(ctx, x, z) {
 export function landing(ctx, target) {
   // A parked car or a lamp may cover the exact point. A home must stay
   // beside its door, while a tram stop may need a few metres to the kerb.
-  const rings = target.kind === 'transit' ? [0,1.3,2.6,4,6,8,10] :
-    target.kind === 'home' ? [0,.8,1.6] : [0,1.5,3,5];
+  if (target.kind !== 'home' && target.kind !== 'transit') return null;
+  const rings = target.kind === 'transit' ? [0,1.3,2.6,4,6,8,10] : [0,.8,1.6];
   for (const r of rings) {
     for (let i=0; i<(r ? 12 : 1); i++) {
       const a = i * Math.PI / 6;

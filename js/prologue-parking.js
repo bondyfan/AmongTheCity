@@ -155,9 +155,7 @@ export function meetVasek(car, scene, world, map, complete, player, fail) {
         }
       }
       if (stage === 'lost') {
-        // Let the water simulation finish the escape before parking the
-        // estate back at the station under the regular failure card.
-        if (loss && !car.sinking) {
+        if (loss) {
           fail?.(loss);
           loss = null;
         }

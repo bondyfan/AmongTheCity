@@ -43,6 +43,20 @@ test('solo settings and hosted multiplayer are separate offers', () => {
   assert.notEqual(previewIndex('world'), previewIndex('rooms'));
 });
 
+test('rail requires paid tickets, quick travel only advertises the return home', () => {
+  const rail = previews[previewIndex('rail')];
+  const travel = previews[previewIndex('travel')];
+  assert.equal(rail.description, offerCopy('rail').benefit);
+  assert.match(rail.description, /Jízdenku.*koupíš.*herní peníze.*nástupišti/);
+  assert.match(offerCopy('rail').free, /v misích/);
+  assert.equal(travel.description, offerCopy('travel').benefit);
+  assert.match(travel.description, /domů/);
+  for (const item of [rail,travel]) {
+    const copy = [item.title,item.hint,item.description,offerCopy(item.id).free,illustration(item.art)].join(' ');
+    assert.doesNotMatch(copy, /bez jízdenky|bez čekání|zdarma|Praha|Pardubice|mezi městy/i);
+  }
+});
+
 test('Premium can propose features and fixes, Free can vote and ranking is a priority', () => {
   const offer = offerCopy('feedback', 'feedback');
   const item = previews[previewIndex('feedback')];

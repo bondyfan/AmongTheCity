@@ -48,7 +48,7 @@ export function run(ctx,mission,set,tilesReady) {
     try { speech.dispose(); }
     finally {
       if (filming) ctx.camReset?.();
-      set.dispose();
+      set.dispose(mission);
     }
   }
 

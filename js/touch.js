@@ -23,7 +23,7 @@ const icons = {
 };
 const svg = key => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[key] + '</svg>';
 
-function shortcuts(input, arms, driving) {
+function shortcuts(input, arms, driving, canSkipTrain) {
   const panel = makePanel({ title: 'Rychlé volby', onClose: () => panel.root.remove() });
   const grid = el('div', 'touch-grid');
   function add(code, name) {
@@ -34,8 +34,9 @@ function shortcuts(input, arms, driving) {
   }
   for (const [key, name] of [
     ['M','Mapa'], ['P','Mobil'], ['L','Jízdenky'], ['B','Auto'], ['I','Taška'], ['Y','Šatník'],
-    ['G','Přehled'], ['H','Klakson / pomoc'], ['K','Zaklepat'], ['N','Rychlík'], ['T','Přeskočit'], ['X','Vynechat úvod'],
+    ['G','Přehled'], ['H','Klakson / pomoc'], ['K','Zaklepat'], ['T','Přeskočit'], ['X','Vynechat úvod'],
   ]) add('Key' + key, name);
+  if (canSkipTrain?.()) add('KeyN', 'Zrychlit jízdu vlakem');
   if (arms) {
     add('Digit1', driving ? 'Schovat zbraň' : 'Pěsti');
     for (let k = 2; k <= (driving ? 7 : 8); k++) {
@@ -49,7 +50,7 @@ function shortcuts(input, arms, driving) {
   panel.open();
 }
 
-export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, blocked }) {
+export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, blocked, canSkipTrain }) {
   const root = el('div', 'touch-controls');
   const pad = el('div', 'touch-pad');
   const knob = el('i');
@@ -149,7 +150,7 @@ export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, 
   }
   tap(button(tools, 'KeyC', 'Kamera', 'camera'), () => input.trigger('KeyC'));
   tap(button(tools, 'more', 'Další', 'more'), () =>
-    shortcuts(input, ['foot','armed','car','passenger'].includes(mode) ? arms : null, mode==='car'||mode==='passenger'));
+    shortcuts(input, ['foot','armed','car','passenger'].includes(mode) ? arms : null, mode==='car'||mode==='passenger', canSkipTrain));
   const map = button(root, 'KeyM', 'Mapa');
   tap(map, () => input.trigger('KeyM'));
 
@@ -245,7 +246,7 @@ export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, 
 const labels = {
   E: 'Akce', F: 'Světla', U: 'Doplnit', M: 'Mapa', P: 'Mobil', C: 'Kamera', H: 'Klakson', L: 'Jízdenky',
   G: 'Přehled', I: 'Taška', Y: 'Šatník', K: 'Zaklepat', B: 'Auto', V: 'Raketa',
-  WASD: 'Páčka', Shift: 'Páčka za okraj', Space: 'Skok', T: 'Přeskočit', N: 'Rychlík',
+  WASD: 'Páčka', Shift: 'Páčka za okraj', Space: 'Skok', T: 'Přeskočit', N: 'Zrychlit jízdu vlakem',
 };
 export function touchHint(hint, riding) {
   for (const key of hint.querySelectorAll('kbd')) {

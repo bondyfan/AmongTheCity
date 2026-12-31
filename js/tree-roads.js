@@ -12,6 +12,7 @@ import { airPavement } from './airfield-paving.js';
 import { SP, SPECIES, tagSpecies, groundOf } from './treeshapes.js';
 import { trunkRadius } from './treesolid.js';
 import { TREE_BORDER, treeReach, ringDistance } from './tree-clearance.js';
+import { blocksBay } from './k-silu.js';
 import { woodlandWay, trackCorners, trackMargin } from './forest-track.js';
 
 // Same miter limit as ribbonFrame in meshes.js. The widest horizon
@@ -56,7 +57,10 @@ export function treeRoads(city, cx, cz) {
         tips: trail && !r.br ? trackCorners(r,half) : null });
     }
   }
-  return roads.length || pads.length ? { roads, pads, hit: {} } : null;
+  // Neighbours in the mesh worker carry roads but omit paved polygons.
+  const bay = Math.abs(cx-33)<=1 && (cz===3 || cz===4) &&
+    city.chunkIndex.get('33,3')?.roads?.some(r=>r.n==='K Silu');
+  return roads.length || pads.length || bay ? { roads, pads, bay, hit: {} } : null;
 }
 
 // Runtime widening sometimes puts a surveyed avenue inside the parking
@@ -96,6 +100,7 @@ function bendDistance(r, at, x, z, d) {
 // Horizon billboards have a broad opaque foot instead of a separate stem.
 export function inTreeRoad(plan, t, s, terrain, ground) {
   const { x, z } = t;
+  if (plan.bay && blocksBay(t,t.stand ? t.radius : treeReach(s))) return true;
   const stem = t.stand ? t.radius * .5 : s.sp === SP.SHRUB ? s.rx :
     Math.max(s.rt, trunkRadius(s.sp, s.rx)) + Math.min(3, s.ht) * Math.sin(s.lean) + .06;
   const gap = t.wild ? Math.max(stem, 1.2) : stem;

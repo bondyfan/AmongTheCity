@@ -232,11 +232,12 @@ for (const ending of ['save','betray']) test('ordered checkpoints, canonical end
   for (let n=4;n<=9;n++) {
     if(n===8) {
       assert.equal(await f.story().select(8),false);
-      assert.equal(f.story().past.play(2),false);
+      assert.equal(f.story().past.navigate(2),false);
       assert.equal(await f.story().select('garage'),false);
       for (const part of [1,2]) {
-        assert.ok(f.story().past.play(part));
-        assert.equal(f.events.at(-1),'past '+part);
+        assert.ok(f.story().past.navigate(part));
+        assert.match(f.events.at(-1), /Vaškova garáž/);
+        assert.ok(!f.events.includes('past '+part));
         f.state.next.past=part; // written on return from the isolated career
         assert.equal(f.story().available(8),false);
       }

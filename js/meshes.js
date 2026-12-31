@@ -116,6 +116,7 @@ import { treePitsInto } from './treepits.js';
 import { sportSurface, fieldGround, mow, trimTrees, sportsInto } from './sports/render.js';
 import { poolsInto } from './pools/render.js';
 import { hallPaving } from './anti-strike/hall-site.js';
+import { bayPaving } from './k-silu.js';
 import { fitTree, treeReach, TREE_BORDER } from './tree-clearance.js';
 import { treeRoads, inTreeRoad, vergeTree } from './tree-roads.js';
 import { riverLevelAt, isPooled } from './riverpools.js';
@@ -7108,6 +7109,10 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       return out;
     };
     for (const [list, y, pick, kind, want] of polyKinds) for (const f of list) {
+      if (f._kSilu) {
+        if (f._home===key) bayPaving(sink,SURF.asphalt);
+        continue;
+      }
       if (!want(f) || f.o.length < 3) continue;
       // The next chunk may already have a photo when the home chunk falls
       // back to geometry. Never extend its forest floor over that photo.

@@ -6,6 +6,7 @@ import { freeSlot, validFreeId } from '../free-slots.js';
 import { regionId } from '../regions.js';
 import { FINISH } from '../../server-city/races/course.js';
 import { acceptBet, betResult, organizerMission } from './organizer-bet.js';
+import { raceCars, rememberRaceCars } from './story/race-cars.js';
 
 const TICKET = 'atc-welcome-race';
 const MAX_AGE = 2 * 60 * 60 * 1000;
@@ -92,7 +93,7 @@ export function startWelcomeRace(revision, choice, launch) {
   // An invited driver may have left an active fare far from Pardubice.
   if (choice?.live) row.duel=true;
   if (choice?.live?.role==='guest') row.guest=true;
-  return choice ? route(row, '', () => launch(choice)) : route(row, 'dubina');
+  return choice ? route(row, '', () => launch(choice, saved.state.tod)) : route(row, 'dubina');
 }
 
 // The station also accepts an offline driver from ordinary free play.
@@ -122,8 +123,23 @@ export function startVisit({uid,mode,world,version,freeroam,realistic,freeId,fre
   // During career.choose this is a visitor, never a welcome character.
   openingVisit=true;
   try {
-    return route(row,'',launch);
+    return route(row,'',launch && (() => launch(choice, saved.state.tod)));
   } finally { openingVisit=false; }
+}
+
+// A verified station return can present a loss once. Never leave a live
+// wager or a second persistent flag behind after consuming the ticket.
+let stationFailure;
+function rememberFailure(row) {
+  const result = row.result;
+  if (row.stage === 'station' && row.bet?.mission && result?.mission &&
+      ['loss','forfeit'].includes(result.outcome)) stationFailure = result;
+}
+
+export function takeRaceFailure() {
+  const result = stationFailure;
+  stationFailure = null;
+  return result;
 }
 
 export function resumeVisit() {
@@ -133,6 +149,7 @@ export function resumeVisit() {
   if (row.stage === 'life' && row.completed) {
     if (!arriveAtFinish(row)) return null;
   } else if (row.stage !== 'station') return null;
+  rememberFailure(row);
   const {uid,mode,world,version,freeroam,realistic,freeId,freeOwner}=row.visit;
   return mode==='server' ? {uid,mode,world,version,resume:true}
     : {mode,start:null,freeroam,realistic,...(freeId && {freeId}),...(freeOwner && {freeOwner})};
@@ -203,23 +220,41 @@ export function retryOrganizerBet(stake) {
   return acceptBet(next, saved.state, { organizerBet }) && saveTicket(next) ? organizerBet : null;
 }
 
-export function returnToWelcome(finished) {
+export function returnToWelcome(finished, racers) {
   const row = ticket();
   if (!row || row.stage !== 'race' || location.hash) return false;
   const atFinish = finished === true && !row.guest && ((!row.bet && !row.visit) || row.completed);
+  if (atFinish && row.result?.mission && row.result.outcome === 'win' && racers)
+    row.racers = raceCars(racers);
   return route({ ...row, stage: atFinish ? 'life' : 'station' }, '');
+}
+
+// The race has no garage. Consume the win only in the world that loads
+// this exact checkpoint, never on a later ordinary load at the same spot.
+let parkingReturn;
+export function takeRaceParking(store, state) {
+  const win = parkingReturn;
+  parkingReturn = null;
+  const valid = !!win && win.key === store.key && win.owner === soloKey('') &&
+    win.savedAt === state.savedAt && win.revision === state.welcome?.revision;
+  if (valid && win.racers) rememberRaceCars(state.welcome, win.racers);
+  return valid;
 }
 
 function arriveAtFinish(row) {
   const saved = savedFor(row);
   if (!saved) return false;
   const {store,state} = saved;
-  // On foot in the Lidl car park. Restore the owned vehicle where it was parked.
+  // On foot in the Lidl car park. Only the live world can check a free bay.
   state.pos = { x: FINISH.x, z: FINISH.z, h: -0.83 };
   // Preserve the old station return for saves from before the Kuba challenge.
   if (!row.bet && !row.duel && state.welcome?.phase === 'station' && !organizerMission(state.welcome))
     state.welcome.phase = 'life';
-  return store.save(state, Math.max(Date.now(), state.savedAt + 1));
+  const savedAt = Math.max(Date.now(), state.savedAt + 1);
+  if (!store.save(state, savedAt)) return false;
+  if (row.bet?.mission && row.result?.mission && row.result.outcome === 'win' && state.welcome?.next.won)
+    parkingReturn = { key:store.key, owner:soloKey(''), savedAt, revision:state.welcome.revision, racers:row.racers };
+  return true;
 }
 
 // Called only after restoring the account. A reload during a drive means
@@ -231,5 +266,6 @@ export function welcomeRoute() {
   clearWelcomeRace();
   if (!row || location.hash || !['race', 'station', 'life'].includes(row.stage)) return null;
   if (row.stage === 'life' && !arriveAtFinish(row)) return null;
+  rememberFailure(row);
   return 'resume';
 }

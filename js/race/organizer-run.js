@@ -79,7 +79,7 @@ export function startOrganizerRace(choice, env) {
   }
   function leave(finished) {
     if (stage!=='finale') return false;
-    if (!returnToWelcome(finished)) {
+    if (!returnToWelcome(finished, [car, driver.car])) {
       if (hasWelcomeRace()) return false;
       // Another tab changed the save. Do not overwrite it or trap the
       // driver behind a receipt that can no longer resume this checkpoint.
@@ -117,6 +117,9 @@ export function startOrganizerRace(choice, env) {
     draw(null);
     waypoint.clear();
     const result=settle(outcome);
+    // The race uses a disposable world. Show a failed mission only once
+    // the real player and the original station save have been restored.
+    if (result?.mission && (outcome==='loss' || outcome==='forfeit') && leave(false)) return;
     const turn=generation;
     finale=createOrganizerFinale({
       scene,world,game,camera,playerCar:car,rivalCar:driver.car,result,

@@ -38,6 +38,7 @@ import { drawCircuit } from './test-drive/map.js';
 import { mapUrl, region } from './regions.js';
 import { friendRoom } from './social/friend-room.js';
 import { FRIEND, friendPin } from './social/friend-marks.js';
+import { drawWorldKuba } from './welcome/kuba/map.js';
 
 const PLACES_URL = mapUrl('places');      // the live region's files
 const OVERVIEW_URL = mapUrl('overview');
@@ -1912,6 +1913,8 @@ export class WorldMap {
     // Keep the flag and our own arrow above every player marker.
     this._labelCount = 0;
     if (this._peers) this._drawPeers(g, W, H, k);
+    const kuba = this.kubaPosition?.();
+    if (kuba) drawWorldKuba(this,g,kuba,W,H,k);
 
     // the waypoint flag
     if (wp) {

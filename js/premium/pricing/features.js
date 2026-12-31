@@ -4,8 +4,8 @@ import { offerCopy } from '../offers/catalog.js';
 export const groups = [
   ['Svět', [
     ['world', 'Svět pro jednoho', 'Počasí, provoz a policie', offerCopy('world').benefit, 'world'],
-    ['travel', 'Rychlá cesta', 'Praha, Pardubice a domov', 'Když hraješ sám, přeskočíš cestu mezi městy nebo se vrátíš domů. Platí mimo mise a honičky.', 'travel'],
-    ['rail', 'Cesta vlakem', 'I mimo kampaň', 'Nastoupíš bez jízdenky i mimo kampaň. V kampani můžou vlakem cestovat všichni.', 'rail'],
+    ['travel', 'Rychlá cesta', 'Návrat domů', offerCopy('travel').benefit, 'travel'],
+    ['rail', 'Cesta vlakem', 'S placenou jízdenkou', offerCopy('rail').benefit, 'rail'],
     ['transit', 'Oblíbené spoje', 'MHD v telefonu', 'Uložíš si oblíbené spoje a přesuneš se rovnou na zastávku. Běžná jízda MHD je zdarma.', 'transit'],
     ['ventures', 'Kavárna a loď', 'Na břehu Labe', 'Za herní peníze si otevřeš stánek s kávou a v přístavu pořídíš vlastní člun.', 'boat'],
   ]],

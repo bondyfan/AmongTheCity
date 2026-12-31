@@ -1,5 +1,3 @@
-export { railDestinations } from './destinations.js';
-
 // One live world. In-place races and returns to the menu dispose it.
 let owner = null;
 export function bindJourney(controller) {

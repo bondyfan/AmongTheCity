@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { localWorld } from './bridge-world.mjs';
 import { loadCity } from '../js/geo.js';
-import { railDestinations } from '../js/premium/travel/journey.js';
+import { SPAWN } from '../js/config.js';
 import { asHome, distance } from '../js/premium/travel/destinations.js';
 import { catalog } from '../js/premium/homes/catalog.js';
 
@@ -47,23 +47,20 @@ test('speculative terrain fetch respects origin and subsequent ordinary pruning'
   assert.equal(terrain.ready(10,10),false);
 });
 
-for (const station of railDestinations()) {
-  test(station.name + ' and local home entrances have a pedestrian landing on the shipped Czech map', async t => {
-    const pardubice = station.id === 'pardubice';
-    const world = await localWorld(t, pardubice ? ['0,-1','-1,-1','0,0','-1,0'] : ['-20,-2'],station);
-    world.built = new Map();
-    world.stationPassages = new StationPassages({},world);
-    // Map collision and elevation only. No furnished interiors or moving vehicles.
-    world.interiors = { hidden:new Set(), models:new Map(), isActive:()=>false, pushOut:()=>false,
-      supportY:()=>-Infinity };
-    const ctx = { world, player:{heading:0}, waterPlay:{ waters:new Waters(world,null) } };
-    for (const target of [station, ...(pardubice ? catalog.map(asHome) : [])]) {
-      const spot = landing(ctx, target);
-      assert.ok(spot,target.name);
-      assert.ok(spot.y>180 && spot.y<300, target.name);
-      assert.ok(distance(spot,target) <= (target.kind==='home' ? 1.61 : 5.01));
-      if (target === station && !pardubice) assert.equal(spot.y,203.23);
-      t.diagnostic(target.name+' '+[spot.x,spot.y,spot.z].map(n=>n.toFixed(2)).join(', '));
-    }
-  });
-}
+test('retired rail targets cannot land, local homes still have a pedestrian entrance', async t => {
+  const world = await localWorld(t, ['0,-1','-1,-1','0,0','-1,0'], SPAWN);
+  world.built = new Map();
+  world.stationPassages = new StationPassages({},world);
+  // Map collision and elevation only. No furnished interiors or moving vehicles.
+  world.interiors = { hidden:new Set(), models:new Map(), isActive:()=>false, pushOut:()=>false,
+    supportY:()=>-Infinity };
+  const ctx = { world, player:{heading:0}, waterPlay:{ waters:new Waters(world,null) } };
+  assert.equal(landing(ctx, { kind:'rail', ...SPAWN }),null);
+  for (const target of catalog.map(asHome)) {
+    const spot = landing(ctx, target);
+    assert.ok(spot,target.name);
+    assert.ok(spot.y>180 && spot.y<300, target.name);
+    assert.ok(distance(spot,target) <= 1.61);
+    t.diagnostic(target.name+' '+[spot.x,spot.y,spot.z].map(n=>n.toFixed(2)).join(', '));
+  }
+});

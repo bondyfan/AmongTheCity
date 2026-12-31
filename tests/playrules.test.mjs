@@ -119,9 +119,10 @@ test('turning off solo free-play rules waives charges and locks, while earnings 
   }
 });
 
-test('no train fare, surcharge, confiscation or spent tickets with realistic rules off', () => {
+test('a relaxed train mission still covers the ride without consuming stored tickets', () => {
   setPlayRules({ ...free, realistic: false });
   const t = new Tickets({ pay: () => assert.fail('train charge') });
+  t.baseRailMode = () => 'tickets';
   const train = { id: 'r1', express: true, halted: false };
   t.restore({ r: 1 });
   t.board(train);

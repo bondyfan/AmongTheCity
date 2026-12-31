@@ -8,8 +8,8 @@ import { display } from './display.js';
 import { speak, warmSpeech, isSpeaking, stopSpeech } from './speech.js';
 import './style.css';
 
-function notify(text,sub,failed = false) {
-  if (failed) return missionFailed(1,text,sub);
+function notify(text,sub,failure) {
+  if (failure) return missionFailed(1,text,failure);
   toast(text,{sub,kind:sub?'good':undefined,ms:sub?8200:4100});
 }
 

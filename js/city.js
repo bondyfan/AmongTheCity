@@ -1,5 +1,6 @@
 import { airPavement, beyondThreshold } from './airfield-paving.js';
 import { miruLandingY } from './miru-landing.js';
+import { bayFloor } from './k-silu.js';
 import { stationFloor } from './police-station/site.js';
 import { streetDetail } from './street-detail.js';
 import { BankContact } from './water/bank-contact.js';
@@ -1991,7 +1992,7 @@ export class CityWorld {
 
   surfaceY(x, z, near, track) {
     if (this.circuit?.covers(x,z)) return this.circuit.contact(x,z,track,_surf);
-    const parking = this.interiors?.palac?.driveY(x,z,near) ?? this.brezuvky?.driveY(x,z);
+    const parking = this.interiors?.palac?.driveY(x,z,near) ?? this.brezuvky?.driveY(x,z) ?? bayFloor(this.city,x,z);
     if (parking != null) {
       if (track) Object.assign(track,{x,z,y:parking,span:null,station:0,loose:0});
       _surf.y = parking;
@@ -2172,7 +2173,7 @@ export class CityWorld {
   // your head is not the ground you are standing on.
   heightAt(x, z, near, rise) {
     if (this.circuit?.covers(x,z)) return this.circuit.contact(x,z,null,_surf).y;
-    const apron = this.cape?.apronY(x,z);
+    const apron = this.cape?.apronY(x,z) ?? bayFloor(this.city,x,z);
     if (apron != null) return apron;
     const landing=miruLandingY(this.city,this.terrain,x,z);
     if (landing!=null) return landing;

@@ -444,6 +444,10 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       return start;
     },
     close() {
+      if (failed && estate) {
+        if (estate !== host.kombi()) host.removeCar(estate);
+        else estate.story = false;
+      }
       host.quiet?.(null);
       talk.stop();
       forest?.stop();

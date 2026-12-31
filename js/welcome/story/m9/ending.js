@@ -1,6 +1,6 @@
 import { climate } from '../../../climate.js';
 import { region } from '../../../regions.js';
-import { devTimeMode, overrideSky, overrideTod, skyTod, tod } from '../../../worldclock.js';
+import { missionClock } from '../../../worldclock.js';
 import { lines } from './dialogue.js';
 
 // Do not take over the opening film's global input lock. In particular
@@ -26,20 +26,12 @@ export function shotHud() {
   };
 }
 
-// Current declination and longitude, including winter. Respect an existing
-// scripted, shared or developer clock and never change persistent time.
+// The return to Pardubice cuts to sunrise, including in winter.
 export function morning() {
-  if (devTimeMode() !== 'auto') return;
   const s=climate.solar;
   const rise=s ? s.noon-Math.acos(Math.max(-1,Math.min(1,-s.sl*s.sd/(s.cl*s.cd))))*12/Math.PI
     : region().sun.rise;
-  const time=(rise+.17)/24;
-  overrideTod(time);
-  overrideSky(time);
-  return () => {
-    if (skyTod()===time) overrideSky(null);
-    if (tod()===time) overrideTod(null);
-  };
+  return missionClock((rise+.17)/24)?.dispose;
 }
 
 // Non-interactive title and incoming voice memo, below the phone menu.

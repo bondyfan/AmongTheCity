@@ -6,11 +6,12 @@ import { contactFloor } from '../../../characters/ground-probe.js';
 import { AUCTION } from './site.js';
 import { distance } from './road.js';
 import { props } from './props.js';
+import { releaseCar } from '../car-release.js';
 
 export function filmSet(ctx) {
   const {world, scene, storyCars, parkingLots} = ctx;
   const cars = new Map(), actors = new Set();
-  let guide, thief, gate, release, old, taken=false;
+  let guide, bait, thief, gate, release, old, taken=false;
   const floor = (x,z) => contactFloor(world,x,z,world.walkY(x,z));
   function reserve(stall) {
     return !!old?.(stall) || (stall.x>144 && stall.x<182 && Math.abs(stall.z+72)<6) ||
@@ -55,7 +56,7 @@ export function filmSet(ctx) {
     else item.prop.glass();
     return car;
   }
-  function drop(car) {
+  function drop(car,mission) {
     const item=cars.get(car);
     if (!item) return;
     cars.delete(car);
@@ -65,7 +66,8 @@ export function filmSet(ctx) {
       car.seats=null;
       remove(item.person);
     }
-    storyCars.removeCar(car);
+    if (mission) releaseCar(ctx,mission,car);
+    else storyCars.removeCar(car);
   }
   function clearMeet() {
     remove(guide);
@@ -77,17 +79,19 @@ export function filmSet(ctx) {
       old=parkingLots?.reservedBays;
       release=parkingLots?.reserveBays?.(reserve);
     },
+    get guideSpot() { return guide?.group.position; },
     meet() {
+      if (bait) return bait;
       const at = [157,151,161,178].map(x=>({x,z:-70.8,h:1.55})).find(a=>
         distance(a,ctx.player.pos)>2.6 && ![...ctx.vehicles.cars].some(c=>
           Math.abs(a.x-c.x)<2.4+c.len*.5 && Math.abs(a.z-c.z)<1.25+
             (Math.abs(Math.cos(c.heading))*c.len+Math.abs(Math.sin(c.heading))*c.wid)*.5));
       if (!at) return null;
-      const car = vehicle('fabia',at,0xce241a);
+      bait = vehicle('fabia',at,0xce241a);
       guide=actor({uid:'vasek',archetype:'man',jacket:0x525f4d});
       guide.group.position.set(at.x-2.45,floor(at.x-2.45,at.z+1.6),at.z+1.6);
       guide.standPose();
-      return car;
+      return bait;
     },
     brief(t,cue) {
       const {x,z}=guide.group.position;
@@ -149,8 +153,8 @@ export function filmSet(ctx) {
       gate.gate(world.walkY(AUCTION.x,AUCTION.z));
     },
     drop,
-    dispose() {
-      for (const car of cars.keys()) drop(car);
+    dispose(mission) {
+      for (const car of cars.keys()) drop(car,mission);
       for (const person of actors) remove(person);
       gate?.dispose();
       if (release && parkingLots.reservedBays===reserve) {

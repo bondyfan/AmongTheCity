@@ -185,14 +185,29 @@ try {
       await page.waitForFunction(()=>__atc.career.welcome().kuba.outcome==='missed');
       await page.keyboard.press('p');
       await button('Zprávy').click();
-      await button('Zavolat zpět').click();
-    } else if (TOUCH) await page.locator('.kb-banner .kb-yes').tap();
-    else await page.keyboard.press('p');
-    await page.locator('.kb-line').waitFor();
-    await page.keyboard.press('e');
-    assert.ok(await page.evaluate(()=>!__atc.player.boarding && !__atc.player.bike));
+      await button('Navigovat ke Kubovi').click();
+    } else {
+      if (TOUCH) await page.locator('.kb-banner .kb-yes').tap();
+      else await page.keyboard.press('p');
+      await page.locator('.kb-line').waitFor();
+      await page.keyboard.press('e');
+      assert.ok(await page.evaluate(()=>!__atc.player.boarding && !__atc.player.bike));
+    }
     if (ROUTE.startsWith('mission') || ROUTE==='callback') {
-      await page.locator('.kb-line .kb-yes').click();
+      if (ROUTE!=='callback') await page.locator('.kb-line .kb-yes').click();
+      assert.equal(await page.evaluate(()=>__atc.career.welcome().phase),'explore');
+      if (await page.evaluate(()=>!!__atc.game.car)) {
+        await page.keyboard.press('e');
+        await page.waitForFunction(()=>!__atc.game.car && !__atc.player.exiting);
+      }
+      await page.evaluate(()=>{
+        const {player,world,worldMap}=__atc;
+        const {x,z}=worldMap.waypoint;
+        Object.assign(player.pos,{x:x+1.6,z});
+        player.y=world.walkY(x+1.6,z);
+      });
+      await button('Začít').click();
+      await page.locator('.kb-trip').waitFor();
       const before = await saved();
       assert.equal(before.welcome.phase,'kuba');
       await page.reload({waitUntil:'domcontentloaded'});
@@ -211,7 +226,7 @@ try {
       assert.equal((await saved()).welcome.kuba.outcome,'declined');
       await page.keyboard.press('p');
       await button('Kampaně').click();
-      await button('Zavolat zpět').waitFor();
+      await button('Navigovat ke Kubovi').waitFor();
       await button('Navigovat k pořadateli').click();
       assert.deepEqual(await page.evaluate(()=>__atc.worldMap.waypoint),STATION_HOST);
     }

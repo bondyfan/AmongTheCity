@@ -47,9 +47,8 @@ export function incoming(ctx, decide) {
     if (ended) return;
     const answered = connected;
     dispose();
-    // The trip checks the driver again. Start hands-free only after it sets the route.
-    decide(yes);
-    if (yes && ctx.phase === 'kuba') speak('accepted');
+    const routed = decide(yes);
+    if (yes && routed) speak('accepted');
     else if (!yes && answered) speak('declined');
   }
   function caption(who, text) {

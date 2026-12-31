@@ -1,7 +1,7 @@
 // One Monday at noon for the lifetime of this course version. Picking the
 // nearest noon would change both the day of the week and every trip seed.
 import { DAY_LENGTH, START_TOD } from '../config.js';
-import { setRaceTime, tod } from '../worldclock.js';
+import { setRaceTime } from '../worldclock.js';
 import { WORLD } from '../worldsettings.js';
 import { trafficTimeK } from '../dayrhythm.js';
 import { START, FINISH } from '../../server-city/races/course.js';
@@ -58,8 +58,10 @@ export function raceTraffic(traffic, life, parking, blockers) {
     while (tick < end) {
       tick++;
       const dt = tick ? STEP_MS / 1000 : 0;
-      setRaceTime(NOON + tick * STEP_MS / 1000);
-      const hour = tod();
+      const seconds = NOON + tick * STEP_MS / 1000;
+      setRaceTime(seconds);
+      // The campaign HUD may still show night. Keep the course reproducible.
+      const hour = (START_TOD + seconds / DAY_LENGTH) % 1;
       parking.update(dt, car, hour, car);
       if (life.kerb) life.kerb.reserved = car;
       life.update(dt, car, hour);

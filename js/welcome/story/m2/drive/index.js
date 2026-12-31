@@ -1,27 +1,32 @@
 import { MOBILE } from '../../../../mobile.js';
-import { fill } from '../../../../fuel.js';
 import { kindOf } from '../../../../vehicles.js';
 import { releaseCar } from '../../car-release.js';
 import { passenger } from '../../../kuba/passenger.js';
-import { phoneBusy } from '../../../activity.js';
+import { canInteract, phoneBusy } from '../../../activity.js';
+import { stopped } from '../../../../ignition.js';
+import { lines as vanLines } from '../../m4/dialogue.js';
 import { stationMeet } from '../../../next/meet.js';
 import { distance, STATION } from '../../../kuba/route.js';
 import { STATION_HOST } from '../../../station-meet.js';
-import { pickup, offset } from './site.js';
-import { keyring } from './keys.js';
+import { offset } from './site.js';
+import { prepareCars } from './parked.js';
 import { convoy } from './convoy.js';
+import { firstArrival } from './arrival.js';
 
 export { start } from './site.js';
 
 const action=MOBILE?'Akce':'E';
 
-function dialogue(mission) {
+function dialogue(ctx,mission) {
   let current;
   return {
     get busy(){return !!current;},
     say(id) {
       const line=current={age:0};
-      line.clip=mission.say(id,()=>{ if (line===current) current=null; });
+      const done=()=>{ if (line===current) current=null; };
+      // Reuse the driver's recorded reply, with the original caption.
+      line.clip=id==='go' ? ctx.speakClip('dubina/m4/go',[[0,'Ty',vanLines.go]],{transient:true,done}) :
+        mission.say(id,done);
     },
     tick(dt) {
       // Other activities can interrupt the shared channel without a done
@@ -36,10 +41,10 @@ function dialogue(mission) {
   };
 }
 
-export function mount(ctx,mission,companion) {
+export function mount(ctx,mission,companion,parked=prepareCars(ctx)) {
   const {player,game,storyCars}=ctx;
-  const voice=dialogue(mission);
-  let car,lead,kuba,keys,second,trip,meet;
+  const voice=dialogue(ctx,mission);
+  let car,lead,kuba,keys,second,trip,meet,early;
   let phase='keys', age=0, taken=false, gone=0, retry=0, board=0;
   let ended=false, disposed=false, cut=false;
   let mask, intro=true;
@@ -76,7 +81,12 @@ export function mount(ctx,mission,companion) {
     mission.hint('Nasedni do modré Mazdy RX-7 · '+action);
   }
   function use() {
-    if (!ctx.active || ended || disposed || player.boarding || player.exiting) return false;
+    if (!canInteract(ctx) || ended || disposed || player.boarding || player.exiting) return false;
+    if (early?.posing) {
+      early.stand();
+      return true;
+    }
+    if ((phase==='greet' || phase==='reply') && voice.busy) return true;
     if (phase==='keys' && !taken && walk() && nearKeys()) {
       taken=true;
       mission.target(null);
@@ -85,14 +95,6 @@ export function mount(ctx,mission,companion) {
     }
     if (phase==='drive' && game.car===car) return trip.use();
     return false;
-  }
-  function vehicle(kind,spot,color) {
-    const c=storyCars.addCar(kind,spot.x,spot.z,spot.h,color);
-    c.story=true;
-    c._lockDraw=1;
-    c.ignition='off';
-    fill(c,25);
-    return c;
   }
   function collect() {
     if (phase==='keys') {
@@ -116,6 +118,7 @@ export function mount(ctx,mission,companion) {
       storyCars.camReset();
     }
     if (!voice.busy && !cut) {
+      delete car.storyWaiting;
       car.unlocked=true;
       car.ignition='running';
       storyCars.offer(car);
@@ -148,8 +151,9 @@ export function mount(ctx,mission,companion) {
       }
     }
     const driving=game.car===car;
+    let together=false;
     voice.tick(dt);
-    maskEntry(cut || phase==='greet' || (phase==='keys' && walk() && nearKeys()) ||
+    maskEntry(cut || ((phase==='greet' || phase==='reply') && voice.busy) || early?.posing || (phase==='keys' && walk() && nearKeys()) ||
       (phase==='drive' && driving && trip.offering));
     meet.update(dt,distance(player.pos,STATION_HOST));
     age+=dt;
@@ -161,15 +165,19 @@ export function mount(ctx,mission,companion) {
       // Only part company once the player has picked up the Mazda keys.
       // Approach along the driver's side before claiming the Nissan seat.
       companion.move(dt,offset(lead,-1.7,-1.35));
+    } else if (early && phase==='exit') {
+      together=early.join(dt);
     } else {
       driver(dt);
-      const approaching=(phase==='exit' || phase==='greet') && !kuba.body.exiting && !kuba.body.doorAnim;
+      const approaching=(phase==='exit' || (phase==='greet' && !early) || phase==='reply') &&
+        !kuba.body.exiting && !kuba.body.doorAnim;
       kuba.update(dt,approaching);
     }
     if (phase==='keys' || phase==='tag' || phase==='service') return collect();
     if (phase==='board') {
       if (!driving) return direct();
       if (kuba.body.inCar!==lead || kuba.body.doorAnim) return mission.hint('Počkej na Kubu');
+      delete lead.storyWaiting;
       lead.ai={};
       lead.ignition='running';
       lead._litT=Infinity;
@@ -179,6 +187,7 @@ export function mount(ctx,mission,companion) {
     }
     if (phase==='drive') {
       if (!driving && !(walk() && distance(car,STATION)<24 && distance(player.pos,car)<12)) {
+        early?.release();
         gone+=dt;
         if (gone>75 || distance(player.pos,car)>140) return fail('Nechal jsi Mazdu na cestě.');
         return direct();
@@ -186,7 +195,14 @@ export function mount(ctx,mission,companion) {
       gone=0;
       const error=trip.step(dt);
       if (error) return fail(error);
-      if (!trip.ready) return;
+      if (trip.first) {
+        early??=firstArrival(ctx,car,lead,kuba,action);
+        early.step(dt,mission);
+      } else if (early) {
+        early.release();
+        early=null;
+      }
+      if (!trip.ready || (early && !walk())) return;
       enter('exit');
       lead.ignition='off';
       lead._litT=0;
@@ -194,21 +210,46 @@ export function mount(ctx,mission,companion) {
       // The shared walk around the car remembers its hull in leave().
       // If the far side is blocked, the driver's real exit still has room.
       if (!kuba.leave()) kuba.body.beginExit();
-      mission.target(STATION_HOST,'Pořadatel');
+      mission.target(early?car:STATION_HOST,early?'Kuba u Mazdy':'Pořadatel');
+      if (early) return;
+    }
+    if (phase==='exit' || phase==='greet' || phase==='reply') {
+      if (distance(car,trip.bay)>5 || !stopped(car) || car.airborne || !stopped(lead))
+        return fail('Odjel jsi s Mazdou z parkoviště.');
+      if (!canInteract(ctx)) return;
     }
     if (phase==='exit') {
-      if (distance(car,trip.bay)>5 || Math.abs(car.speed)>.5)
-        return fail('Odjel jsi s Mazdou z parkoviště.');
-      if (!walk()) return mission.hint('Vystup z Mazdy · '+action);
-      if (distance(player.pos,STATION_HOST)>11) return mission.hint('Dojdi ke Kubovi a pořadateli');
-      if (kuba.body.exiting || (age<6 && distance(kuba.body.pos,STATION_HOST)>3))
-        return mission.hint('Počkej na Kubu u pořadatele');
+      if (early) {
+        early.step(dt,mission);
+        if (!walk()) return mission.hint('Vystup a dojdi ke Kubovi');
+        if (!together) {
+          if (age>5 && distance(kuba.body.pos,player.pos)>3.5) {
+            mission.target(kuba.body.pos,'Kuba u Mazdy');
+            return mission.hint('Vrať se ke Kubovi u Mazdy');
+          }
+          return mission.hint('Počkej na Kubu u Mazdy');
+        }
+        mission.target(STATION_HOST,'Pořadatel');
+      } else {
+        if (!walk()) return mission.hint('Vystup z Mazdy · '+action);
+        if (distance(player.pos,STATION_HOST)>11) return mission.hint('Dojdi ke Kubovi a pořadateli');
+        if (kuba.body.exiting || (age<6 && distance(kuba.body.pos,STATION_HOST)>3))
+          return mission.hint('Počkej na Kubu u pořadatele');
+      }
       enter('greet');
       mission.hint('Kuba tě představuje pořadateli');
+      kuba.body._cit.talk?.(1.9);
       voice.say('introduce');
       return;
     }
-    if (phase==='greet' && !voice.busy) {
+    if (phase==='greet' && early && !voice.busy) {
+      enter('reply');
+      player._cit.talk?.(.8);
+      voice.say('go');
+      return;
+    }
+    if ((phase==='greet' || phase==='reply') && !voice.busy) {
+      if (!walk() || distance(player.pos,STATION_HOST)>12) return mission.hint('Dojdi ke Kubovi a pořadateli');
       ended=true;
       mission.complete();
     }
@@ -216,7 +257,8 @@ export function mount(ctx,mission,companion) {
   function afterCamera() {
     if (ended || disposed || !ctx.active) return;
     if (cut) return keys.closeup(ctx.camera,phase==='tag'?age:3);
-    if (phase==='greet') {
+    if (early?.posing) return early.frame();
+    if ((phase==='greet' || phase==='reply') && voice.busy && canInteract(ctx) && player.speed<.15) {
       // When the player leads, the Nissan parks behind the Mazda. Show
       // both drivers across the aisle, with the organizer between the flags.
       const mid=(lead.x+car.x)*.5, span=Math.abs(STATION_HOST.x-mid);
@@ -243,9 +285,10 @@ export function mount(ctx,mission,companion) {
     disposed=true;
     maskEntry(false);
     voice.stop();
+    early?.release();
     meet?.dispose();
     trip?.dispose();
-    if (cut || phase==='greet') storyCars.camReset();
+    if (cut || phase==='greet' || phase==='reply') storyCars.camReset();
     keys?.dispose();
     second?.dispose();
     if (!companion) kuba?.dispose();
@@ -253,15 +296,10 @@ export function mount(ctx,mission,companion) {
     releaseCar(ctx,mission,car);
   }
   try {
-    const spots=pickup(ctx);
-    if (!spots) fail('Před nádražím není místo pro obě auta.');
+    const pair=parked.take();
+    if (!pair) fail('Před nádražím není místo pro obě auta.');
     else {
-      car=vehicle('rx7',spots.player,0x1269d8);
-      lead=vehicle('silvia',spots.kuba,0xe34921);
-      // The parked list supplies solid hulls to walking, traffic and
-      // collision passes. Only the Mazda unlocks after taking the keys.
-      keys=keyring(car,'032',kindOf(car.kind).axle);
-      second=keyring(lead,'033',kindOf(lead.kind).axle);
+      ({car,lead,keys,second}=pair);
       kuba=companion?.passenger ?? passenger(ctx,offset(lead,-1.7,-1.35));
       if (!companion) kuba.body.heading=Math.atan2(kuba.body.pos.x-player.pos.x,kuba.body.pos.z-player.pos.z);
       // The welcome flow suspends the organizer's interactive scene during

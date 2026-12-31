@@ -21,9 +21,9 @@ export const feedback = `<g transform="translate(24 9) scale(.88)">
 export const travel = `<path fill="#775164" d="M0 180l164-68h30l166 68z"/>
 <path fill="#303049" d="M20 180l147-68h24l129 68z"/><path fill="#ffdb8d" d="M168 180l8-40h4l-3 40zm9-50 1-13h2v13z"/>
 <path fill="#18192a" d="M218 139V48h6v91z"/>
-<path fill="#1e686a" stroke="#fff4cc" stroke-width="2" d="M156 39h102l15 15-15 15H156Zm119 36h-98l-15 15 15 15h98z"/>
+<path fill="#1e686a" stroke="#fff4cc" stroke-width="2" d="M156 39h102l15 15-15 15H156Z"/>
 <g fill="#fff4cc" font-family="system-ui,sans-serif" font-size="15" font-weight="750" text-anchor="middle">
-  <text x="213" y="59">Praha</text><text x="222" y="95">Pardubice</text>
+  <text x="213" y="59">Domů</text>
 </g>`;
 
 export const transit = `<ellipse fill="#0c1022" cx="179" cy="144" rx="145" ry="12"/>

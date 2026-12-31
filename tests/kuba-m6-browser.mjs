@@ -155,7 +155,9 @@ try {
   await shot('workshop');
   await act();
   await wait(()=>m6card()?.through===6);
-  assert.ok(await page.evaluate(()=>!car.mesh.parent && !__atc.game.car && __atc.player.mesh.visible));
+  assert.ok(await page.evaluate(()=>car.mesh.parent && car.delivered===6 && !car.unlocked && !car.owned &&
+    __atc.vehicles.cars.has(car) && __atc.parked.filter(c=>c===car).length===1 &&
+    !__atc.game.car && !__atc.player.inCar && __atc.player.mesh.visible));
   assert.deepEqual(errors,[]);
   console.log('M6 complete');
 } catch(e) {

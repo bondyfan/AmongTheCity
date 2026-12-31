@@ -79,7 +79,7 @@ test('an active mission advances once per visible frame and cannot consume E und
   t.after(() => run.dispose());
   const tick = () => { run.update(.05); run.afterCamera(.05); };
   tick();
-  assert.ok(await run.campaign().train());
+  assert.ok(await host.startTrain());
   tick();
   host.worldMap.open = true;
   tick();

@@ -182,6 +182,23 @@ test('the car falls, splashes, sinks nose first, releases the driver and retires
   assert.ok(c.y<g.level-5 && Math.abs(p.y+1.29-g.level)<.08);
 });
 
+test('mission return ends a sinking car exactly once before the driver can be carried away',()=>{
+  const {p,g,run,calls,scene}=game(24);
+  const c={mesh:new T.Group(),x:0,z:24,y:12,speed:9,heading:Math.PI};
+  scene.add(c.mesh);p.setInCar(c);
+  assert.ok(g.driveIn(c));
+  assert.equal(g.finishSinking({}),false);
+  assert.equal(g.finishSinking(c),true);
+  assert.equal(g.finishSinking(c),false);
+  assert.equal(g.sinking.length,0);
+  assert.equal(p.inCar,null);
+  assert.equal(g.active,false);
+  p.pos.z=-12;
+  run(300);
+  assert.equal(p.pos.z,-12);
+  assert.deepEqual(calls,[c,c]);
+});
+
 test('ocean heave fades at the shoreline and follows the wind',()=>{
   assert.equal(Math.abs(swell(4,9,10,0,1)),0);
   assert.notEqual(swell(4,9,10,18,1),0);

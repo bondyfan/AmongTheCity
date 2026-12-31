@@ -25,8 +25,8 @@ async function inspect(name) {
     api:__atc.graphicsApi, stage:host().campaign()?.stage, hint:host().campaign()?.continuation?.hint,
     position:__atc.player.pos,lines:window.heard,
   })));
-  if (process.env.CONVOY_SHOTS) {
-    await page.screenshot({path:'tests/kuba-convoy-'+name+'.jpg',quality:76});
+  if (process.env.CONVOY_SHOTS && (!process.env.CONVOY_ARRIVAL_ONLY || ['park','introduce'].includes(name))) {
+    await page.screenshot({path:(process.env.CONVOY_SHOTS==='1'?'tests':process.env.CONVOY_SHOTS)+'/kuba-convoy-'+name+'.jpg',quality:80});
   }
 }
 try {
@@ -34,9 +34,16 @@ try {
     plugins:[{name:'convoy-fixture',transform(code,id) {
       if (id.endsWith('/js/main.js')) return code+'\nwindow.host=()=>welcome;';
       if (id.endsWith('/js/audio.js')) return code.replace('started?.(ctx, buffer.duration);',
-        "if(name.startsWith('dubina/m2/')) window.heard.push(name.split('/').pop()); started?.(ctx, buffer.duration);");
+        "if(name.startsWith('dubina/m2/') || name==='dubina/m4/go') window.heard.push(name.split('/').pop()); started?.(ctx, buffer.duration);");
       if (id.endsWith('/js/welcome/story/m2/drive/index.js')) return code.replace('voice.say(\'keys\');',
-        "window.trip={car,lead,ctx,read:()=>({phase,age})};voice.say('keys');");
+        "window.trip={car,lead,ctx,read:()=>({phase,age,leaning:early?.posing})};voice.say('keys');");
+      if (id.endsWith('/js/welcome/story/m2/drive/convoy.js')) return code.replace('function steer(dt) {',`
+        window.trafficCheck=()=>{
+          const c=flow.blocker;
+          return {s,v,gap,jam,room:flow.room,limit:flow.limit,red:flow.red,posted:flow.posted,
+            car:c && [c.kind,c.x,c.z,c.speed,c.ai?.sigQ,c.ai?.ctlHold,c.ai?.atStop]};
+        };
+        function steer(dt) {`);
     }}]});
   await server.listen();
   const url=server.resolvedUrls.local[0];
@@ -63,7 +70,7 @@ try {
     localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',preset:'medium',v:2,
       season:'summer',weather:'clear',mouseLook:false,chatter:false,chatVoice:true,volume:.45}));
     localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2500,played:130,savedAt:10,
-      pos:start,look:'1-m06-m06',freeCharacter:{name:'Marek Test',initial:true},
+      pos:start,look:'1-m01-m01',freeCharacter:{name:'Marek Test',initial:true},
       welcome:{v:1,revision:'convoy',phase:'station',kuba:{outcome:'delivered',paid:true},next:{transfer:'drive'}}}));
   },start);
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:110000});
@@ -84,6 +91,16 @@ try {
     if (__atc.net || !host().campaign()?.returning) throw Error('Expected offline return leg');
     return host().campaign().train();
   }));
+  // The phone now only marks the location. Meet the actual waiting Kuba.
+  await wait(()=>__atc.scene.getObjectByName('Kuba') && [...__atc.vehicles.cars].some(c=>c.kind==='rx7' && c.story));
+  await page.evaluate(()=>{
+    const p=__atc.scene.getObjectByName('Kuba').position;
+    Object.assign(__atc.player.pos,{x:p.x-1,z:p.z});
+    __atc.player.y=__atc.world.walkY(p.x-1,p.z);
+  });
+  await wait(()=>document.querySelector('.wn-strip.wn-next:not([hidden]) button:not([hidden])') &&
+    document.querySelector('.wn-strip.wn-next:not([hidden]) strong')?.textContent.includes('Mise 2'));
+  await act();
   await wait(()=>window.trip && host().campaign()?.continuation?.hint.includes('klíčky'));
   await page.evaluate(async()=>{
     const {course}=await import('/js/welcome/story/m2/drive/road.js');
@@ -159,32 +176,36 @@ try {
   await page.evaluate(p=>{
     const {car,ctx}=trip;
     Object.assign(car,{x:p.x,z:p.z,heading:-1.55,y:ctx.world.surfaceY(p.x,p.z).y,
-      speed:0,_lat:0,yaw:0,air:0,_vy:0,steer:0});
+      speed:0,_lat:0,yaw:0,air:0,_vy:0,steer:0,vGround:0});
     Object.assign(ctx.player.pos,p);
     car.mesh.position.set(p.x,car.y,p.z);
     car.mesh.rotation.set(0,car.heading,0);
     ctx.camReset();
   },STATION);
   await wait(()=>trip.ctx.scene.getObjectByName('dubina-organizer'),85000);
-  await wait(()=>trip.read().phase==='exit',120000);
+  await wait(()=>trip.read().leaning && trip.ctx.player._cit.parts.body.position.z>.27,60000);
+  assert.ok(await page.evaluate(()=>!__atc.game.car && !__atc.player.inCar && !__atc.player.exiting &&
+    trip.car.ignition==='off' && !trip.car.speed && trip.lead.seats[0]?.mesh?.name==='Kuba'));
   await inspect('park');
-  await act();
-  await wait(()=>trip.read().phase==='greet');
+  await wait(()=>trip.read().phase==='greet',120000);
   await wait(()=>window.heard.includes('introduce'));
   await inspect('introduce');
   await wait(()=>host().campaign()?.stage==='race');
   await gpu();
   const end=await page.evaluate(()=>({
-    clean:!trip.lead.mesh.parent && !trip.car.mesh.parent && !__atc.game.car && !__atc.player.inCar,
+    clean:!__atc.game.car && !__atc.player.inCar && [trip.lead,trip.car].every(c=>
+      c.mesh.parent && trip.ctx.parked.includes(c) && !c.unlocked && !c.owned && !c.seats.some(Boolean)),
     lines:window.heard,
   }));
   assert.ok(end.clean);
-  for (const id of ['keys','tag','service','park','introduce']) assert.ok(end.lines.includes(id),id);
+  for (const id of ['keys','tag','service','introduce','go']) assert.ok(end.lines.includes(id),id);
+  assert.ok(!end.lines.includes('park'));
   assert.deepEqual(errors,[]);
   console.log('WebGPU convoy complete, manual race available',end);
 } catch (error) {
   console.error(await page?.evaluate(()=>[window.__atc?.graphicsApi,document.body.innerText.slice(-390),
-    window.trip?.read(),window.trip && [trip.car.x,trip.car.z,trip.lead.x,trip.lead.z],window.heard]).catch(()=>null));
+    window.trip?.read(),window.trip && [trip.car.x,trip.car.z,trip.lead.x,trip.lead.z],
+    window.trafficCheck?.(),window.heard]).catch(()=>null));
   throw error;
 } finally {
   await page?.close().catch(()=>{});

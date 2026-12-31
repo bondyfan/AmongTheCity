@@ -16,7 +16,7 @@ const gpu = async () => assert.ok(await page.evaluate(() => window.__atc?.graphi
 try {
   server = await createServer({server:{host:'127.0.0.1',port:0,watch:null,hmr:false},logLevel:'error',
     plugins:[{name:'map-mission',transform(code,id) {
-      if (id.endsWith('/js/main.js')) return code+'\nwindow.welcomeTest = () => welcome;';
+      if (id.endsWith('/js/main.js')) return code+'\nwindow.welcomeTest = () => welcome; window.storyMaps = () => [worldMap,minimap];';
     }}]});
   await server.listen();
   const url = server.resolvedUrls.local[0];
@@ -57,6 +57,15 @@ try {
     !document.getElementById('enter-overlay') && __atc.career.welcomeReady() && __atc.player.grounded,180000);
   await gpu();
   assert.ok(await page.evaluate(() => !__atc.net && welcomeTest().campaign().train()));
+  await wait(()=>__atc.scene.getObjectByName('Kuba'));
+  await page.evaluate(()=>{
+    const {scene,player,world}=__atc;
+    const {x,z}=scene.getObjectByName('Kuba').position;
+    Object.assign(player.pos,{x:x-1,z});
+    player.y=world.walkY(x-1,z);
+  });
+  await wait(()=>[...document.querySelectorAll('.wn-strip button')].some(b=>b.offsetWidth && b.textContent==='Začít'));
+  assert.ok(await page.evaluate(()=>!welcomeTest().campaign()?.continuation?.number && welcomeTest().use()));
   await wait(() => welcomeTest().campaign()?.continuation?.hint?.includes('klíčky'));
   await page.evaluate(async () => {
     const {offset} = await import('/js/welcome/story/m2/drive/site.js');
@@ -87,6 +96,10 @@ try {
     stand(Math.hypot(kuba.x-lead.x,kuba.z-lead.z)>7 ? 8 : -6);
   });
   await wait(() => kuba.distanceTo(before)>1 && elapsed()>since+.4);
+  assert.ok(await page.evaluate(() => storyMaps().every(map => {
+    const p = map.kubaPosition?.();
+    return p && Math.hypot(p.x-kuba.x,p.z-kuba.z)<.5;
+  })), 'Both maps follow Kuba on foot');
   assert.ok(await page.evaluate(() => __atc.worldMap.open && !__atc.input.moveX && !__atc.input.moveZ &&
     !__atc.player.boarding && !__atc.game.car && !welcomeTest().use()));
   if (touch) assert.ok(await page.evaluate(() => document.querySelector('.touch-controls').hidden && !__atc.input.touch.active));
@@ -116,6 +129,8 @@ try {
   await page.keyboard.down('w');
   await press('e');
   await wait(() => Math.hypot(lead.x-originCar.x,lead.z-originCar.z)>2);
+  assert.ok(await page.evaluate(() => storyMaps().every(map => map.kubaPosition?.()===lead)),
+    'Both maps follow the moving Nissan');
   assert.ok(await page.evaluate(() => __atc.worldMap.open && !__atc.input.moveZ &&
     __atc.game.car===mazda && !__atc.player.exiting && lead.seats[0]?.mesh?.name==='Kuba'));
   console.log('WebGPU, phone, drive (m)',await page.evaluate(() => Math.hypot(lead.x-originCar.x,lead.z-originCar.z)));

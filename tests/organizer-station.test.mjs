@@ -70,6 +70,17 @@ function fixture(local, phase='station', balance=1301, next={}) {
 
 for (const local of [false,true]) {
   const slot = local ? 'welcome' : 'offline free';
+  for (const won of [false,true]) test(slot+' · M3 keeps the station hour through a '+(won?'win':'loss'),()=>{
+    const {store,saved,enter,back}=fixture(local);
+    const tod = won ? .979 : 0;
+    assert.ok(store.save({...saved(),tod},111));
+    const pick = choice(1301,true);
+    let handed;
+    assert.ok(enter(pick,(candidate,time)=>{ handed={candidate,time}; return true; }));
+    assert.deepEqual(handed,{candidate:pick,time:tod});
+    assert.ok(settleOrganizerBet(won?'win':'loss'));
+    assert.equal(back(won).tod,tod);
+  });
   test(slot+' · a mission must be all in, loss stays playable and a free win completes it',()=>{
     const {saved,enter,back} = fixture(local);
     for (const stake of [-1,0,1,1300,1302,1301.5,NaN,'1301',Infinity])

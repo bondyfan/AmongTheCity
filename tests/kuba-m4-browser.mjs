@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import { FINISH } from '../server-city/races/course.js';
 import { SHELTER } from '../js/welcome/story/m4/route.js';
+import { bayPoint } from '../js/k-silu.js';
 import { HALL } from '../js/welcome/story/m4/site.js';
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium }=await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
@@ -82,11 +83,22 @@ try {
     __atc.career.welcomeReady(),180000);
   assert.ok(await api(),'Active WebGPU required');
   console.log('WebGPU active');
-  const origin=await page.evaluate(()=>({x:__atc.player.pos.x,z:__atc.player.pos.z}));
-  await press('p');
-  await button('Kampaně').click();
-  await button('Spustit misi 4').click();
-  await wait(()=>__atc.parked.some(c=>c.story && c.kind==='van' && c.seats?.[1]?.inCar===c),45000);
+  // The actual van and Kuba should be waiting even if the phone stays shut.
+  await wait(()=>__atc.scene.getObjectByName('Kuba') &&
+    [...__atc.vehicles.cars].some(c=>c.story && c.kind==='van'),45000);
+  const origin=await page.evaluate(()=>{
+    const {player,world,vehicles,scene}=__atc;
+    const van=window.testVan=[...vehicles.cars].find(c=>c.story && c.kind==='van');
+    const p=scene.getObjectByName('Kuba').position;
+    const x=p.x+Math.cos(van.heading)*1.5,z=p.z-Math.sin(van.heading)*1.5;
+    Object.assign(player.pos,{x,z});
+    player.y=world.walkY(x,z);
+    return {x,z};
+  });
+  assert.equal(await page.locator('.kb-objective').count(),0);
+  await button('Začít').waitFor();
+  await press('e');
+  await wait(()=>__atc.parked.includes(testVan) && testVan.seats?.[1]?.inCar===testVan,45000);
   await shot('m4-start');
   await page.evaluate(()=>{
     const {player,parked,world}=__atc;
@@ -102,8 +114,14 @@ try {
   await shot('m4-tow');
   if (checkpoints) {
     await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('Sleduj odtahovku'));
-    await park(SHELTER,'cover');
+    const [x,z]=bayPoint(-7.8,28);
+    await park({x,z,h:SHELTER.h-.12},'cover');
+    await wait(()=>__atc.scene.getObjectByName('žluté stání')?.visible &&
+      document.querySelector('.kb-objective')?.textContent.includes('obdélníku'));
+    await shot('m4-bay');
+    await park(SHELTER);
     await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('Zhasni'));
+    assert.equal(await page.evaluate(()=>__atc.scene.getObjectByName('žluté stání')?.visible),false);
   }
   await press('f');
   await wait(()=>__atc.game.car?.headlights===false);
@@ -139,8 +157,8 @@ try {
       return Math.hypot(x-origin.x,z-origin.z);
     },{origin,fatal});
     assert.ok(distance>40);
-    await page.locator('.kb-failure[role=alert]').filter({hasText:fatal?/Mise selhala · Kvůli zranění/:
-      /Mise selhala · Policie vás odhalila/}).waitFor();
+    await page.locator('.kb-failure [role=alert]').filter({hasText:fatal?/Kvůli zranění/:
+      /Policie vás odhalila/}).waitFor();
     await wait(()=>__atc.career.welcomeReady());
     if (fatal) await page.waitForTimeout(4600); // the ordinary hospital timer must be gone
     assert.ok(await api());
@@ -157,6 +175,7 @@ try {
     },origin);
     console.log('Return to Lidl', {distance,...back});
     assert.ok(back.onFoot && back.alive && back.removed && back.gap<.5 && back.savedGap<.5);
+    await button('Pokračovat ve volné hře').click();
   } else {
     await press('p');
     await button('Kampaně').click();
@@ -169,11 +188,11 @@ try {
     return {
       money:a.wallet.money(), won:a.career.kubaCampaign().next.won,
       through:a.career.kubaCampaign().next.story?.through??3,
-      van:[...a.vehicles.cars].some(c=>c.story && c.kind==='van'),
+      van:a.vehicles.cars.has(testVan) && testVan.delivered===4 && !testVan.unlocked,
       truck:!!a.scene.getObjectByName('Odtah'), onFoot:!a.player.inCar && !a.game.car,
     };
   });
-  assert.deepEqual(result,{money:5782,won:true,through:checkpoints?4:3,van:false,truck:false,onFoot:true});
+  assert.deepEqual(result,{money:5782,won:true,through:checkpoints?4:3,van:checkpoints,truck:false,onFoot:true});
   assert.deepEqual(errors,[]);
   console.log('M4 phone, boarding, headlights, engine',checkpoints?'patrol and warehouse':wanted?'one-star failure':fatal?'fatal crash':'cancellation',result);
 } catch(error) {

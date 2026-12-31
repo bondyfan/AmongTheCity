@@ -22,18 +22,21 @@ export function course(from) {
     }
     last={x,z};
   }
-  // Round the last few metres at junctions. Never interpolate all the way
-  // across a long straight, especially at the left turn onto I/2.
+  // Give shallow bends longer tangents at speed. Keep the tight junctions
+  // and the station approach inside their original eight metre cutbacks.
   for (let i=0;i<raw.length;i++) {
     const [x,z,v]=raw[i];
     if (!i || i===raw.length-1) push(x,z);
     else {
+      const [u,w]=raw[i-1], [r,t]=raw[i+1];
+      const bend=Math.abs((u-x)*(t-z)-(w-z)*(r-x))/(Math.hypot(u-x,w-z)*Math.hypot(r-x,t-z));
+      const reach=bend<.07 ? 24 : bend<.16 ? 12 : 8;
       const arm=([a,b])=>{
-        const k=Math.min(.46,8/Math.hypot(a-x,b-z));
+        const k=Math.min(.46,reach/Math.hypot(a-x,b-z));
         return [(a-x)*k,(b-z)*k];
       };
       const [ax,az]=arm(raw[i-1]), [bx,bz]=arm(raw[i+1]);
-      if (Math.abs(ax*bz-az*bx)<.06*Math.hypot(ax,az)*Math.hypot(bx,bz)) push(x,z);
+      if (bend<.004) push(x,z);
       else for (let n=0;n<=8;n++) {
         const t=n/8, a=(1-t)**2, b=t*t;
         if (v!=null && n===4) limit=v/3.6;
@@ -41,14 +44,6 @@ export function course(from) {
       }
     }
     if (v!=null) limit=v/3.6;
-  }
-  // Propagate braking distances backwards so that even a short piece of
-  // road with a lower limit starts at the right speed.
-  let cap=0;
-  for (let i=segments.length-1;i>=0;i--) {
-    const p=segments[i];
-    p.exit=cap;
-    cap=Math.min(p.limit,Math.sqrt(cap*cap+7*p.len));
   }
   function point(s) {
     let lo=0, hi=segments.length;
@@ -58,12 +53,30 @@ export function course(from) {
       else hi=mid;
     }
     const p=segments[lo], u=Math.min(p.len,Math.max(0,s-p.at));
-    const speed=Math.min(p.limit,Math.sqrt(p.exit**2+7*(p.len-u)));
-    return {x:p.x+p.dx*u,z:p.z+p.dz*u,speed};
+    return {x:p.x+p.dx*u,z:p.z+p.dz*u,p,u};
+  }
+  // Read curvature from the actual rounded lane, including bends with
+  // no turn marker. v²/R <= 4.5 m/s². Propagate both profiles backwards
+  // with 3.5 m/s² braking, so catching up never multiplies a bend speed.
+  let normal=0, fast=0;
+  for (let i=segments.length-1;i>=0;i--) {
+    const p=segments[i], a=point(p.at-3), b=point(p.at+3);
+    const x=p.x-a.x,z=p.z-a.z,u=b.x-p.x,w=b.z-p.z;
+    const angle=Math.abs(Math.atan2(x*w-z*u,x*u+z*w));
+    p.curve2=angle>0 ? 4.5*3/angle : Infinity;
+    p.exit2=normal;
+    p.fastExit2=fast;
+    // Values below 50 are manoeuvre speeds at junctions, not open road.
+    p.max2=(p.limit*(p.limit>=50/3.6 ? 2 : 1))**2;
+    normal=Math.min(p.curve2,p.limit**2,normal+7*p.len);
+    fast=Math.min(p.curve2,p.max2,fast+7*p.len);
   }
   function at(s) {
-    const a=point(s-1.6), b=point(s+1.6);
-    return {...point(s),h:Math.atan2(a.x-b.x,a.z-b.z)};
+    const a=point(s-1.6), b=point(s+1.6), {x,z,p,u}=point(s);
+    const curve=p.curve2+7*u, brake=7*(p.len-u);
+    const speed=Math.sqrt(Math.min(curve,p.limit**2,p.exit2+brake));
+    const fast=Math.sqrt(Math.min(curve,p.max2,p.fastExit2+brake));
+    return {x,z,h:Math.atan2(a.x-b.x,a.z-b.z),limit:p.limit,speed,fast};
   }
   function project(p) {
     let best=Infinity, s=0, side=0;

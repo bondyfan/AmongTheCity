@@ -84,11 +84,22 @@ try {
   async function begin() {
     await press('p');
     await button('Kampaně').click();
-    await button(resume ? 'Pokračovat u aut v Přelouči' : 'Spustit misi 2').click();
+    await button(resume ? 'Navigovat k autům v Přelouči' : 'Navigovat ke Kubovi na hlavák').click();
+    assert.equal(await page.locator('.kb-objective').count(),0);
+    if (resume) {
+      await wait(()=>__atc.scene.getObjectByName('Kuba'));
+      await page.evaluate(()=>{
+        window.kuba=__atc.scene.getObjectByName('Kuba');
+        if (__atc.player.pos.z < -860) path.push({x:-13007.2,z:-866.6},{x:-13034.1,z:-878.9},
+          {x:-13042.7,z:-866.7},{x:-13044.8,z:-862.3},{x:-13047,z:-858.5});
+        path.push(kuba.position);
+      });
+    }
+    await button('Začít').waitFor({timeout:65000});
+    await page.evaluate(()=>{path.length=0;});
+    await button('Začít').click();
     await wait(()=>__atc.scene.getObjectByName('Kuba') && document.querySelector('.kb-objective'));
-    if (resume) await page.evaluate(()=>{window.kuba=__atc.scene.getObjectByName('Kuba');});
   }
-  await begin();
   await page.evaluate(async () => {
     window.plan = await import('/js/welcome/story/m2/train/station.js');
     window.deck = await import('/js/traindeck.js');
@@ -122,12 +133,13 @@ try {
       return update.call(this,dt,{...options,input,camYaw:Math.atan2(-dx,-dz)});
     };
   });
+  await begin();
   if (resume) {
-    await waiting('Reloaded platform');
+    await waiting('Reloaded at the cars');
     await press('p');
     await button('Kampaně').click();
     await button('Ukončit misi').click();
-    await wait(()=>!__atc.scene.getObjectByName('Kuba') && !document.querySelector('.kb-pin'));
+    await wait(()=>!document.querySelector('.kb-objective'));
     await begin();
     await waiting('Restarted');
   } else {
@@ -162,6 +174,11 @@ try {
     await press('n');
     await wait(()=>__atc.trains.riding?.stopName==='Přelouč' && __atc.trains.riding.closed===0,120000);
     await report('Arrival');
+    const staged = await page.evaluate(()=>{
+      window.stationCars=[...__atc.vehicles.cars].filter(c=>c.story && ['rx7','silvia'].includes(c.kind));
+      return stationCars.map(c=>c.kind).sort();
+    });
+    assert.deepEqual(staged,['rx7','silvia'],'both cars exist before getting off the train');
     await press('e');
     await wait(()=>!__atc.trains._seat.taken);
     await page.evaluate(()=>{
@@ -178,14 +195,18 @@ try {
   assert.deepEqual(end.slice(1),[0,true]);
   // Follow the mapped footway around the west wall of the station. The
   // invitation to continue at the cars is on the other side of that wall.
-  await page.evaluate(()=>path.push({x:-13007.2,z:-866.6},{x:-13034.1,z:-878.9}));
-  await waiting('Platform pause');
-  await page.evaluate(p=>path.push(
-    {x:-13042.7,z:-866.7},
-    {x:-13044.8,z:-862.3},{x:-13047,z:-858.5},p,
-  ),start);
+  if (!resume) {
+    await page.evaluate(()=>path.push({x:-13007.2,z:-866.6},{x:-13034.1,z:-878.9}));
+    await waiting('Platform pause');
+    await page.evaluate(p=>path.push(
+      {x:-13042.7,z:-866.7},
+      {x:-13044.8,z:-862.3},{x:-13047,z:-858.5},p,
+    ),start);
+  }
   await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('Mazd'),65000);
   await waiting('Forecourt');
+  if (!resume) assert.ok(await page.evaluate(()=>stationCars.every(c=>__atc.vehicles.cars.has(c))),
+    'the same two cars are handed over at the forecourt');
   await page.evaluate(async()=>{
     const cars=[...__atc.vehicles.cars].filter(c=>c.story);
     window.nissan=cars.find(c=>c.kind==='silvia');

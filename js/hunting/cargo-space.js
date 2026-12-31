@@ -74,7 +74,7 @@ export function luggageSpace(kind,spec) {
 }
 
 export function roofSpace(car) {
-  if (['roadster','ranger','van'].includes(car.kind)) return null;
+  if (['roadster','van'].includes(car.kind)) return null;
   const shape=carShape(car.kind);
   if (!shape?.S.green || shape.K.green.capEnd) return null;
   const {S}=shape, {hdrZ,cZ}=S.green;
@@ -113,7 +113,7 @@ export function placement(animal,space,list) {
     const rib=animal.root.children[0].position;
     const z=(front+back)*.5+shape.center.z-rib.z*animal.scale;
     if (list.length || width>half*2+.16 || z+length/2>back+.33 || z-length/2 < space.nose) return null;
-    return {animal,space,shape,w:width,d:length,h,x:0,z,yaw:0};
+    return {animal,space,shape,w:width,d:length,h,x:0,z,tieZ:z,yaw:0};
   }
   if (floor+h>ceiling) return null;
   if(zone==='bed' && animal.species==='stag' && length>back-front) {
@@ -123,7 +123,7 @@ export function placement(animal,space,list) {
     const rib=z+shape.center.z-animal.root.children[0].position.z*animal.scale;
     if(list.length || width>half*2 || front+length>space.gateEnd+.22 ||
        rib<front+.28 || rib>back-.28) return null;
-    return {animal,space,shape,w:width,d:length,h,x:0,z,yaw:Math.PI,overGate:true};
+    return {animal,space,shape,w:width,d:length,h,x:0,z,tieZ:z,yaw:Math.PI,overGate:true};
   }
   for (const yaw of [0,Math.PI/2]) {
     const w=yaw?length:width, d=yaw?width:length;

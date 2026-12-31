@@ -6,6 +6,7 @@ import { lookFromSeed, seedAt } from '../../../carlook.js';
 import { setHeadlights } from '../../../car-lights.js';
 import { policeWarning } from '../../../police-siren.js';
 import { parts } from '../../../police-gear-parts.js';
+import { bayPoint, STOP_HALF_LENGTH, STOP_HALF_WIDTH } from '../../../k-silu.js';
 import { SHELTER, distance, makeRoute } from './route.js';
 
 // Fixed fittings share one draw per assembly. Only these geometries and
@@ -66,6 +67,41 @@ function canopy(p) {
   }
 }
 
+// Face the approach. The board sits on the leading roof beam and lifts
+// out of view with it when the chase camera looks down into the bay.
+function entrance(p) {
+  const yellow=0xffd12c;
+  p.box(0x151d27,4.2,2.4,.15,0,5.51,12.4);
+  for(const s of [-1,1]) {
+    p.box(yellow,.13,2.4,.16,s*2.03,5.51,12.4);
+    p.box(yellow,1.56,.36,.06,s*.58,5.1,12.5,0,0,s*.65);
+  }
+  p.box(yellow,.42,1.46,.06,0,5.73,12.5);
+}
+
+function stoppingBay(p,world,y) {
+  const w=STOP_HALF_WIDTH, l=STOP_HALF_LENGTH;
+  const point=([u,v],lift)=>{
+    const [x,z]=bayPoint(u,v);
+    return [u,world.surfaceY(x,z).y-y+lift,v];
+  };
+  function stripe(color,thickness,lift) {
+    const line=corners=>p.face(color,corners.map(q=>point(q,lift)));
+    const t=thickness/2;
+    for (const x of [-w,w]) line([[x-t,-l],[x-t,l],[x+t,l],[x+t,-l]]);
+    for (const z of [-l,l]) line([[-w-t,z-t],[-w-t,z+t],[w+t,z+t],[w+t,z-t]]);
+    for (const [x,z] of [[-2.2,16],[-1.1,13],[0,10.5]]) {
+      for (const side of [-1,1]) {
+        const end=x+side*1.35;
+        const arm=[[x,z-t],[x,z+t],[end,z+1+t],[end,z+1-t]];
+        line(side>0?arm:arm.reverse());
+      }
+    }
+  }
+  stripe(0x161b22,.54,.035);
+  stripe(0xffd12c,.32,.052);
+}
+
 // Only the wall opposite the road is solid. Leave the two exits and the
 // entire road side open. Never take over another scene's collision hook.
 function fitWall(world,cover) {
@@ -74,6 +110,10 @@ function fitWall(world,cover) {
   const c=Math.cos(SHELTER.h), s=Math.sin(SHELTER.h);
   const wall={
     support() {}, carrying:()=>false,
+    covered(x,z,y) {
+      x-=SHELTER.x; z-=SHELTER.z;
+      return y<cover.position.y+4 && Math.abs(x*c-z*s)<4.25 && Math.abs(x*s+z*c)<12.5;
+    },
     collide(pos,r=.4,opts) {
       const x=pos.x-SHELTER.x,z=pos.z-SHELTER.z;
       if (Math.abs(x)>8 || Math.abs(z)>15 || (opts?.yLo??0)>cover.position.y+4.4) return false;
@@ -102,12 +142,29 @@ function trim(p) {
   p.box(0xff9827,.56,.11,.15,0,2.14,.72);
 }
 
+// The service stripes stay with the van after delivery. Hold only the
+// fitting while the car is parked, not the tow truck or the chase scene.
+function fitVan(van) {
+  const mesh=assembly(van.mesh.userData.body,'servis',trim);
+  function remove() {
+    van.mesh.removeEventListener('removed',remove);
+    mesh.removeFromParent();
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }
+  van.mesh.addEventListener('removed',remove);
+}
+
 export function scenery(ctx,van) {
   const {scene,world,traffic,storyCars}=ctx;
   const root=new THREE.Group(), fittings=[];
   const siren=policeWarning(60);
   let cab,bmw,beacons,tail,cover,lid,releaseWall,patrol,patrolRoute;
-  let clock=0;
+  let clock=0, lines, board, guiding=false;
+  function guide(visible) {
+    guiding=visible;
+    if (lines) lines.visible=board.visible=visible;
+  }
   function fit(...args) {
     const m=assembly(...args);
     fittings.push(m);
@@ -143,7 +200,7 @@ export function scenery(ctx,van) {
     fittings.length=0;
   }
   try {
-    fit(van.mesh.userData.body,'servis',trim);
+    fitVan(van);
     root.name='Odtah';
     scene.add(root);
     shade(root,3.7,10);
@@ -191,6 +248,9 @@ export function scenery(ctx,van) {
       cover.position.set(SHELTER.x,world.surfaceY(SHELTER.x,SHELTER.z).y,SHELTER.z);
       cover.rotation.y=SHELTER.h;
       lid=fit(cover,'střecha',canopy);
+      board=fit(lid,'vjezd pod střechu',entrance,true);
+      lines=fit(cover,'žluté stání',p=>stoppingBay(p,world,cover.position.y),true);
+      guide(guiding);
       shade(cover,11,30);
       releaseWall=fitWall(world,cover);
     }
@@ -234,7 +294,7 @@ export function scenery(ctx,van) {
     if (!cover || !ctx.camera) return;
     const eye=ctx.camera.position;
     // The usual chase camera can be zoomed out above the canopy.
-    lid.visible=distance(van,SHELTER)>20 || eye.y<cover.position.y+3.75;
+    lid.visible=distance(van,SHELTER)>22 || eye.y<cover.position.y+3.75;
   }
-  return {place,pass,shot,roof,dispose};
+  return {place,pass,shot,roof,guide,dispose};
 }

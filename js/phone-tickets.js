@@ -8,7 +8,7 @@
 // without a browser; ticketApp() draws it into the phone (js/phone.js).
 
 import { el } from './panel.js';
-import PRICE, { kc } from './prices.js';
+import { kc } from './prices.js';
 import { KINDS, KIND_NAME, MAX_HELD, kindOf, fare } from './tickets.js';
 
 const AT = 260;         // m: this near a station he is "at" it
@@ -42,10 +42,9 @@ function firstClass(train) {
  * @returns { place, lines[], status, tone, offers[], actions[], note }
  */
 export function ticketScreen({ tickets, trains, express = null, x = 0, z = 0, money = 0 }) {
-  const out = { place: '', lines: [], status: '', tone: '', offers: [], note: '', actions: tickets.rail?.actions() ?? [] };
+  const out = { place: '', lines: [], status: '', tone: '', offers: [], note: '', actions: tickets.rail?.actions?.() ?? [] };
   const riding = trains?.riding ?? null;
   const mode = tickets.fareMode();
-  const pass = tickets.ride?.pass || mode === 'premium';
   let lead = 'os';
   if (riding) {
     lead = kindOf(riding);
@@ -53,10 +52,13 @@ export function ticketScreen({ tickets, trains, express = null, x = 0, z = 0, mo
     out.lines.push(!riding.halted ? 'Příští stanice: ' + (riding.nextStopName ?? 'zatím neznámá')
       : !riding.stopName ? 'Stojí na trati'
         : riding.stopName + ' · odjezd za ' + Math.ceil(riding.dwellLeft ?? 0) + ' s');
-    const coach = pass && firstClass(riding);
+    const coach = mode === 'premium' && firstClass(riding);
     if (coach) out.lines.push(coach);
     const state = tickets.ride?.state ?? 'open';
-    if (state === 'valid') { out.status = 'Jízdenka je označená. Platí, dokud nevystoupíš.'; out.tone = 'good'; }
+    if (tickets.rideRestricted(riding, mode)) {
+      out.status = 'V nejbližší stanici vystupuješ.'; out.tone = 'warn';
+    } else if (tickets.ride?.missionOnly) { out.status = 'Kuba má lístek i pro tebe.'; out.tone = 'good'; }
+    else if (state === 'valid') { out.status = 'Jízdenka je označená. Platí, dokud nevystoupíš.'; out.tone = 'good'; }
     else if (state === 'off') { out.status = 'Průvodčí tě v další stanici vysadí.'; out.tone = 'warn'; }
     else if (tickets.has(lead)) { out.status = 'Jízdenku máš. Průvodčí ji označí po odjezdu.'; out.tone = 'good'; }
     else { out.status = 'Jedeš bez jízdenky. Kup ji, než přijde průvodčí.'; out.tone = 'warn'; }
@@ -72,7 +74,7 @@ export function ticketScreen({ tickets, trains, express = null, x = 0, z = 0, mo
       for (const t of trains.trains) {
         if (t.halted && t.station && t.stopName === st.name) {
           out.lines.push(trainName(t) + ' · odjezd za ' + Math.ceil(t.dwellLeft ?? 0) + ' s');
-          const coach = pass && firstClass(t);
+          const coach = mode === 'premium' && firstClass(t);
           if (coach) out.lines.push(coach);
           const d = Math.hypot(t.x - x, t.z - z);
           if (d < sd) { sd = d; standing = t; }
@@ -86,20 +88,12 @@ export function ticketScreen({ tickets, trains, express = null, x = 0, z = 0, mo
       if (dep && !out.lines.some((l) => l.startsWith(dep.split(' · ')[0]))) out.lines.push(dep);
       if (!out.lines.length) out.lines.push('Teď tu žádný vlak nestojí');
     }
-    out.note = 'Jízdenka je na jednu jízdu jedním vlakem. Bez ní zaplatíš průvodčímu jízdné a přirážku '
-      + kc(PRICE.train.fine) + '.';
+    out.note = 'Jízdenku si kup před nástupem. Platí na jednu jízdu jedním vlakem.';
   }
-  const outstanding = mode === 'restricted' && tickets.outstandingFare();
-  if (pass || (mode === 'restricted' && !outstanding)) {
+  if (mode === 'restricted') {
     const saved = KINDS.filter(k => tickets.count(k)).map(k => KIND_NAME[k] + ' × ' + tickets.count(k));
     out.note = saved.length ? 'Uložené jízdenky · ' + saved.join(' · ') : '';
-    if (pass) {
-      out.status = riding ? 'Jízda bez jízdenky platí až do vystoupení.'
-        : 'Premium · Nastup bez jízdenky i do 1. třídy.';
-      out.tone = 'good';
-    } else if (!riding) {
-      out.status = 'Bez Premium můžeš jet vlakem jen v kampani.';
-    }
+    if (!riding) out.status = 'Mimo vlakové mise potřebuješ k nákupu i jízdě vlakem Premium.';
     return out;
   }
   if (mode === 'free') {
@@ -109,7 +103,6 @@ export function ticketScreen({ tickets, trains, express = null, x = 0, z = 0, mo
     return out;
   }
   for (const kind of [lead, ...KINDS.filter((k) => k !== lead)]) {
-    if (outstanding && kind !== outstanding) continue;
     const price = fare(kind), count = tickets.count(kind);
     const why = count >= MAX_HELD ? 'Víc se jich do mobilu nevejde' : money < price ? 'Chybí ti ' + kc(price - money) : '';
     out.offers.push({ kind, name: KIND_NAME[kind], line: LINE[kind], price, count, can: !why, why });
@@ -178,7 +171,6 @@ export function ticketApp(host) {
     actionOrder = next;
     shortcuts.clear();
     actions.replaceChildren();
-    if (items[0]?.destination) actions.append(el('h3', 'atc-pn-h3', 'Cesta bez čekání'));
     for (const { id, name, key } of items) {
       const btn = el('button', id === 'offer' ? 'atc-btn ghost' : 'atc-btn', name + ' (' + key + ')');
       btn.type = 'button';

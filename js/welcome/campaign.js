@@ -1,9 +1,6 @@
-import { confirmPanel } from '../panel.js';
 import { STATION_HOST } from './station-meet.js';
-import { PAVEMENT } from './kuba/route.js';
 import { progress } from './story/chapters.js';
 import { trainPending } from './organizer-bet.js';
-import { tilesReady } from '../startplace.js';
 
 // Older welcomes treated a missed call as the end of the ride and walking
 // away from the organizer as the end of the race. Both are still playable.
@@ -35,23 +32,21 @@ function stageOf(state, trip) {
   if (phase === 'station') return 'race';
   if (phase === 'kuba') return kuba.picked ? 'drive' : 'pickup';
   if (trip?.ringing) return 'ringing';
-  return kuba.outcome ? 'missed' : 'offer';
+  return kuba.outcome && !trip?.expected ? 'missed' : 'offer';
 }
 
-async function replay(ctx) {
-  const confirmed = await confirmPanel({
-    title: 'Znovu s Kubou',
-    text: 'Přesunout se k Paláci a vyzvednout Kubu? U Paláce na tebe čeká modrý Volkswagen Golf IV. Za odvoz už podruhé nedostaneš zaplaceno.',
-    yes: 'Přesunout se k Paláci',
-  });
-  if (!confirmed || ctx.phase !== 'life' || !ctx.active) return;
-  if (!await ctx.jumpToPalac()) return;
+// Called only by the interaction at the Palác, never by the phone.
+export function replayKuba(ctx) {
+  if (!ctx.active) return false;
+  if (ctx.phase === 'explore') return ctx.startPickup();
+  if (ctx.phase !== 'life') return false;
   ctx.state.kuba = { paid: true };
   // Keep the previous finish if the player leaves this replay early.
   ctx.state.next.completed = true;
   delete ctx.state.next.passed;
   ctx.setPhase('kuba');
   ctx.save();
+  return true;
 }
 
 export function campaignCard(ctx, trip) {
@@ -66,13 +61,10 @@ export function campaignCard(ctx, trip) {
   }
   function action() {
     if (stage === 'race') return organizer();
+    if (ctx.phase !== 'kuba') return ctx.navigateToKuba();
     ctx.phone.close();
-    if (stage === 'done') return replay(ctx);
-    if (ctx.phase === 'kuba') {
-      trip?.route();
-      return ctx.hint(kuba.picked && !reboard ? 'Trasa k nádraží' : 'Trasa ke Kubovi');
-    }
-    if (!trip?.begin()) ctx.hint('Zavolej Kubovi na ulici nebo za volantem');
+    trip?.route();
+    return ctx.hint(kuba.picked && !reboard ? 'Trasa k nádraží' : 'Trasa ke Kubovi');
   }
   return {
     stage, action, organizer, reboard, waitingInCar:!!trip?.waitingInCar, replaying,
@@ -86,42 +78,4 @@ export function campaignCard(ctx, trip) {
       }
     } : undefined,
   };
-}
-
-// A replay starts just up the street from Kuba. Prepare the pavement before
-// moving the player and leave owned vehicles at their original location.
-export async function jumpToPalac(ctx, { canMove, exitCar, loan }) {
-  const { world, player, game } = ctx;
-  const ready = () => ctx.active && ctx.phase === 'life' && canMove() &&
-    !player.bike && !game.heli && !game.jet && !ctx.trains?.riding &&
-    (!player.inCar || player.inCar === game.car);
-  if (!ready()) {
-    ctx.hint('Pro opakování zastav na ulici nebo si stoupni na chodník');
-    return false;
-  }
-  const x = PAVEMENT.x + 23, z = PAVEMENT.z - 8;
-  world.terrain.ensure(x,z);
-  world.city.ensureTiles(x,z).catch(() => {});
-  if (!world.terrain.ready(x,z)) ctx.hint('Načítám okolí Paláce…');
-  const deadline = performance.now() + 10000;
-  while (!world.terrain.ready(x,z) || !tilesReady(world.city,x,z,52)) {
-    if (!ready()) return false;
-    if (performance.now() > deadline) {
-      ctx.hint('Okolí Paláce se nepodařilo načíst. Zkus to znovu.');
-      return false;
-    }
-    await new Promise(resolve => setTimeout(resolve,100));
-  }
-  if (!ready()) return false;
-  exitCar();
-  player.pos.x = x;
-  player.pos.z = z;
-  player.heading = 1.91;
-  player.y = world.walkY(x,z);
-  player.vy = 0;
-  player.grounded = true;
-  ctx.career.transferred();
-  ctx.camReset();
-  loan.request(player.pos, player.heading);
-  return true;
 }

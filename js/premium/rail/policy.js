@@ -4,19 +4,19 @@ import { travelBlocked } from '../runtime.js';
 
 export const FREE_RAIL_POLICY = 'premium-only';
 
-// Instant journeys also require the travel module's safety checks.
+// Access allows buying tickets. A ride still requires the correct fare.
 export function canTravelByRail() {
   return hasPremium();
 }
 
-// The story train owns its boarding. Optional missions in a free slot retain
-// the normal ticket rules too. A pursuit only blocks the instant journey.
+// The mission controls its own journey and skip prompt.
 export function freeRail(ctx) {
   if (ctx.signal?.aborted || ctx.net || !ctx.profileKey() || !ctx.career.isFreePlay()) return false;
-  if (ctx.storyTrain?.() || ctx.career.replayOf?.() || ctx.welcome?.filming) return false;
+  if (ctx.express?.connection || ctx.storyTrain?.() || ctx.career.replayOf?.() || ctx.welcome?.filming) return false;
   return !(ctx.missionActive?.() ?? travelBlocked(ctx.welcome?.campaign?.()));
 }
 
-export function railMode(ctx) {
-  return boardingMode(ctx.net, ctx.storyTrain?.() || ctx.career.replayOf?.(), ctx.welcome?.campaign?.());
+export function railMode(ctx, train) {
+  if (ctx.signal?.aborted || (ctx.profileKey && !ctx.profileKey())) return 'restricted';
+  return boardingMode(ctx.net || ctx.career?.multiplayerKey?.(), ctx.express?.connection, train);
 }

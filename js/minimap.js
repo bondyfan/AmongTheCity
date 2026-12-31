@@ -38,6 +38,8 @@ import { sliceAhead, blendStart, visibleCount } from './routeahead.js';
 import { strokeRoute, drawTurnArrow } from './maproute.js';
 import { drawRadar } from './race/radar.js';
 import { drawPolice } from './minimap-police.js';
+import { drawDiscFriends } from './social/friend-marks.js';
+import { kubaPin } from './welcome/kuba/map.js';
 import { drawCircuit } from './test-drive/map.js';
 import {
   drawCars, drawMarks, drawPeers, drawWaypoint, drawPlayerArrow, drawRim, toDisc, WP_COLOR,
@@ -233,6 +235,11 @@ export class Minimap {
     drawMarks(g, T, R, this.markers, px, pz, ms, this._arrow);
     drawMarks(g, T, R, this.traders?.marks, px, pz, ms * 1.12, this._arrow);
     if (peers) drawPeers(g, T, R, peers, px, pz, this._arrow, this._pfont, this.waypoint, dpr);
+    const kuba = this.kubaPosition?.();
+    if (kuba) {
+      const point = toDisc(T,kuba.x-px,kuba.z-pz,{name:'Kuba'});
+      drawDiscFriends(g,[point],T,R,this._arrow,this.waypoint,dpr,kubaPin);
+    }
     if (this.waypoint) drawWaypoint(g, T, R, this.waypoint, px, pz, this._arrow);
     const body = opts && Number.isFinite(opts.body) ? opts.body : rot;
     drawPlayerArrow(g, T, this._arrow, rot - body, this._cone);

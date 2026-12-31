@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { START, FINISH } from '../server-city/races/course.js';
+import { PAVEMENT } from '../js/welcome/kuba/route.js';
 import { STATION_DROPOFF as stop, STATION_HOST as host } from '../js/welcome/station-meet.js';
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
@@ -352,9 +353,10 @@ try {
   if (race==='finish' && ['missed','declined'].includes(outcome)) {
     await page.keyboard.press('p');
     await page.locator('.ph-app').filter({hasText:'Zprávy'}).click();
-    await page.getByRole('button',{name:'Zavolat zpět'}).click();
-    await page.getByRole('button',{name:'Přijedu'}).click();
-    await page.waitForFunction(()=>__atc.career.welcome().phase==='kuba' && document.querySelector('.kb-trip'));
+    await page.getByRole('button',{name:'Navigovat ke Kubovi'}).click();
+    assert.deepEqual(await page.evaluate(()=>__atc.worldMap.waypoint),PAVEMENT);
+    assert.equal(await page.evaluate(()=>__atc.career.welcome().phase),'explore');
+    assert.equal(await page.locator('.kb-trip').count(),0);
     await shot('retry');
     assert.equal(await page.evaluate(()=>__atc.wallet.money()),2891);
     console.log('retry',await page.evaluate(()=>__atc.career.welcome().kuba));

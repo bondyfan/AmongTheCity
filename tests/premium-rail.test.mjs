@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { bindPremiumAccount } from '../js/premium/access.js';
 import { FREE_RAIL_POLICY, canTravelByRail } from '../js/premium/rail/policy.js';
-import { connectRail } from '../js/premium/rail/service.js';
+import { boardingMode } from '../js/premium/rail/boarding.js';
+import * as wallet from '../js/wallet.js';
 import { Tickets, CHECK_AFTER, fare } from '../js/tickets.js';
 import { ticketApp, ticketScreen } from '../js/phone-tickets.js';
 import { setPlayRules } from '../js/playrules.js';
@@ -13,9 +14,7 @@ const { Trains } = await import('../js/trains.js');
 const { toWorld, locate, FLOOR } = await import('../js/traindeck.js');
 const { service } = await import('../js/railops/services.js');
 const { install } = await import('../js/premium/rail/install.js');
-const { railDestinations, bindJourney } = await import('../js/premium/travel/journey.js');
 
-const only = 'premium-only';
 const origin = 'Pardubice hlavní nádraží';
 const local = { id: 21, halted: false };
 const express = { id: 22, halted: false, express: 10 };
@@ -38,9 +37,9 @@ async function account(t, premium = false) {
   return set;
 }
 
-function world(t, policy, extra = {}) {
+function world(t, extra = {}) {
   setPlayRules({ mode: 'single', freeroam: true, realistic: true });
-  const charges = [], events = [], selected = [];
+  const charges = [], events = [];
   const tickets = new Tickets({
     pay: (n, label) => { charges.push([n, label]); return true; },
     say: event => events.push(event),
@@ -49,21 +48,19 @@ function world(t, policy, extra = {}) {
   const trains = new Trains({ add() {}, remove() {} }, {
     rails: [{ t: 'rail', _id: 1, p: [[-5000,0],[5000,0]] }],
     pois: [{ t: 'station', n: origin, p: [-900,7] }, { t: 'station', n: 'Kolín', p: [1200,7] }],
-  }, { player, onBoard: train => tickets.board(train), onAlight: () => tickets.alight() });
+  }, { player, canBoard: train => tickets.canBoard(train), onBoard: train => tickets.board(train), onAlight: () => tickets.alight() });
   const ctx = {
     tickets, trains, player, game: { mode: 'play' }, graphicsApi: 'webgpu',
     career: { isFreePlay: () => true }, regionId: () => 'cz', profileKey: () => 'solo',
     isBusy: () => false, signal: new AbortController().signal, hint: assert.fail,
-    phone: { close: () => selected.push('close') },
-    express: { skip: async () => { selected.push('skip'); return true; } },
+    express: {},
     ...extra,
   };
-  const deps = { railDestinations, requestTrip: async d => { selected.push(d); return true; },
-    offerPremium: (...args) => selected.push(args) };
-  const binding = policy ? connectRail(ctx, deps, policy) : install(ctx);
+  tickets.baseRailMode = train => boardingMode(ctx.net, ctx.express.connection, train);
+  const binding = install(ctx);
   t.after(() => binding.dispose?.());
   const screen = () => ticketScreen({ tickets, trains, ...player.pos, money: 500 });
-  return { ctx, tickets, trains, player, charges, events, selected, screen, binding };
+  return { ctx, tickets, trains, player, charges, events, screen, binding };
 }
 
 function platform({ trains }, family = 'rychlik') {
@@ -85,31 +82,33 @@ function platform({ trains }, family = 'rychlik') {
   return { train, frame, door, walk };
 }
 
-test('campaign keeps ordinary fares, relaxed rules and ticket stocks', async t => {
+test('Free cannot use campaign cards, a replay or a missing service to unlock the train', async t => {
   await account(t);
-  const { tickets, screen, charges } = world(t, only, {storyTrain:()=>true});
+  const { ctx, tickets, screen, binding } = world(t);
   assert.equal(FREE_RAIL_POLICY, 'premium-only');
-  assert.deepEqual(screen().offers.map(o => o.kind), ['os', 'r']);
-  assert.ok(tickets.canBoard(express));
-  assert.ok(tickets.buy('os').ok);
-  tickets.board(local);
-  tickets.update(CHECK_AFTER, local);
-  assert.deepEqual(charges, [[fare('os'), 'jízdenka']]);
-  assert.equal(tickets.count('os'), 0);
-  tickets.alight();
-  setPlayRules({ mode:'single', freeroam:true, realistic:false });
   tickets.restore({ os:2, r:1 });
-  tickets.board(express);
-  tickets.update(20, express);
-  assert.equal(tickets.ride.state, 'valid');
+  for (const stage of ['train','drive','pickup','race','ringing','done']) {
+    ctx.welcome = { campaign: () => ({ stage, replaying:true, continuation:{ number:2 } }) };
+    ctx.career.replayOf = () => 'part1';
+    ctx.storyTrain = () => true;
+    ctx.missionActive = () => true;
+    assert.equal(tickets.buy('os').reason, 'restricted');
+    assert.equal(tickets.board(express), false);
+    assert.deepEqual(screen().offers, []);
+    assert.match(screen().status, /vlakové mise/);
+  }
+  tickets.baseRailMode = null;
+  assert.equal(tickets.fareMode(), 'restricted');
+  binding.dispose();
+  assert.equal(tickets.fareMode(), 'restricted');
+  assert.equal(tickets.board(local),false);
+  assert.equal(tickets.buy('r').reason,'restricted');
   assert.deepEqual(tickets.snapshot(), { os:2, r:1 });
-  assert.equal(screen().offers.length, 0);
-  assert.match(screen().status, /zdarma/);
 });
 
-test('premium-only denies only fresh boarding at the door, in physics and through scripts', async t => {
+test('Free is barred at the door, in physics and through scripts', async t => {
   await account(t);
-  const g = world(t, only);
+  const g = world(t);
   const { tickets, trains, screen } = g;
   const { train, door, frame, walk } = platform(g);
   train.express = 1;
@@ -130,10 +129,10 @@ test('premium-only denies only fresh boarding at the door, in physics and throug
   assert.deepEqual(g.charges, []);
   assert.equal(tickets.count('os'), 1);
   g.binding.dispose();
-  assert.ok(trains.board(train));
+  assert.equal(trains.board(train),false);
 });
 
-test('a saved fare never opens the doors outside a campaign', async t => {
+test('a saved ticket or a stamp never opens the doors to Free outside the rail mission', async t => {
   await account(t);
   const g = world(t);
   const { tickets, trains, charges, events } = g;
@@ -152,51 +151,59 @@ test('a saved fare never opens the doors outside a campaign', async t => {
   assert.deepEqual(events, []);
 });
 
-test('the mission, its continuation and the story stay independent of the free-play switch', async t => {
-  await account(t);
-  const { ctx, tickets, screen, trains, charges } = world(t, only);
-  for (const card of [{ stage:'pickup' }, { stage:'drive' }, { replaying:true }, { continuation:{ number:7 } }]) {
-    ctx.welcome = { campaign: () => card };
-    assert.ok(tickets.canBoard(local));
-    assert.deepEqual(screen().actions, []);
+test('Premium pays the regular fare in solo and multiplayer, including relaxed worlds', async t => {
+  const set = await account(t, true);
+  t.after(() => { setPlayRules(null); wallet.reset(); });
+  for (const online of [false, true]) {
+    for (const realistic of [true, false]) {
+      setPlayRules(online ? { mode:'server', world:realistic ? 'realistic' : 'relaxed' } :
+        { mode:'single', freeroam:true, realistic });
+      wallet.setMoney(fare('os') + fare('r'));
+      const tickets = new Tickets();
+      // No optional UI service, as in multiplayer. Ignore stale solo mission data.
+      const connection = online ? { fare: () => 'tickets' } : undefined;
+      tickets.baseRailMode = train => boardingMode(online, connection, train);
+      assert.equal(tickets.board(local), false);
+      assert.ok(tickets.buy('os').ok);
+      assert.equal(wallet.money(),fare('r'));
+      assert.equal(tickets.canBoard(express),false);
+      assert.ok(tickets.buy('r').ok);
+      assert.equal(wallet.money(),0);
+      assert.equal(tickets.buy('os').reason,'money');
+      for (const train of [local,express]) {
+        assert.ok(tickets.board(train));
+        assert.ok(tickets.paidRide(train));
+        assert.equal(tickets.paidRide({...train}),false);
+        tickets.update(CHECK_AFTER,train);
+        tickets.alight();
+      }
+      assert.deepEqual(tickets.snapshot(),{os:0,r:0});
+      await set(false);
+      assert.equal(tickets.canBoard(express),false);
+      assert.equal(tickets.buy('r').reason,'restricted');
+      await set(true);
+    }
   }
-  ctx.welcome = null;
-  ctx.storyTrain = () => true;
-  assert.ok(tickets.canBoard(local));
-  ctx.storyTrain = () => false;
-  ctx.missionActive = () => true;
-  assert.equal(tickets.canBoard(express),false);
-  ctx.storyTrain = () => true;
-  tickets.board(express);
-  ctx.storyTrain = () => false;
-  trains.riding = express;
-  ctx.missionActive = () => false;
-  assert.deepEqual(screen().offers.map(x => x.kind), ['r']);
-  assert.equal(tickets.buy('os').reason, 'restricted');
-  assert.ok(tickets.buy('r').ok);
-  assert.equal(tickets.buy('r').reason, 'restricted');
-  tickets.update(8, express);
-  assert.deepEqual(charges, [[fare('r'), 'jízdenka']]);
-  tickets.alight();
-  trains.riding = null;
-  assert.equal(tickets.canBoard(local), false);
-  ctx.net = {};
-  assert.equal(tickets.fareMode(), 'restricted');
-  assert.deepEqual(screen().actions, []);
 });
 
-test('Premium covers first class, expiry and a safe exit without marking a ticket', async t => {
+test('Premium boards first class with an R ticket and alights safely on expiry', async t => {
   const set = await account(t, true);
-  const g = world(t, only);
+  const g = world(t);
   const { tickets, trains, charges, player, screen } = g;
-  tickets.restore({ os:2, r:0 });
-  const { train, walk } = platform(g);
+  const { train, walk, door } = platform(g);
   train.express = 1;
-  assert.equal(tickets.buy('os').reason, 'free');
-  assert.match(tickets.hintNear(train), /1\. třídě/);
+  Object.assign(player.pos,door(3));
+  assert.deepEqual(screen().offers.map(o => o.kind), ['r','os']);
+  assert.ok(tickets.buy('os').ok);
+  assert.match(tickets.hintNear(train), /169/);
+  assert.equal(trains.board(train),false);
+  walk(.8);
+  assert.equal(trains.riding,null);
+  assert.ok(tickets.buy('r').ok);
   walk(.8);
   assert.equal(trains.riding, train);
-  assert.equal(tickets.ride.pass, true);
+  assert.ok(tickets.paidRide(train));
+  assert.equal(tickets.ride.state,'open');
   const first = train.frames.find(f => f.spec.role === 'first');
   Object.assign(player.pos, toWorld(first, first.spec.seats[0], 0));
   const mesh = { position: { set() {} }, rotation: {} };
@@ -214,7 +221,8 @@ test('Premium covers first class, expiry and a safe exit without marking a ticke
   assert.equal(trains.alight(), false);
   tickets.update(45, train);
   assert.equal(tickets.ride.state, 'valid');
-  assert.match(screen().status, /až do vystoupení/);
+  assert.match(screen().status, /vystupuješ/);
+  assert.equal(tickets.paidRide(train),false);
   assert.equal(screen().offers.length, 0);
   trains._halt(train, null, 2);
   assert.equal(trains.alight(), false);
@@ -224,96 +232,78 @@ test('Premium covers first class, expiry and a safe exit without marking a ticke
   trains._halt(train, station, 15);
   assert.equal(trains.alight(), false);
   trains._doors(train, 0);
-  assert.ok(trains.alight());
+  tickets.update(.1, train, () => trains.alight());
+  assert.equal(trains.riding,null);
   assert.equal(locate(train.frames, player.pos.x, player.pos.z), null);
-  assert.deepEqual(tickets.snapshot(), { os:2, r:0 });
-  assert.deepEqual(charges, []);
-  assert.equal(tickets.validOn, null);
+  assert.deepEqual(tickets.snapshot(), { os:1, r:0 });
+  assert.deepEqual(charges, [[fare('os'),'jízdenka'], [fare('r'),'jízdenka']]);
+  assert.equal(tickets.validOn, train.id);
   assert.equal(trains.board(train), false);
 });
 
-test('a verified pass before inspection protects held tickets, including after logout', async t => {
-  const set = await account(t);
-  const { tickets, charges, ctx } = world(t);
-  tickets.restore({ os:2, r:1 });
-  ctx.storyTrain = () => true;
-  tickets.board(local);
-  ctx.storyTrain = () => false;
-  await set(true);
-  assert.ok(tickets.ride.pass);
-  await set(false);
-  tickets.update(20, local);
-  assert.deepEqual(charges, []);
-  assert.deepEqual(tickets.snapshot(), { os:2, r:1 });
+test('pending status, late verification and a stale account response cannot grant a free fare', async t => {
+  const uid = 'pending-passenger';
+  let release;
+  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => {
+    release = () => resolve(Response.json({ uid, mode:'test', active:true, plan:'monthly',
+      serverTime:Date.now(), expiresAt:Date.now()+60000 }));
+  }));
+  t.after(() => bindPremiumAccount(null,false));
+  const { tickets, ctx, screen, charges } = world(t);
+  const pending = bindPremiumAccount(uid,true);
+  tickets.restore({os:2,r:1});
+  assert.equal(tickets.board(local),false);
+  assert.equal(tickets.buy('os').reason,'restricted');
+  assert.deepEqual(screen().offers,[]);
+  ctx.express.connection = {fare:train => !train || train === express ? 'tickets' : 'restricted'};
+  assert.ok(tickets.board(express));
+  ctx.express.connection = null;
+  assert.equal(tickets.buy('r').reason,'restricted');
+  release();
+  await pending;
+  assert.equal(tickets.ride.state,'open');
+  tickets.update(CHECK_AFTER,express);
+  assert.equal(tickets.ride.state,'valid');
+  assert.deepEqual(tickets.snapshot(),{os:2,r:0});
+  assert.deepEqual(charges,[]);
   tickets.alight();
+  await bindPremiumAccount(null,false);
+  const stale = bindPremiumAccount(uid,true);
+  await bindPremiumAccount(null,false);
+  release();
+  await stale;
   assert.equal(tickets.board(express),false);
-  tickets.update(20, express);
-  assert.deepEqual(tickets.snapshot(), { os:2, r:1 });
+  assert.equal(tickets.buy('r').reason,'restricted');
 });
 
-test('instant choices use travel destinations and journey API and recheck conditions on selection', async t => {
-  const set = await account(t, true);
-  const { ctx, tickets, screen, player } = world(t);
-  const requests = [];
-  const unbind = bindJourney({ request(d) { requests.push(d); return true; }, dispose() {} });
-  t.after(unbind);
-  assert.equal(screen().offers.length, 0);
-  const [prague] = screen().actions;
-  assert.equal(prague.id, 'trip/praha');
-  assert.equal(screen().actions.length, 1);
-  assert.ok(await tickets.rail.choose(prague.id));
-  // Only the selection fields are part of the shared contract. Travel can
-  // also carry landing metadata (e.g. the player's heading).
-  const selection = ({ kind,id,name,x,z,region }) => ({ kind,id,name,x,z,region });
-  const target = railDestinations().find(d => d.id === 'praha');
-  assert.deepEqual(requests.map(selection), [selection(target)]);
-  const { x,z } = target;
-  Object.assign(player.pos, { x,z });
-  assert.equal(screen().actions[0].id, 'trip/pardubice');
-  assert.equal(await tickets.rail.choose(prague.id), false);
-  Object.assign(player.pos, { x:2000, z:3000 });
-  assert.equal(screen().actions.length, 2);
-  ctx.isBusy = () => true;
-  assert.equal(await tickets.rail.choose(prague.id), false);
-  ctx.isBusy = () => false;
-  ctx.missionActive = () => true;
-  assert.deepEqual(screen().actions, []);
-  ctx.missionActive = () => false;
-  player.inCar = {};
-  assert.equal(await tickets.rail.choose(prague.id), false);
-  player.inCar = null;
-  await set(false);
-  assert.equal(await tickets.rail.choose(prague.id), false);
-  assert.equal(requests.length, 1);
-  assert.equal(screen().offers.length, 0);
+test('restoring unused fares cannot leave a passenger riding without a boarding record', async t => {
+  await account(t,true);
+  const { tickets } = world(t);
+  const train = {id:24, halted:false};
+  tickets.restore({os:1});
+  assert.ok(tickets.board(train));
+  tickets.restore({os:1});
+  assert.equal(tickets.paidRide(train),false);
+  tickets.update(2, train, assert.fail);
+  Object.assign(train,{halted:true,station:{},closed:1});
+  tickets.update(1, train, assert.fail);
+  train.closed = 0;
+  let alighted = false;
+  tickets.update(1, train, () => alighted = true);
+  assert.ok(alighted);
+  assert.equal(tickets.count('os'),1);
 });
 
-test('Free sees no automatic offer, can skip one physical leg and cannot use stale buttons', async t => {
-  await account(t);
-  const { tickets, screen, selected, trains, ctx } = world(t, 'tickets');
-  const [offer] = screen().actions;
-  assert.deepEqual(selected, []);
-  assert.equal(await tickets.rail.choose('trip/praha'), false);
-  assert.equal(await tickets.rail.choose(offer.id, 'button'), false);
-  assert.deepEqual(selected.pop(), ['rail', { source:'rail/instant', anchor:'button' }]);
-  ctx.storyTrain = () => true;
-  tickets.board(local);
-  ctx.storyTrain = () => false;
-  trains.riding = local;
-  const [skip] = screen().actions;
-  assert.equal(skip.id, 'skip/21');
-  assert.equal(await tickets.rail.choose(offer.id), false);
-  const started = tickets.rail.choose(skip.id);
-  assert.equal(await tickets.rail.choose(skip.id), false);
-  assert.ok(await started);
-  assert.deepEqual(selected, ['close','skip']);
-  ctx.express.skipping = true;
-  assert.equal(await tickets.rail.choose(skip.id), false);
-  ctx.express.skipping = false;
-  trains.riding = express;
-  assert.equal(await tickets.rail.choose(skip.id), false);
-  ctx.profileKey = () => null;
-  assert.deepEqual(screen().actions, []);
+test('a late rejection at the threshold cancels both scripted and walking entry', async t => {
+  await account(t,true);
+  const g = world(t);
+  const { train, walk } = platform(g);
+  g.tickets.restore({r:1});
+  g.trains.opts.onBoard = () => false;
+  assert.equal(g.trains.board(train),false);
+  walk(.8);
+  assert.equal(g.trains.riding,null);
+  assert.equal(g.tickets.count('r'),1);
 });
 
 test('first class directions follow the pushed train and the actual markings', async t => {
@@ -321,15 +311,16 @@ test('first class directions follow the pushed train and the actual markings', a
   const g = world(t);
   const { train } = platform(g, 'regiojet');
   g.trains.riding = train;
-  g.tickets.board(train);
+  assert.ok(g.tickets.buy('r').ok);
+  assert.ok(g.tickets.board(train));
   assert.match(g.screen().lines.at(-1), /Relax · vozy 3, 4, 5 od čela/);
   train.flip = 1;
   assert.match(g.screen().lines.at(-1), /Relax · vozy 1, 2, 3 od čela/);
 });
 
-test('open phone refresh removes stale purchase controls and keeps shortcuts distinct from trips', async t => {
-  const set = await account(t);
-  const { ctx, tickets, selected, charges } = world(t, 'tickets');
+test('an open phone rechecks every purchase even before its next refresh', async t => {
+  const set = await account(t,true);
+  const { ctx, tickets, charges } = world(t);
   const previous = globalThis.document;
   t.after(() => { if (previous) globalThis.document = previous; else delete globalThis.document; });
   class Element extends EventTarget {
@@ -343,32 +334,25 @@ test('open phone refresh removes stale purchase controls and keeps shortcuts dis
   }
   globalThis.document = { createElement: () => new Element() };
   const app = ticketApp({ ...ctx, money: () => 500 });
-  ctx.storyTrain = () => true;
   const body = new Element();
   app.build(body);
   app.refresh();
-  const [, , list, actions] = body.children;
+  const [, , list] = body.children;
   assert.equal(list.children.length, 2);
   assert.ok(app.key(1));
   assert.equal(tickets.count('os'), 1);
-  const before = tickets.snapshot();
-  ctx.storyTrain = () => false;
-  await set(true);
-  assert.equal(app.key(2), true); // the old button was still visible
-  assert.deepEqual(tickets.snapshot(), before);
+  const stale = list.children[1].children.at(-1).children.at(-1);
+  await set(false);
+  app.key(2);
+  stale.click();
   app.refresh();
   assert.equal(list.children.length, 0);
   assert.equal(app.key(1), false);
-  const destination = actions.children.at(-1);
+  assert.deepEqual(tickets.snapshot(), {os:1,r:0});
+  assert.deepEqual(charges,[[fare('os'),'jízdenka']]);
+  await set(true);
   app.refresh();
-  assert.equal(actions.children.at(-1), destination);
-  assert.ok(app.key(3));
-  assert.equal(selected[0].id, 'praha');
-  await set(false);
-  destination.click();
-  app.refresh();
-  assert.equal(list.children.length, 0);
-  destination.click();
-  assert.equal(selected.length, 1);
-  assert.equal(charges.length, 1);
+  assert.equal(list.children.length,2);
+  assert.ok(app.key(2));
+  assert.equal(tickets.count('r'),1);
 });

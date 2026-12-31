@@ -1,5 +1,5 @@
-// Exit from a saved Přelouč platform. Follow only live navigation markers
-// with walking inputs, including the handoff from the platform to the cars.
+// Exit from a saved Přelouč platform. Follow the station footway to the
+// phone waypoint and meet the waiting passenger before starting the drive.
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
@@ -54,21 +54,26 @@ try {
   console.log('WebGPU active');
   await press('p');
   await button('Kampaně').click();
-  await button('Pokračovat u aut v Přelouči').click();
-
-  await wait(()=>document.querySelector('.kb-pin:not([hidden])'));
-  await page.evaluate(()=>{
+  await button('Navigovat k autům v Přelouči').click();
+  assert.equal(await page.locator('.kb-objective').count(),0);
+  await page.evaluate(async()=>{
+    const {towardsCars}=await import('/js/welcome/story/m2/forecourt.js');
+    const {start}=await import('/js/welcome/story/m2/drive/site.js');
+    const {x,z}=__atc.worldMap.waypoint;
+    if (x!==start.x || z!==start.z) throw Error('Wrong destination');
     window.visited=[];
     window.marker=()=>{
-      const m=__atc.career.debug.marks.at(-1);
-      const pin=document.querySelector('.kb-pin:not([hidden])');
-      if (m?.kind==='story' && pin?.textContent.includes(m.label)) return m;
+      const m=towardsCars(__atc.player.pos);
+      if (m!==start) return m;
+      return __atc.scene.getObjectByName('Kuba')?.position;
     };
     const {player}=__atc;
     const update=player.update;
     player.update=function(dt,options){
       const at=marker();
-      if (!at || !document.querySelector('.kb-pin:not([hidden])')) return update.call(this,dt,options);
+      if (!at || document.querySelector('.kb-objective') ||
+        [...document.querySelectorAll('.wn-strip button')].some(b=>b.offsetWidth && b.textContent==='Začít'))
+        return update.call(this,dt,options);
       if (visited.at(-1)!==at.label) visited.push(at.label);
       const dx=at.x-this.pos.x, dz=at.z-this.pos.z;
       const d=Math.hypot(dx,dz);
@@ -77,8 +82,10 @@ try {
     };
   });
   await report('Platform');
-  await wait(()=>!document.querySelector('.kb-objective') ||
-    document.querySelector('.kb-objective').textContent.includes('Mazd'),65000);
+  await button('Začít').waitFor({timeout:65000});
+  assert.equal(await page.locator('.kb-objective').count(),0);
+  await button('Začít').click();
+  await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('Mazd'),65000);
   await report('Forecourt');
   assert.match(await page.locator('.kb-objective').innerText({timeout:1500}),/Mazd/);
   const end=await page.evaluate(()=>[visited,__atc.wallet.money(),__atc.tickets.count('r')]);

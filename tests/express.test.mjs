@@ -6,6 +6,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import fs from 'node:fs';
+import { Tickets, fare } from '../js/tickets.js';
+import { bindPremiumAccount } from '../js/premium/access.js';
+import { install as installRail } from '../js/premium/rail/install.js';
 
 register(new URL('./three-alias.mjs', import.meta.url));
 const { Trains, chainRailWays } = await import('../js/trains.js');
@@ -72,21 +75,75 @@ test('the express runs in to Pardubice, stands, runs west, passes the halt and c
   assert.equal(seen[seen.length - 1], 'Přelouč');
 });
 
-test('a rider skips to the next station: the train is moved there and stands', async () => {
+test('only a paid passenger in a moving train can accelerate to its next stop', async test => {
   const city = line();
-  const tr = new Trains(scene, city);
+  const payments = [];
+  const tickets = new Tickets({ pay: price => { payments.push(price); return true; } });
+  const tr = new Trains(scene, city, { onBoard: t => tickets.board(t), onAlight: () => tickets.alight() });
   tr.update(0.01, null);
-  const ex = new Express(tr, city);
+  const ex = new Express(tr, city, null, tickets);
+  test.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, '/account/premium/status');
+    return Response.json({ uid:'rider', mode:'test', active:true, plan:'monthly',
+      serverTime:Date.now(), expiresAt:Date.now()+60000 });
+  });
+  const enable = () => bindPremiumAccount('rider',true);
+  const disable = () => bindPremiumAccount(null,false);
+  test.after(disable);
+  let closed = 0;
+  const binding = installRail({ trains:tr, tickets, express:ex, phone:{close:()=>closed++},
+    career:{isFreePlay:()=>true}, profileKey:()=>'solo', isBusy:()=>false, hint:assert.fail });
+  test.after(binding.dispose);
+  const rail = tickets.rail;
+  assert.deepEqual(rail.actions(),[]);
+  assert.equal(await rail.choose('offer'),false);
+  await enable();
+  assert.deepEqual(rail.actions(),[]);
+  assert.equal(await rail.choose('trip/praha'),false);
   const o = ex._origin();
   ex._spawn(o.R, o.st, 20, 0, { x: 5000, z: 5000 });
   const t = ex.train;
   runIn(tr, t);
   const rider = { pos: { x: t.x, z: t.z }, y: 0 };
+  assert.ok(tickets.buy('r').ok);
+  assert.equal(await ex.skip(null),false);
   assert.ok(tr.board(t, rider));
+  assert.equal(await ex.skip(null),false);
+  assert.deepEqual(rail.actions(),[]);
   for (let i = 0; i < 15 * 30 && t.halted; i++) tr.update(1 / 15, rider.pos);
   assert.ok(!t.halted, 'left Pardubice');
-  const ok = await ex.skip(null);
-  assert.ok(ok, 'arrived');
+  assert.equal(await ex.skip(null),false, 'still stationary');
+  tr.update(1/15,rider.pos);
+  tickets.update(1/15,t);
+  const id = 'skip/' + t.id;
+  assert.deepEqual(rail.actions().map(a=>a.id),[id]);
+  const start = t.s;
+  const pos = { ...rider.pos };
+  rider.pos.z += 5;
+  assert.equal(await ex.skip(null),false,'outside the coach');
+  assert.equal(await rail.choose(id),false);
+  Object.assign(rider.pos,pos);
+  assert.equal(await ex.skip(on => { if (on) rider.pos.z += 5; }),false,'left during fade');
+  Object.assign(rider.pos,pos);
+  tickets.held.r = 0;
+  assert.equal(await ex.skip(null),false,'missing fare');
+  assert.deepEqual(rail.actions(),[]);
+  tickets.held.r = 1;
+  assert.equal(await ex.skip(on => on && disable()),false,'expired during fade');
+  assert.equal(await rail.choose(id),false);
+  assert.equal(t.s,start);
+  assert.equal(closed,0);
+  await enable();
+  ex.fade = null;
+  const trip = rail.choose(id);
+  assert.equal(await rail.choose(id),false);
+  assert.equal(await ex.skip(null),false);
+  assert.ok(await trip, 'arrived');
+  tickets.update(1/15,t);
+  assert.deepEqual(payments,[fare('r')]);
+  assert.equal(tickets.count('r'),0);
+  assert.equal(closed,1);
+  assert.equal(await rail.choose(id),false);
   assert.ok(t.halted && t.stopName === 'Přelouč', 'standing at ' + t.stopName);
   // (the rider stands in the first coach, which on a pushed set is at the far end)
   assert.ok(Math.abs(rider.pos.x - -6000) < 160, 'the rider came along: ' + rider.pos.x);

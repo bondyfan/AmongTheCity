@@ -17,8 +17,8 @@ function fixture(saved) {
   restoreKuba(state);
   const calls=[],saves=[],legs={};
   const host={
-    phone:{close(){}},wallet:{earn:assert.fail},worldMap:{setWaypoint(){}},game:{},
-    player:{pos:{...trip.start}},hint(s){calls.push(s);},
+    phone:{close(){}},wallet:{earn:assert.fail},worldMap:{setWaypoint(x,z){this.waypoint={x,z};}},game:{},
+    player:{pos:{...trip.start}},hint(){},
     speakClip(path,cues,options){
       assert.equal(cues[0].length,3);
       assert.ok(options.transient);
@@ -35,7 +35,7 @@ function fixture(saved) {
     };
   }
   const story={'./m2/index.js':async()=>({
-    ...trip, mount:(ctx,api)=>trip.mount(ctx,api,{train:leg('train'),drive:leg('drive')}),
+    ...trip, stage:null, mount:(ctx,api)=>trip.mount(ctx,api,{train:leg('train'),drive:leg('drive')}),
   })};
   const game=createWelcome(host,{
     state,modules:{story},ready:()=>true,active:()=>true,
@@ -46,7 +46,16 @@ function fixture(saved) {
   });
   const frame=()=>game.update(.016);
   frame();
-  return {game,state,legs,calls,saves,player:host.player,frame,card:()=>game.campaign()};
+  async function meet() {
+    host.player.pos={...host.worldMap.waypoint};
+    frame();
+    await Promise.resolve();
+    frame();
+    assert.ok(game.use());
+    await Promise.resolve();
+    frame();
+  }
+  return {game,state,legs,calls,saves,player:host.player,host,meet,frame,card:()=>game.campaign()};
 }
 
 test('train is a separate choice, the car handoff waits for the platform exit on foot',async()=>{
@@ -57,8 +66,11 @@ test('train is a separate choice, the car handoff waits for the platform exit on
   assert.equal(acceptBet({},{welcome:f.state},{}),false);
   assert.equal(acceptBet({},{welcome:f.state},{live:{role:'guest'}}),true);
   assert.ok(await f.card().action());
-  assert.equal(boardingMode(false,false,f.card(),false),'tickets');
+  // The phone card alone cannot unlock public trains.
+  assert.equal(boardingMode(false,false,f.card(),false),'restricted');
   f.frame();
+  assert.deepEqual(f.calls,[]);
+  await f.meet();
   assert.deepEqual(f.calls,['train','dubina/m2/sit']);
   assert.equal(f.game.use(),true);
   f.legs.train.complete();
@@ -86,7 +98,7 @@ test('train is a separate choice, the car handoff waits for the platform exit on
 test('a cancelled or failed return resumes at the cars after a save round trip',async()=>{
   const f=fixture();
   await f.card().action();
-  f.frame();
+  await f.meet();
   f.legs.train.complete();
   f.frame();
   f.card().continuation.cancel();
@@ -94,9 +106,9 @@ test('a cancelled or failed return resumes at the cars after a save round trip',
   f.game.dispose();
   const g=fixture(f.saves.at(-1));
   assert.ok(await g.card().action());
-  assert.equal(g.game.marker.x,lot.x);
-  g.player.pos=lot;
-  g.frame();
+  assert.deepEqual(g.host.worldMap.waypoint,{x:lot.x,z:lot.z});
+  assert.equal(g.game.marker,null);
+  await g.meet();
   assert.equal(g.legs.train,undefined);
   g.legs.drive.fail('Odpojeno');
   g.frame();
@@ -108,7 +120,7 @@ test('a cancelled or failed return resumes at the cars after a save round trip',
 test('a save on the platform restarts with a walk around the station wall, without a new fare',async()=>{
   const f=fixture(welcomeState({phase:'station',kuba:{outcome:'delivered'},next:{transfer:'drive'}}));
   f.player.pos={x:-12994.85,z:-861.06};
-  await f.card().action();
+  await f.host.startTrain();
   for (const label of ['Po nástupišti','Konec budovy','Za roh','K východu','Před nádraží']) {
     f.frame();
     assert.equal(f.game.marker.label,label);
@@ -130,7 +142,7 @@ test('existing station and champion saves choose the trip freely without losing 
     assert.equal(f.card().stage,stage);
     assert.equal(f.card().trainDone,false);
     await f.card().train();
-    f.frame();
+    await f.meet();
     f.legs.train.complete();
     f.frame();
     assert.equal(f.saves.at(-1).next.trainReturn,true);
@@ -138,8 +150,7 @@ test('existing station and champion saves choose the trip freely without losing 
     assert.equal(f.card().stage,stage);
     assert.equal(organizerMission(f.state),!winner);
     await f.card().train();
-    f.player.pos=lot;
-    f.frame();
+    await f.meet();
     f.legs.drive.complete();
     f.frame();
     assert.equal(f.saves.at(-1).next.trainReturn,undefined);

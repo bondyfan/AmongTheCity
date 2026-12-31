@@ -128,6 +128,7 @@ async function stage(family) {
     Object.assign(player.pos,p);
     player.y=f.y;
     player.vy=0;
+    if (!tickets.buy(t.express ? 'r' : 'os').ok) throw Error('Ticket purchase failed for '+family);
     window.railTest={deck,clock,t,i,f,u,side};
     return {family,i,u,side,mode:tickets.fareMode(),allowed:trains._mayBoard(t)};
   },family);

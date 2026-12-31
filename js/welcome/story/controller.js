@@ -4,9 +4,19 @@ import { missionStart, returnToStart } from '../mission-return.js';
 import { missionCredit, missionPassed } from '../../mission-passed.js';
 import { clearFailure, missionFailed } from '../../mission-failed.js';
 import { chapter, memories, progress } from './chapters.js';
+import { replayKuba } from '../campaign.js';
+import { nextStory, storyStart } from './starts.js';
+import { meeting } from './waiting.js';
 
-// Do not fetch a scene, spawn its cast or start a clock on race completion.
-const files = import.meta.env?.MODE ? import.meta.glob(['./m*/index.js','./m7/return.js']) : {};
+// Keep M2 and its imports with the running game. A deployment during M1
+// can retire the old chunk before the player reaches Kuba. Loading code
+// doesn't mount the encounter or start its clock.
+const files = import.meta.env?.MODE ? import.meta.glob(['./m*/index.js','!./m2/index.js','./m7/return.js']) : {};
+if (import.meta.env?.MODE) {
+  const path = './m2/index.js';
+  const trip = import.meta.glob('./m2/index.js', { eager:true })[path];
+  files[path] = async () => trip;
+}
 const title = n => chapter(n)[1];
 
 function objective(n) {
@@ -36,15 +46,75 @@ export function createStory(ctx, loaders = files) {
   const nav = directions(ctx);
   const retiring = new Map();
   let current = null, disposed = false;
+  let chosen, pending, paused, pickup;
   const loader = n => loaders[n === 'garage' ? './m7/return.js' : './m' + n + '/index.js'];
   function unlocked(n) {
     if (disposed) return false;
+    if (n === 1) return ctx.phase === 'explore' || ctx.phase === 'life';
     if (n === 2) return (ctx.phase === 'station' || ctx.phase === 'life') && ctx.state.kuba.outcome === 'delivered';
     if (ctx.phase !== 'life') return false;
     const { through } = progress(ctx.state);
+    if (n === '7A' || n === '7B') return through >= 7 && (n === '7A' || memories(ctx.state).completed >= 1);
     if (n === 'garage') return through >= 7 && memories(ctx.state).completed === 2;
     if (n === 8 && memories(ctx.state).required) return false;
     return Number.isInteger(n) && n >= 4 && n <= Math.min(9, through + 1);
+  }
+
+  function clearMeeting() {
+    const old = pending;
+    pending = null;
+    old?.dispose();
+  }
+
+  function prepare(n) {
+    if (current || !unlocked(n)) return false;
+    if (pending?.n !== n) clearMeeting();
+    else pending.show();
+    chosen = n === nextStory(ctx) ? null : n;
+    paused = null;
+    return true;
+  }
+
+  function approach(dt) {
+    if (pickup && ctx.phase !== 'kuba') { pickup.dispose(); pickup = null; }
+    if (chosen && !unlocked(chosen)) chosen = null;
+    const n = chosen ?? nextStory(ctx);
+    const pos = ctx.player?.pos;
+    if (!pos || !n || !unlocked(n)) return clearMeeting();
+    if (paused) {
+      if (distance(pos,paused) < 70) return;
+      paused = null;
+    }
+    const start = storyStart(ctx,n);
+    if (pending && (pending.n !== n || distance(pending.start,start) > 1 || distance(pos,start) > 145))
+      clearMeeting();
+    if (!pending && ctx.active && distance(pos,start) < 105) {
+      const load = n === 1 ? () => import('../kuba/passenger.js') :
+        loader(n === '7A' || n === '7B' ? 'garage' : n);
+      if (load) pending = meeting(ctx,n,start,load);
+    }
+    pending?.update(dt);
+  }
+
+  function beginHere() {
+    const offer = pending?.offer();
+    if (!offer?.ready || !unlocked(offer.n)) return false;
+    const { n, at } = offer;
+    if (n === 1 || n === '7A' || n === '7B') {
+      if (n === 1) {
+        nav.clear();
+        if (!replayKuba(ctx)) {
+          clearMeeting();
+          chosen = null;
+          return true;
+        }
+        pickup = pending.take()?.takeKuba?.();
+      } else if (!ctx.past?.start(n === '7A' ? 1 : 2)) return true;
+      clearMeeting();
+      chosen = null;
+      nav.clear();
+    } else select(n,false,at);
+    return true;
   }
 
   // Only manual cancellation while moving needs a delayed exit.
@@ -63,7 +133,7 @@ export function createStory(ctx, loaders = files) {
     if (!run) return;
     current = null;
     for (const cleanup of [() => run.police?.dispose(), () => run.line?.stop(),
-      () => run.display(''), () => nav.clear(), () => run.scene?.dispose?.()]) {
+      () => run.display(''), () => nav.clear(), () => run.scene?.dispose?.(), () => run.waiting?.dispose?.()]) {
       try { cleanup(); }
       catch (err) { console.warn('[welcome] dispose', run.n, err); }
     }
@@ -75,9 +145,11 @@ export function createStory(ctx, loaders = files) {
     if (current !== run || !run.result || run.police?.check()) return;
     const { n, result } = run;
     let amount = 0;
+    run.passed = !result.failure;
     release();
     const next = ctx.state.next;
     if (result.failure) {
+      paused = run.origin ?? { ...ctx.player.pos };
       // The train writes a mid-mission save. Undo only this attempt's
       // transfer, preserving a previously resumed leg or completed replay.
       if (run.transfer) {
@@ -87,7 +159,7 @@ export function createStory(ctx, loaders = files) {
         }
       }
       if (returnToStart(ctx,run.origin) && !ctx.save()) ctx.hint('Návrat se nepodařilo uložit.');
-      return missionFailed(n, result.failure);
+      return missionFailed(n, result.failure, { ctx, retry:() => select(n, true) });
     }
     const replay = n === 2 ? next.transfer === 'done' :
       n === 'garage' ? !!next.returned : progress(ctx.state).through >= n;
@@ -100,7 +172,7 @@ export function createStory(ctx, loaders = files) {
       if (n === 7) next.interlude = true;
       if (result.ending === 'betray') amount = missionCredit(ctx.wallet,250000,'Poslední sázka');
     }
-    const saved = ctx.save();
+    const saved = ctx.save({passed:true});
     const detail = !saved ? 'Postup se nepodařilo uložit.' :
       replay ? 'Opakování dokončeno. Původní výsledek zůstává.' :
       n === 2 ? 'Oslov pořadatele u aut, až budeš chtít závodit.' :
@@ -114,7 +186,9 @@ export function createStory(ctx, loaders = files) {
   function controls(run) {
     const live = () => current === run && !run.result;
     return {
-      deferCar(car, remove) {
+      waiting:run.waiting,
+      deferCar(car, remove, handOver) {
+        if (run.passed) return handOver(ctx, run.n, car);
         if (disposed || !run.cancelled) return false;
         const exiting = ctx.player.exiting?.veh === car;
         if (!exiting && ctx.game.car !== car && ctx.player.inCar !== car) return false;
@@ -170,11 +244,14 @@ export function createStory(ctx, loaders = files) {
     };
   }
 
-  async function select(n) {
+  async function select(n,retry = false,at = null) {
     if (current || !unlocked(n) || !loader(n)) return false;
     ctx.phone.close();
     clearFailure();
-    const run = current = { n, display:objective(n), marker:null };
+    const waiting = pending?.n === n ? pending.take() : null;
+    clearMeeting();
+    chosen = paused = null;
+    const run = current = { n, display:objective(n), marker:null, waiting, here:!!at };
     if (n === 2) {
       run.police = watchPolice(ctx.wanted, () => {
         // A star on the completion frame takes precedence over a payout.
@@ -183,27 +260,32 @@ export function createStory(ctx, loaders = files) {
       });
       if (run.police.check()) return false;
     }
-    // The approach can fail before the mission loads. Until the scene
-    // actually starts, use the place where the player chose the mission.
+    // A refused start must not save or move the player.
     run.origin = missionStart(ctx);
     run.api = controls(run);
     run.api.hint('Načítám · ' + title(n));
+    let module;
     try {
-      const module = await loader(n)();
+      module = await loader(n)();
       if (current !== run || run.police?.check()) return false;
       const start = module.entry?.(ctx) ?? module.start;
       if (!Number.isFinite(start?.x) || !Number.isFinite(start?.z) || typeof module.mount !== 'function')
         throw new Error('Neplatný začátek mise ' + n);
-      run.start = start;
+      // The speaker or a free bay can be well away from the nominal pin.
+      run.start = at ?? (retry && run.origin ? run.origin : start);
       run.module = module;
+      if (at || retry) return true;
       run.api.target(start, start.label);
       run.api.hint('Zastav na místě · ' + start.label);
       return true;
     } catch (err) {
-      if (current === run) {
-        console.warn('[welcome] import', n, err);
-        run.api.fail('Misi se nepodařilo načíst.');
-        settle(run);
+      if (current === run && !run.police?.check()) {
+        console.warn(module ? '[welcome] entry' : '[welcome] import', n, err);
+        // No scene started. Don't eject the player or overwrite a resumed save.
+        paused = { ...ctx.player.pos };
+        release();
+        ctx.hint(module ? 'Začátek mise se nepodařilo připravit.' :
+          'Misi se nepodařilo načíst. Zkontroluj připojení a obnov hru.');
       }
       return false;
     }
@@ -230,6 +312,8 @@ export function createStory(ctx, loaders = files) {
         run.api.hint('');
         run.scene = run.module.mount(ctx, run.api);
         if (!run.scene) run.api.fail('Misi se nepodařilo spustit.');
+        // The same press talks to Kuba or Tereza, or knocks on the door.
+        else if (run.here && !run.result && [5,7,'garage'].includes(run.n)) run.scene.use?.();
       }
       if (!run.result) used = run.scene?.[method]?.(dt) === true;
     } catch (err) {
@@ -240,6 +324,18 @@ export function createStory(ctx, loaders = files) {
     return used;
   }
 
+  // The phone can choose which encounter waits in the world. Only an
+  // interaction there enters select(), even when we're already at the pin.
+  function navigate(n) {
+    if (current || !unlocked(n) || !ctx.worldMap?.setWaypoint) return false;
+    const start = storyStart(ctx, n);
+    if (!Number.isFinite(start?.x) || !Number.isFinite(start?.z) || !prepare(n)) return false;
+    ctx.phone.close();
+    nav.point(start, true);
+    ctx.hint('Navigace · ' + start.label + ' · Na místě zvol Začít.');
+    return true;
+  }
+
   function pastCard() {
     const allowed = () => !disposed && !current && ctx.phase === 'life' && progress(ctx.state).through >= 7;
     if (!allowed()) return null;
@@ -247,10 +343,9 @@ export function createStory(ctx, loaders = files) {
     const known = () => ctx.past?.known() ?? 0;
     return {
       ...past, known,
-      play(part) {
+      navigate(part) {
         if (!allowed() || ![1,2].includes(part) || part > memories(ctx.state).completed + 1) return false;
-        ctx.phone.close();
-        return ctx.past?.start(part) ?? false;
+        return navigate(part === 1 ? '7A' : '7B');
       },
       skip() {
         if (!allowed()) return false;
@@ -269,13 +364,13 @@ export function createStory(ctx, loaders = files) {
   }
 
   function card() {
-    if (disposed || (ctx.phase !== 'life' && ctx.phase !== 'station')) return null;
+    if (disposed || (ctx.phase !== 'life' && ctx.phase !== 'station' && ctx.phase !== 'explore')) return null;
     const { through, ending } = progress(ctx.state);
     const run = current;
     return {
       through, ending, past:pastCard(), number:run?.n, hint:run?.hint, ready:!!run?.marker,
-      available:n => unlocked(n) && !!loader(n),
-      select,
+      available:n => unlocked(n) && (n === 1 || n === '7A' || n === '7B' || !!loader(n)),
+      navigate, select,
       route() {
         if (!run || current !== run || !run.marker) return;
         ctx.phone.close();
@@ -289,7 +384,7 @@ export function createStory(ctx, loaders = files) {
         if (run.result) return settle(run);
         run.cancelled = true;
         release();
-        ctx.hint('Misi můžeš spustit znovu přes Kampaně.');
+        ctx.hint('Misi můžeš začít znovu na místě. Trasu najdeš v mobilu v Kampaních.');
       },
     };
   }
@@ -297,14 +392,29 @@ export function createStory(ctx, loaders = files) {
   return {
     get active() { return !!current; },
     get marker() { return current?.marker ?? null; },
+    get kubaPosition() { return current?.result ? null : current?.scene?.kubaPosition?.() ?? null; },
     update(dt) {
       if (retiring.size) collectCars();
-      return step('update', dt);
+      if (current) return step('update', dt);
+      approach(dt);
     },
     afterCamera: dt => step('afterCamera', dt),
-    use: () => step('use'),
+    use: () => current ? step('use') : beginHere(),
+    offer: () => pending?.offer(),
+    dismiss: () => pending?.dismiss(),
+    takePickup() { const actor = pickup; pickup = null; return actor; },
+    takePassenger: () => current?.waiting?.takeKuba?.(),
+    prepare,
     select,
     card,
-    dispose() { disposed = true; release(); collectCars(); clearFailure(); },
+    dispose() {
+      disposed = true;
+      clearMeeting();
+      pickup?.dispose();
+      pickup = null;
+      release();
+      collectCars();
+      clearFailure();
+    },
   };
 }

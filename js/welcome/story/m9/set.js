@@ -239,7 +239,9 @@ export function auction(ctx,car) {
       else if (id==='price'&&t>5.3) shot(.62,1.43,-1.12,1.82,1.42,-.26);
       else shot(-1.5-.062*t,1.57,-1.57,-2.45,1.53,-2.55);
     }
-    return {shoot,restore,close(){restore(); k.close();}};
+    const point=new T.Vector3();
+    const kubaPosition=()=>root.parent ? friend.group.getWorldPosition(point) : null;
+    return {shoot,restore,kubaPosition,close(){restore(); k.close();}};
   } catch (e) { k.close(); throw e; }
 }
 

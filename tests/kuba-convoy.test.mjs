@@ -215,7 +215,7 @@ test('Kuba drives all 15 km, waits for a straggler, offers a pass, parks and int
   }
   assert.ok(blink,JSON.stringify({s:road.project(lead),speed:lead.speed,hint:state.hint,calls,events}));
   assert.deepEqual(events,[]);
-  assert.ok(calls.includes('wait'));
+  assert.ok(!calls.includes('wait'),'no scripted warning at kilometre 2.75');
   assert.ok(calls.includes('park'));
   assert.ok(distance(lead,STATION)<7.2);
   move(STATION);
@@ -310,4 +310,168 @@ test('a late callback after cancellation cannot release the key or complete the 
   assert.ok(!m.use());
   assert.deepEqual(events,[]);
   assert.equal(ctx.vehicles.cars.size,0);
+});
+
+function firstDriver(t,options={}) {
+  const run=setup(t,options);
+  const {ctx,car,player,drive,move,tick,state,calls,events}=run;
+  ctx.input={moveX:0,moveZ:0,keys:new Set()};
+  ctx.worldMap={open:false};
+  ctx.exitThroughDoor=c=>{
+    assert.equal(c,car);
+    assert.equal(ctx.game.car,car);
+    assert.equal(car.speed,0);
+    assert.equal(car._lat,0);
+    assert.equal(car.yaw,0);
+    assert.equal(car.ignition,'off');
+    ctx.game.car=null;
+    ctx.parked.push(c);
+    assert.ok(player.beginExit({voluntary:true}));
+    state.exits=(state.exits??0)+1;
+  };
+  ctx.speakClip=(path,cues,{done})=>{
+    assert.equal(path,'dubina/m4/go');
+    assert.deepEqual(cues,[[0,'Ty','Tak tam jdem.']]);
+    calls.push('go');
+    state.reply=done;
+    return {stop(){state.stopped++;}};
+  };
+  function frames(n) {
+    for (let i=0;i<n && !events.length;i++) {
+      if (!state.paused) player.update(.05,{input:ctx.input,camYaw:0,world:ctx.world});
+      tick();
+    }
+  }
+  drive();
+  move({...STATION,h:-1.55});
+  function until(check) {
+    for (let i=0;i<1200 && !events.length && !check();i++) frames(1);
+    assert.ok(check(),state.hint+' '+events);
+  }
+  return {...run,frames,until,leaning:()=>player._cit.parts.body.position.z>.27};
+}
+
+test('first driver steps through the door, rests against the RX-7 and answers Kuba after both park',t=>{
+  const {ctx,car,lead,m,player,frames,until,state,events,calls,leaning}=firstDriver(t,{hold:'introduce'});
+  frames(10);
+  assert.equal(player.inCar,car);
+  frames(10);
+  assert.equal(player.exiting?.veh,car);
+  assert.equal(state.exits,1);
+  frames(90);
+  assert.equal(ctx.game.car,null);
+  assert.equal(player.inCar,null);
+  assert.ok(!player.exiting && !player.doorAnim);
+  assert.ok(leaning());
+  assert.ok(player._cit.parts.kneeL.rotation.x<-.3);
+  assert.ok(distance(player.pos,offset(car,-car.wid/2-.42,-1.15))<.04);
+  assert.equal(distance(car,STATION),0);
+  assert.ok(!calls.includes('park') && !calls.includes('introduce'));
+  const p={...player.pos}, last={x:lead.x,z:lead.z};
+  ctx.worldMap.open=true;
+  frames(45);
+  assert.equal(m.use(),false);
+  assert.ok(distance(lead,last)>1);
+  assert.deepEqual(player.pos,p);
+  ctx.worldMap.open=false;
+  until(()=>state.done);
+  assert.equal(lead.speed,0);
+  assert.equal(lead.ignition,'off');
+  assert.ok(lead.x<car.x && distance(lead,car)>6);
+  assert.ok(!lead.seats[0]);
+  assert.ok(!calls.includes('park'));
+  assert.equal(calls.at(-1),'introduce',state.hint+' '+events);
+  assert.equal(state.target.x,136);
+  assert.ok(!leaning());
+  const friend=ctx.scene.getObjectByName('Kuba');
+  const h=Math.atan2(player.pos.x-friend.position.x,player.pos.z-friend.position.z);
+  assert.ok(Math.cos(player.heading-h)>.99 && Math.cos(friend.rotation.y-h)<-.99);
+  assert.equal(m.use(),true);
+  state.paused=true;
+  state.done();
+  frames(10);
+  assert.equal(calls.at(-1),'introduce');
+  state.paused=false;
+  frames(1);
+  assert.deepEqual(calls.slice(-2),['introduce','go']);
+  assert.deepEqual(events,[]);
+  state.reply();
+  frames(5);
+  assert.deepEqual(events,['ok']);
+  assert.equal(state.exits,1);
+});
+
+test('wrong alignment, skid, spin, flight, held controls, map and blocked driver door never force an exit',t=>{
+  const {ctx,car,player,move,frames,state,events}=firstDriver(t);
+  move({...STATION,h:0});
+  frames(22);
+  move({...STATION,h:-1.55});
+  for (const [k,v] of Object.entries({speed:1,_lat:.2,yaw:.15,air:.2,airborne:true,_pivot:true,vGround:.1})) {
+    car[k]=v;
+    frames(19);
+    car[k]=0;
+    assert.equal(player.inCar,car,k);
+  }
+  ctx.input.moveZ=1;
+  frames(25);
+  ctx.input.moveZ=0;
+  ctx.worldMap.open=true;
+  frames(18);
+  ctx.worldMap.open=false;
+  ctx.world.collide=()=>true;
+  frames(8);
+  assert.equal(player.inCar,car);
+  assert.equal(state.exits,undefined);
+  assert.match(state.hint,/dveří/);
+  ctx.world.collide=()=>false;
+  frames(3);
+  assert.equal(player.exiting?.veh,car);
+  assert.deepEqual(events,[]);
+});
+
+test('walking away releases the pose and camera, cancellation drops both cars and leaves no callback',t=>{
+  const {ctx,player,car,m,frames,state,events,leaning}=firstDriver(t);
+  frames(110);
+  assert.ok(leaning());
+  const resets=state.resets;
+  ctx.input.moveZ=-1;
+  frames(7);
+  assert.ok(!leaning() && state.resets>resets);
+  assert.ok(distance(player.pos,car)>2);
+  assert.equal(m.use(),false);
+  assert.deepEqual(events,[]);
+  m.dispose();
+  assert.equal(ctx.vehicles.cars.size,0);
+  assert.ok(player.grounded && !player.boarding && !player.inCar);
+  assert.deepEqual(events,[]);
+});
+
+test('the early pair shifts behind an occupied pin and the organizer remains the final destination',t=>{
+  const {move,car,personal,lead,frames,until,state,events,leaning,calls}=firstDriver(t,{own:true});
+  move({...STATION,x:STATION.x-7,h:-1.55});
+  frames(110);
+  assert.ok(leaning());
+  assert.equal(distance(personal,STATION),0);
+  assert.ok(distance(personal,car)>6);
+  until(()=>state.reply);
+  assert.ok(distance(car,lead)>6 && lead.x<car.x);
+  assert.deepEqual(calls.slice(-2),['introduce','go'],state.hint);
+  assert.equal(state.target.x,136);
+  state.reply();
+  frames(3);
+  assert.deepEqual(events,[]);
+  assert.match(state.hint,/pořadateli/);
+});
+
+test('damage during the reply wins over a late audio callback and releases the parked pair',t=>{
+  const {m,car,frames,until,state,events,ctx}=firstDriver(t);
+  until(()=>state.reply);
+  car.damage=1;
+  frames(1);
+  m.dispose();
+  state.reply();
+  frames(2);
+  assert.deepEqual(events,['Mazda je mimo provoz.']);
+  assert.equal(ctx.vehicles.cars.size,0);
+  assert.equal(state.stopped,1);
 });

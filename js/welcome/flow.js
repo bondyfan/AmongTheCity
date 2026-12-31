@@ -1,11 +1,15 @@
 import { WELCOME_PHASES, welcomeState } from '../savegame.js';
-import { startWelcomeRace } from './return.js';
+import { startWelcomeRace, takeRaceFailure } from './return.js';
+import { missionFailed } from '../mission-failed.js';
+import { kc } from '../prices.js';
 import { soundtrack } from './film/sound.js';
 import { openingTimeout, reduceMotion } from './film/cut.js';
 import { campaignCard } from './campaign.js';
 import { canInteract } from './activity.js';
 import { createStory } from './story/controller.js';
-import { trainPending } from './organizer-bet.js';
+import { clearDeliveries } from './story/delivered-cars.js';
+import { parkRaceCars } from './story/race-cars.js';
+import { organizerMission, trainPending } from './organizer-bet.js';
 import { STATION_DROPOFF } from './station-meet.js';
 
 // Vite expands literal globs at transform time. Node contract tests supply
@@ -54,20 +58,31 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
   const campaign = !!state;
   state ??= welcomeState({phase:free?.opening ? 'film' : 'explore'});
   const live = new Map(), failed = new Set();
-  let stationPassenger;
+  let stationPassenger, inMission = false;
   const phases = !campaign ? { film:['film'], explore:['next'] } : launchRace ? withMeet : stages;
   let started = false, disposed = false, leaving = false, filmTime = 0, skipTime = null;
   const filming = () => !disposed && state.phase === 'film';
   const ctx = Object.assign(host, {
     state, setPhase, finishFilm,
+    navigateToKuba() {
+      if (leaving || !story?.card()?.navigate(1)) return false;
+      live.get('kuba')?.onMyWay?.();
+      return true;
+    },
+    startPickup() { return live.get('kuba')?.startPickup() ?? false; },
+    takePickupPassenger() { return story?.takePickup(); },
+    stationBody() { return live.get('next')?.stationBody; },
+    storyOffer() { return story?.offer(); },
+    beginStory() { return !leaving && !story?.active && story?.use(); },
+    dismissStory() { story?.dismiss(); },
     startTrain() { return canInteract(ctx) && trainPending(state) && story?.select(2); },
     takeStationPassenger() {
       const passenger = stationPassenger;
       stationPassenger = null;
-      return passenger;
+      return passenger ?? story?.takePassenger();
     },
-    save() {
-      return campaign && !disposed && !leaving && save();
+    save(options) {
+      return campaign && !disposed && !leaving && save(options);
     },
     startRace(choice) {
       if (disposed || leaving || filming() || story?.active || (trainPending(state) && !choice?.live) ||
@@ -88,6 +103,21 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     active: { get: () => started && !disposed && !leaving && !filming() && active() },
   });
   const story = campaign ? createStory(ctx, modules.story) : null;
+
+  function raceFailure(result) {
+    const reason = result.outcome === 'loss' ? 'Pořadatel dojel první.' : 'Závod jsi nedokončil.';
+    const loss = result.stake ? 'Prohraná sázka ' + kc(result.stake) + '. ' : '';
+    missionFailed(3, reason, {
+      ctx, detail:loss + 'Další pokus je bez sázky.',
+      retry() {
+        // A mission wager was all in. A changed balance requires fresh
+        // consent at the organizer, never silently stake the new money.
+        if (!canInteract(ctx) || !organizerMission(state) || ctx.wallet.money() !== result.balance ||
+            !ctx.startRace({name:'Jezdec',musicMode:'radio',organizerBet:{stake:0,mission:true}}))
+          ctx.hint('Závod se nepodařilo spustit. Oslov pořadatele u aut.');
+      },
+    });
+  }
 
   function remove(name) {
     const instance = live.get(name);
@@ -170,13 +200,19 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       if (story?.active) return { stage:'done', continuation:story.card() };
       const card = campaignCard(ctx, live.get('kuba'));
       if (card.stage === 'train' || card.stage === 'race' || card.stage === 'done') {
-        card.train = () => story.select(2);
+        card.train = () => !leaving && !!story.card()?.navigate(2);
         card.trainDone = state.next.transfer === 'done';
         card.returning = state.next.transfer === 'drive' || !!state.next.trainReturn;
         if (card.stage === 'train') card.action = card.train;
       }
       if (card.stage === 'done') card.continuation = story.card();
       return card;
+    },
+    get kubaPosition() {
+      if (!campaign || disposed || leaving || filming()) return null;
+      const p = story?.active ? story.kubaPosition :
+        state.phase === 'kuba' && live.get('kuba')?.kubaPosition?.();
+      return Number.isFinite(p?.x) && Number.isFinite(p.z) ? p : null;
     },
     get marker() {
       if (story?.active) return story.marker;
@@ -192,6 +228,9 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       if (disposed || leaving || !ready()) return;
       if (!started) {
         started = true;
+        if (campaign) parkRaceCars(ctx);
+        const race = takeRaceFailure();
+        if (race && campaign && organizerMission(state)) return raceFailure(race);
         // A reload mid-film resumes at the station with control.
         if (filming() && !free) ctx.save();
         if (skipTime != null) finishFilm();
@@ -209,6 +248,10 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       if (disposed) return;
       const inStory = story?.active;
       if (inStory) {
+        if (!inMission) {
+          const number = story.card()?.number;
+          if (number != null) clearDeliveries(ctx, number);
+        }
         // A mission can use the same car park as the organizer. Only one
         // scene may own its E prompt, passengers and camera at a time.
         if (trainPending(state) && state.next.transfer==='train' && live.has('next'))
@@ -218,6 +261,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       }
       // An ended mission may still be waiting for the driver to step out.
       story?.update(dt);
+      inMission = !!story?.active;
       if (inStory) return;
       ctx.takeStationPassenger()?.dispose();
       mount();
@@ -230,7 +274,11 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       }
     },
     presented() { if (filming() && ready()) call('presented'); },
-    use() { return canInteract(ctx) && (story?.active ? story.use() : call('use')); },
+    use() {
+      if (!canInteract(ctx)) return false;
+      if (story?.active) return story.use();
+      return ctx.beginStory() || call('use');
+    },
     skip() {
       if (!filming() || skipTime != null || (!started && !free)) return;
       skipTime = filmTime;
@@ -243,6 +291,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       const release = filming();
       disposed = true;
       story?.dispose();
+      clearDeliveries(ctx);
       ctx.takeStationPassenger()?.dispose();
       for (const name of live.keys()) remove(name);
       if (modules.filmSound || modules.opening) remove('film');

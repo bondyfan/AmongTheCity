@@ -9,7 +9,7 @@ export function held(other) {
   return ai && (ai.sigQ || ai.ctlHold || ai.nwait>0 || ai.atStop>=0);
 }
 
-// Extra road users for a low-speed manoeuvre. Parked cars are already
+// Extra road users during manoeuvres. Parked cars are already
 // in vehicles.cars, and the traffic system also lists the Nissan itself.
 export function* obstacles(ctx,lead,range,manoeuvre) {
   const t=ctx.traffic;
@@ -64,24 +64,40 @@ export function traffic(ctx,lead,car,road) {
   const near=ctx.traffic?.edgesNear?.bind(ctx.traffic);
   const lane={};
   let age=0, signal=null, limit=Infinity, room=Infinity, passing=false, police=false;
-  let blockedBy=null;
+  let blockedBy=null, posted=0, scannedPath;
   function sample(s,path) {
     const line=road.at(s);
     const fx=-Math.sin(line.h), fz=-Math.cos(line.h);
     const match=near && nearestLane(near,line.x,line.z,fx,fz,lane,lead.y,ctx.world.terrain);
     const e=match?.e;
+    posted=match?.aligned && e.speed>0 ? Math.min(line.limit,e.speed) : line.limit;
     signal=e?.sig && match.aligned && e.sigStop>=match.s-1 && ctx.traffic.lightOf(e)===2
       ? Math.max(0,e.sigStop-match.s-1) : null;
     limit=room=Infinity;
     blockedBy=null;
-    police=policeNear(car.x,car.z,105,ctx.traffic,ctx.police,car.y);
-    passing=!path && road.straights.some(([a,b])=>s>a && s<b-340) && !police && signal==null;
+    // At twice the limit, allow room to brake into the patrol's vicinity.
+    // The Mazda and Nissan can be on opposite sides of a speed sign.
+    police=policeNear(lead.x,lead.z,95+posted**2/3,ctx.traffic,ctx.police,lead.y);
+    passing=!path && road.straights.some(([a,b])=>s>a && s<b-340) && !police && signal==null &&
+      !policeNear(car.x,car.z,105,ctx.traffic,ctx.police,car.y);
     const poses=[], course=path ?? road;
     function at(d) {
       if (!Number.isInteger(2*d)) return course.at(s+d);
       return poses[2*d] ??= course.at(s+d);
     }
     const reach=Math.min(road.length-s,Math.max(24,lead.speed*lead.speed/7+12));
+    // A red light can be on the next graph edge. Look far enough ahead
+    // to brake before crossing onto that edge at cruising speed.
+    if (near && lead.speed>12) for (let d=12;d<reach;d+=12) {
+      const p=road.at(s+d);
+      const q=nearestLane(near,p.x,p.z,-Math.sin(p.h),-Math.cos(p.h),lane,lead.y,ctx.world.terrain);
+      if (!q?.aligned || q.e===e || q.d>(q.e.road?.w ?? 6)/2) continue;
+      if (q.e.sig && q.e.sigStop>=q.s-1 && ctx.traffic.lightOf(q.e)===2) {
+        signal=Math.min(signal ?? Infinity,d+q.e.sigStop-q.s-1);
+        passing=false;
+        break;
+      }
+    }
     for (const other of obstacles(ctx,lead,passing?420:reach+15,!!path)) {
       const x=other.x-lead.x, z=other.z-lead.z;
       const ahead=x*fx+z*fz, side=z*fx-x*fz;
@@ -94,7 +110,10 @@ export function traffic(ctx,lead,car,road) {
       // Leave space to steer out of a long stop. Preserve the final
       // bumper clearance for the pair of bays on the station aisle.
       const reserve=road.length-s<40 ? 1.65 : !path && other!==car && speed<.5 ? 3.8 : 2;
-      const target=Math.max(0,speed+(gap-reserve-.95*speed)*.65);
+      const space=gap-reserve-.95*speed;
+      // Only the difference in stopping distances matters for a moving
+      // leader. Keep the hard step guard independent of its velocity.
+      const target=Math.max(0,Math.min(speed+space*.65,Math.sqrt(speed**2+7*Math.max(0,space))));
       if (target<limit) { limit=target; blockedBy=other; }
       room=Math.min(room,Math.max(0,gap-1));
     }
@@ -106,7 +125,11 @@ export function traffic(ctx,lead,car,road) {
   return {
     scan(dt,s,path) {
       age-=dt;
-      if (age<=0 || path) { sample(s,path); age=.1; }
+      if (age<=0 || path!==scannedPath || (path && lead.speed<5)) {
+        sample(s,path);
+        scannedPath=path;
+        age=path ? .05 : .1;
+      }
     },
     refresh(){age=0;},
     travel(d) {
@@ -114,6 +137,7 @@ export function traffic(ctx,lead,car,road) {
       if (signal!=null) signal=Math.max(0,signal-d);
     },
     get room(){return room;},get limit(){return limit;},
+    get posted(){return posted;},
     get red(){return signal!=null;},get police(){return police;},
     get open(){return passing;},get blocker(){return blockedBy;},
   };
@@ -138,17 +162,22 @@ export function rejoin(ctx,road,car,s,progress,stuck) {
 // The first trip may have left a player's car at the GPS pin. Locate the
 // last available pair along the aisle, in front of any parked obstruction.
 export function parking(ctx,road,lead,car,s) {
-  let end=road.length;
+  let end=road.length, free=road.length;
   for (const other of ctx.vehicles.cars) {
     if (other===lead || other.gone || !other.mesh.visible || Math.abs(other.speed)>.5 ||
-        other.x<116 || other.x>146 || Math.abs(other.z+75.7)>3.5) continue;
+        other.x<116 || other.x>146 || Math.abs(other.z+75.7)>3.5 ||
+        !sameLevel(other.y,ctx.world.surfaceY(other.x,other.z).y)) continue;
     const q=road.project(other);
     if (q.s<s || Math.abs(q.side)>2.15+1.25*Math.abs(Math.cos(other.heading))) continue;
-    end=Math.min(end,q.s-4.5-other.len*.5);
+    const stop=q.s-4.5-other.len*.5;
+    end=Math.min(end,stop);
+    if (other!==car) free=Math.min(free,stop);
   }
   end=Math.max(s,end);
   const p=road.at(end);
   const bay=offset(p,0,-7);
-  // If the player arrived before Kuba, let them stay where they stopped.
-  return {end,bay:car.x>p.x && distance(car,p)<12 ? {x:car.x,z:car.z}:bay};
+  // When the Mazda is first, guide it to the front of the free pair.
+  // Its own bumper limits the Nissan, never its own destination.
+  const front=road.at(Math.min(road.length-7,free));
+  return {end,front,bay:car.x>p.x && distance(car,p)<12 ? {x:car.x,z:car.z}:bay};
 }

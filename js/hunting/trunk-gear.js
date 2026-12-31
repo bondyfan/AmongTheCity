@@ -94,7 +94,8 @@ export function createTrunkGear() {
           return true;
         }
         remove(car);
-        const tip = car.kind === 'ranger' ? 'Nalož jelena na korbu a zvol Upnout.'
+        const tip = ctx.manifest?.(car).some(e=>e.space.zone==='roof') ? 'U zadních bočních dveří zvol Upnout.'
+          : car.kind === 'ranger' ? 'Nalož jelena na korbu a zvol Upnout.'
           : 'U zadních dveří nalož na střechu a zvol Upnout.';
         ctx.notify('Popruhy +1 · v tašce ' + strapCount(bag) + ' · ' + tip);
         return true;

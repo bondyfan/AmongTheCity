@@ -1,9 +1,10 @@
 import { HIDEOUT } from '../m5/site.js';
-import { fill } from '../../../fuel.js';
+import { fill, levelOf } from '../../../fuel.js';
 import { climate, sunHeight } from '../../../climate.js';
-import { devTimeMode, overrideTod, tod } from '../../../worldclock.js';
+import { missionClock } from '../../../worldclock.js';
 import { doorOpen } from '../../../cardoor.js';
-import { releaseCar } from '../car-release.js';
+import { releaseCar, peekDeliveredCar, takeDeliveredCar } from '../car-release.js';
+import { waitingCar } from '../waiting.js';
 import { SERVICE } from './site.js';
 import { BEND, FOREST, TURN, course, distance, outOfSight, parking } from './route.js';
 import { dialogue } from './lines.js';
@@ -13,6 +14,26 @@ import { atBoot, luggage } from './trunk.js';
 
 export const start = HIDEOUT;
 
+function parkedBMW(ctx) {
+  const delivered = takeDeliveredCar(ctx,5,'bmw',start);
+  if (delivered) {
+    if (!levelOf(delivered)) fill(delivered,18);
+    return delivered;
+  }
+  const bay=parking(ctx);
+  if (!bay) return;
+  const car=ctx.storyCars.addCar('bmw',bay.x,bay.z,bay.h,0xc51219);
+  fill(car,18);
+  return car;
+}
+
+export function stage(ctx) {
+  const delivered=peekDeliveredCar(ctx,5,'bmw',start);
+  if (delivered) return {at:delivered,take:()=>({car:parkedBMW(ctx)}),dispose(){}};
+  const car=parkedBMW(ctx);
+  if (car) return waitingCar(ctx,{car});
+}
+
 const still = car => !car.air && Math.hypot(car.speed, car._lat ?? 0)<.24;
 const arrived = car => distance(car,SERVICE)<6.8 && still(car);
 const hurry = 'Vystup a hned se pohni ke kufru, ať dveře zůstanou otevřené.';
@@ -20,23 +41,12 @@ const hurry = 'Vystup a hned se pohni ke kufru, ať dveře zůstanou otevřené.
 // Pick civil dawn from the current season. Never replace a room clock,
 // someone else's cinematic light or a paused developer preview.
 function morning() {
-  if (devTimeMode()!=='auto') return null;
   let hour=4.5;
   if (climate.solar) {
     hour=2;
     while (hour<9 && sunHeight(climate.solar,hour)<-.09) hour+=1/60;
   }
-  const first=hour/24;
-  let current=first;
-  overrideTod(current);
-  return {
-    tick(dt) {
-      if (tod()!==current) return;
-      current=Math.min(first+1/100,current+dt/86400);
-      overrideTod(current);
-    },
-    dispose() { if (tod()===current) overrideTod(null); },
-  };
+  return missionClock(hour/24,864);
 }
 
 export function mount(ctx, mission) {
@@ -68,12 +78,10 @@ export function mount(ctx, mission) {
   }
 
   function begin() {
-    const bay=parking(ctx);
-    if (!bay) return fail('U BMW není místo. Přeparkuj kousek od značky.');
+    bmw=mission.waiting?.take().car ?? parkedBMW(ctx);
+    if (!bmw) return fail('U BMW není místo. Přeparkuj kousek od značky.');
     dawn=morning();
-    bmw=storyCars.addCar('bmw',bay.x,bay.z,bay.h,0xc51219);
     bmw.story=bmw.unlocked=true;
-    fill(bmw,18);
     trunk=luggage(ctx,bmw);
     target(bmw,'Terezino BMW');
     mission.hint(game.car?'Přesedni do červeného BMW.':'Nasedni do červeného BMW.');

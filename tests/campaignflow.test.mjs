@@ -220,6 +220,27 @@ test('quitting part one the first time: unfinished again, waiting in Kolín; qui
   assert.equal(c.heistPending(), false);
 });
 
+test('choosing a Kolín replay only moves the waiting mark until the player enters it',async()=>{
+  disk.clear();
+  const {c,h}=await session();
+  partOne(c);
+  const before=structuredClone([h.player.pos,onDisk()]);
+  assert.equal(c.choosePart('part1'),partOf('part1'));
+  assert.equal(c.waitingPart(),partOf('part1'));
+  assert.equal(c.nextPart(),partOf('part2'));
+  assert.equal(c.replayOf(),null);
+  assert.equal(c.heistPending(),false);
+  assert.deepEqual([h.player.pos,onDisk()],before);
+  assert.equal(c.choosePart('part2'),partOf('part2'));
+  assert.equal(c.waitingPart(),partOf('part2'));
+  assert.equal(c.choosePart('nothing'),null);
+  c.choosePart('part1');
+  assert.ok(c.beginPart('part1'));
+  assert.equal(c.waitingPart(),null);
+  assert.ok(c.quitCampaign());
+  assert.equal(c.waitingPart(),partOf('part2'));
+});
+
 test('no start marks where there is no campaign: co-op, Prague, free roam', async () => {
   disk.clear();
   let { c } = await session();
@@ -228,6 +249,8 @@ test('no start marks where there is no campaign: co-op, Prague, free roam', asyn
     ({ c } = await session(choice));
     assert.equal(c.nextPart(), null, JSON.stringify(choice));
     assert.equal(c.canStart('part2'), false, JSON.stringify(choice));
+    assert.equal(c.choosePart('part1'),null);
+    assert.equal(c.waitingPart(),null);
   }
 });
 

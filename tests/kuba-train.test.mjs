@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {decodeMap} from '../js/mapcodec.js';
 import {Tickets, fare} from '../js/tickets.js';
+import {boardingMode} from '../js/premium/rail/boarding.js';
 import {setPlayRules} from '../js/playrules.js';
 import {STATION_DROPOFF} from '../js/welcome/station-meet.js';
 import {lines} from '../js/welcome/story/m2/lines.js';
@@ -37,15 +38,15 @@ function play({cash=850,held=0,mode='tickets'} = {}) {
     pay(n){if (cash<n) return false; cash-=n; return true;},
     say(event){ events.push(event); },
   });
-  tickets.rail = {mode:()=>mode==='free'?'tickets':mode};
+  tickets.baseRailMode = t => boardingMode(false,ex.connection,t,mode==='premium');
   tickets.restore({r:held});
   const player = {pos:{...STATION_DROPOFF},y:.3,heading:1,mesh:{position:{set(){}},rotation:{}},
     _cit:{parts:{torso:{rotation:{}},armR:{rotation:{}},head:{rotation:{}}}},_sit(){},_stand(){}};
   const city={rails:[],pois:[],paved:[],chunkIndex:{has:()=>true}};
   const tr = new Trains({add(){},remove(){}},city,{
-    player,onBoard:t=>tickets.board(t),onAlight:()=>tickets.alight(),
+    player,canBoard:t=>tickets.canBoard(t),onBoard:t=>tickets.board(t),onAlight:()=>tickets.alight(),
   });
-  const ex = new Express(tr,city,player);
+  const ex = new Express(tr,city,player,tickets);
   const old = {...tr.opts};
   tr._spawnT=1e6;
   function add(names) {
@@ -135,6 +136,7 @@ function play({cash=850,held=0,mode='tickets'} = {}) {
     }
     assert.equal(tr.riding,null);
     assert.equal(done,0,'still on the steps');
+    assert.equal(tr.board(t),false,'exit steps cannot start another ride in Přelouč');
     move(door.outside);
     frame();
     assert.equal(done,1);
@@ -177,6 +179,8 @@ test('live Czech map, ticket bought on the phone, physical boarding, uninterrupt
   assert.deepEqual(p.events,['bought','ok']);
   assert.equal(p.ctx.wallet.money(),850-fare('r'));
   assert.equal(p.tickets.count('r'),0);
+  assert.equal(p.tickets.buy('r').reason,'restricted');
+  assert.equal(p.tr._mayBoard(t),false);
   assert.deepEqual(p.say,['ticket','board','sit','whose','races','why','curious','off']);
 });
 
@@ -187,6 +191,7 @@ test('skip queued during conversation uses the real express and opens the foreco
   p.add(['-2_-1','-2_0']);
   p.add(['-3_-1','-3_0']);
   p.ex.fade=async()=>{};
+  p.wait(()=>t.speed>0,1);
   assert.equal(await p.ex.skip(null),false);
   assert.equal(p.ex.skipping,false);
   p.talk();
@@ -202,17 +207,35 @@ test('skip queued during conversation uses the real express and opens the foreco
   assert.ok(!p.say.includes('ticket'));
 });
 
-test('one sponsored ride and a pass both keep the wallet and inventory intact',()=>{
+test('Premium needs a paid R ticket during M2 just like Free',()=>{
+  const p=play({mode:'premium'});
+  p.hall();
+  assert.match(p.hint,/Jízdenky/);
+  assert.ok(p.tickets.buy('r').ok);
+  p.frame();
+  const t=p.enter();
+  assert.ok(p.tickets.paidRide(t));
+  p.wait(()=>p.tickets.ride.state==='valid',10);
+  assert.deepEqual(p.events,['bought','ok']);
+  assert.equal(p.ctx.wallet.money(),850-fare('r'));
+  assert.equal(p.tickets.count('r'),0);
+  p.run.dispose();
+});
+
+test('Kuba covers one ride when broke, including Premium, without a reusable stamp',()=>{
   for(const mode of ['tickets','premium','free']) {
     const p=play({cash:0,mode});
     p.hall();
-    if(mode==='tickets') assert.match(p.hint,/Kuba má lístek/);
+    if(mode!=='free') assert.match(p.hint,/Kuba má lístek/);
     const t=p.enter();
     assert.equal(p.tickets.ride.state,'valid');
+    assert.ok(p.tickets.paidRide(t));
     assert.equal(p.tickets.validOn,null);
     assert.deepEqual(p.tickets.snapshot(),{os:0,r:0});
     assert.equal(p.ex.connection.deferSkip(t),true);
     p.run.dispose();
+    assert.equal(p.tickets.paidRide(t),false);
+    assert.equal(p.tickets.canBoard(t),false);
     for(let i=0;i<150;i++) p.frame();
     assert.equal(p.tr.riding,t);
     assert.equal(p.done,0);
@@ -236,7 +259,7 @@ test('a missed train can be replaced, a different train never consumes the R tic
   assert.equal(p.tr._mayBoard(p.ex.train),true);
   assert.equal(p.tickets.count('r'),1);
   p.run.dispose();
-  assert.equal(p.tr._mayBoard(old),true);
+  assert.equal(p.tr._mayBoard(old),false);
   assert.equal(p.ex.connection,undefined);
 });
 
@@ -298,7 +321,7 @@ test('boarding in a vehicle, phone overlays and cancellation leave no active mis
 });
 
 test('a late rail-service wrapper cannot keep the mission gate after cancellation',()=>{
-  const p=play();
+  const p=play({mode:'premium',held:1});
   const next=p.tr.opts.canBoard;
   const rail=t=>next(t) && t.id!==2;
   p.tr.opts.canBoard=rail;

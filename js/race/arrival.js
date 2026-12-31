@@ -5,6 +5,12 @@ import { NOON, prepareBuses, prepareRaceMap } from './traffic.js';
 
 export const RACE_WEATHER = Object.freeze({season:'summer', weather:'clear'});
 
+// M3 pauses the campaign at the station checkpoint. Keep the same sun too:
+// a winter evening can still be broad daylight on the summer race course.
+export function missionDay(choice, savedTime, solar) {
+  return choice.organizerBet?.mission && Number.isFinite(savedTime) ? {hour:savedTime, solar} : null;
+}
+
 // choose() isolates career writes, but the live inventory is already mounted.
 // The bag normally writes through on clear(), so detach its save first.
 export function resetRaceInventory({bag,traders},footCombat,player,keepBalance=false) {

@@ -1,4 +1,3 @@
-import { hasPremium } from '../../../../premium/access.js';
 import { fare } from '../../../../tickets.js';
 import { ORIGIN, DESTINATION } from './station.js';
 import { approach, arrive, reserve } from './arrival.js';
@@ -6,24 +5,30 @@ import { approach, arrive, reserve } from './arrival.js';
 export const here = t => t?.express && t.halted && t.stopName === ORIGIN;
 export const open = t => here(t) && t.closed < .2 && t.dwellLeft > 1.8;
 
-// Keep the phone's own purchase, inspection and re-entry rules. A pass in
-// solo play can be hidden by the general mission lock on instant travel.
+// Kuba covers a missing fare only when the player cannot afford it.
 export function entitlement(ctx,t) {
   const {tickets,wallet} = ctx;
   const mode = tickets.fareMode();
-  if (mode === 'premium' || mode === 'free' || tickets.marked(t)) return 'valid';
-  if (hasPremium()) return 'pass';
-  if (tickets.has('r')) return 'valid';
+  if (mode === 'restricted') return null;
+  if (mode === 'free' || tickets.marked(t) || tickets.has('r')) return 'valid';
   if (wallet.money() < fare('r')) return 'guest';
   return null;
 }
 
 export function connection(ctx,trip) {
-  const {trains,express,tickets} = ctx;
+  const {trains,express} = ctx;
   const {opts} = trains;
   const prior = express.connection;
   const {canBoard,onBoard} = opts;
   let waiting, savedTime, held, disposed = false;
+  function missionFare(t) {
+    if (disposed || express.connection !== link) return 'restricted';
+    if (!t) return 'tickets'; // The phone, even before the express arrives.
+    if (!trip.ready || t !== express.train || !open(t)) return 'restricted';
+    const cover = entitlement(ctx,t);
+    if (cover === 'guest') return 'guest';
+    return cover ? 'tickets' : 'restricted';
+  }
   function gate(t) {
     // The premium service can load after this scene and retain the old
     // callback. Its wrapper must not keep trains locked after cancellation.
@@ -31,22 +36,16 @@ export function connection(ctx,trip) {
     // Keep the exterior steps and their gap in the rail barrier usable
     // between leaving the coach and reaching the edge of the platform.
     if (trip.train === t && t.halted && t.stopName === DESTINATION) return true;
-    return trip.ready && t === express.train && open(t) && !!entitlement(ctx,t) &&
-      canBoard?.call(opts,t) !== false;
+    return missionFare(t) !== 'restricted' && canBoard?.call(opts,t) !== false;
   }
   function board(t) {
     if (disposed) return onBoard?.call(opts,t);
-    if (t === express.train && here(t)) trip.boarded = t;
-    const cover = entitlement(ctx,t);
-    if (t !== express.train || (cover !== 'guest' && cover !== 'pass')) return onBoard?.call(opts,t);
-    // A companion's already stamped fare covers only this boarding. Present
-    // it just to Tickets.board, never grant inventory, money or a pass.
-    const previous = tickets.validOn;
-    tickets.validOn = t.id;
-    try { return onBoard.call(opts,t); }
-    finally { tickets.validOn = previous; }
+    if (missionFare(t) === 'restricted' || onBoard?.call(opts,t) === false) return false;
+    trip.boarded = t;
+    return true;
   }
   const link = {
+    fare: missionFare,
     pickup(t) {
       if (trains.riding) return false;
       if (!trip.ready) return;

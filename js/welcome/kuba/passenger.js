@@ -57,6 +57,9 @@ export function passenger(ctx, spot) {
   }
   return {
     body,
+    // The convoy advances the car after Player.update. Walking, boarding
+    // and the train aisle already update body.pos in world coordinates.
+    position: () => body.mesh.parent && !body.inCar?.gone ? body.inCar ?? body.pos : null,
     board(car) {
       if (!clearDoor(ctx.world,car,true)) return false;
       return body.boardVehicle(car,1,{ onDoor:()=>sfx('door_open',.55), onShut:shut });

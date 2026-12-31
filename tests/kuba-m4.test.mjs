@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { register } from 'node:module';
 import { decodeMap } from '../js/mapcodec.js';
+import { bayPoint, STOP_HALF_LENGTH, STOP_HALF_WIDTH } from '../js/k-silu.js';
 import { FINISH } from '../server-city/races/course.js';
 import { makeRoute, distance, SHELTER, underRoof } from '../js/welcome/story/m4/route.js';
 import { HALL } from '../js/welcome/story/m4/site.js';
@@ -100,6 +101,7 @@ function play(mobile=false) {
   const history=[],patrol=makeRoute(true);
   let length=0,now=0;
   const view={
+    guide(active) { this.guiding=active; },
     place(p,v,d) {
       length+=d;
       if (!history.length || d) history.push({...p,length});
@@ -142,6 +144,34 @@ function play(mobile=false) {
   }
   return {ctx,mission,van,trip,view,press,tick,until,hide};
 }
+
+test('only a stationary van inside the painted rectangle starts the patrol',()=>{
+  const {mission,van,view,tick,until,trip}=play();
+  until(()=>mission.pin===SHELTER);
+  assert.equal(view.guiding,true);
+  assert.match(mission.label,/Žluté stání/);
+  const place=(u,v,speed=0)=>{
+    const [x,z]=bayPoint(u,v);
+    Object.assign(van,{x,z,speed});
+    tick();
+  };
+  for(const sign of [-1,1]) {
+    place(sign*(STOP_HALF_WIDTH+.1),0);
+    assert.equal(mission.pin,SHELTER);
+    place(0,sign*(STOP_HALF_LENGTH+.1));
+    assert.equal(mission.pin,SHELTER);
+    assert.match(mission.text,sign<0?/Minul/:/žlutém obdélníku/);
+  }
+  place(0,1,1);
+  assert.match(mission.text,/Úplně zastav/);
+  assert.equal(view.guiding,true);
+  place(0,1);
+  assert.equal(view.guiding,false);
+  assert.equal(mission.pin,null);
+  assert.match(mission.text,/Zhasni/);
+  assert.deepEqual(mission.failures,[]);
+  trip.dispose();
+});
 
 for (const mobile of [false,true]) test('tail, hide, restart, observe the warehouse once '+(mobile?'on touch':'on keyboard'),()=>{
   const {ctx,van,mission,view,press,tick,until,hide,trip}=play(mobile);
@@ -266,8 +296,24 @@ test('real van, passenger, BMW and patrol are removed on cancellation, the origi
     }
   }
   assert.equal(mission.pin,SHELTER);
+  const lines=ctx.scene.getObjectByName('žluté stání');
+  const sign=ctx.scene.getObjectByName('vjezd pod střechu');
+  assert.ok(lines.visible && sign.visible && lines.material.isMeshBasicMaterial);
+  assert.ok(sign.position.y+sign.geometry.boundingSphere.center.y>4.4);
+  assert.ok(ctx.world.storyCoach.covered(SHELTER.x,SHELTER.z,2));
+  assert.ok(!ctx.world.storyCoach.covered(SHELTER.x,SHELTER.z,6));
+  assert.ok(!ctx.world.storyCoach.covered(...bayPoint(-6,0),2));
+  ctx.camera.position.y=8;
+  [van.x,van.z]=bayPoint(-7.8,28);
+  step();
+  assert.equal(sign.parent.visible,true);
+  [van.x,van.z]=bayPoint(0,19);
+  step();
+  assert.equal(sign.parent.visible,false);
+  assert.ok(lines.visible);
   Object.assign(van,SHELTER);
   step();
+  assert.ok(!lines.visible && !sign.visible);
   assert.ok(ctx.scene.getObjectByName('průjezd'));
   assert.ok(ctx.scene.getObjectByName('patrol-markings'));
   const nextToWall={x:SHELTER.x+4*Math.cos(SHELTER.h),z:SHELTER.z-4*Math.sin(SHELTER.h)};
@@ -281,6 +327,8 @@ test('real van, passenger, BMW and patrol are removed on cancellation, the origi
   assert.deepEqual([...ctx.vehicles.cars],[own]);
   assert.equal(ctx.parked.length,0);
   assert.equal(ctx.scene.getObjectByName('průjezd'),undefined);
+  assert.equal(ctx.scene.getObjectByName('žluté stání'),undefined);
+  assert.equal(ctx.scene.getObjectByName('vjezd pod střechu'),undefined);
   assert.equal(ctx.scene.getObjectByName('Kuba'),undefined);
   assert.equal(ctx.scene.getObjectByName('Odtah'),undefined);
   assert.equal(ctx.player.inCar,null);

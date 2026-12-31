@@ -114,11 +114,12 @@ function guestCamera(camera,world) {
   };
 }
 
-export function arrivalShot({scene, world, camera, buses, low, guest, move, prepare, activate, cancel, loadOrganizer}) {
+export function arrivalShot({scene, world, camera, buses, low, guest, move, prepare, activate, cancel, loadOrganizer, day}) {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ground = !guest && world.walkY(START.x,START.z);
   const from = {...climate}, hour = skyTod();
   const to = sampleClimate(climateTimeMs(),region(),RACE_WEATHER);
+  if (day) to.solar = day.solar;
   to.soilWet = 0;
   const frame = !reduced && (guest ? guestCamera(camera,world) : crane(camera,ground));
   const paper = !guest && !reduced && streamers(scene,ground,world.walkY(STATION_HOST.x,STATION_HOST.z),low ? 42 : 124);
@@ -143,7 +144,7 @@ export function arrivalShot({scene, world, camera, buses, low, guest, move, prep
   };
   window.addEventListener('keydown',key,true);
   return {
-    get hour() { return raceLight(hour,clock.t,reduced); },
+    get hour() { return day?.hour ?? raceLight(hour,clock.t,reduced); },
     step(seconds, ready) {
       const settled=!guest || !!built?.();
       if (!settled && performance.now()>deadline) throw Error('Start se nenačetl.');
@@ -161,8 +162,8 @@ export function arrivalShot({scene, world, camera, buses, low, guest, move, prep
       if (t>.5) session?.showGrid();
       if (frame) frame(t,car);
       if (paper) paper.update(t);
-      label.textContent = clock.waiting ? 'Příprava závodu' : t<.6 ? 'Pardubice' : 'Pondělí  /  Léto';
-      time.textContent = reduced ? '12:00' : todClock(this.hour);
+      label.textContent = clock.waiting ? 'Příprava závodu' : day || t<.6 ? 'Pardubice' : 'Pondělí  /  Léto';
+      time.textContent = reduced && !day ? '12:00' : todClock(this.hour);
       title.style.opacity = clock.waiting ? 1 : ease(t,.06,.19)*(1-ease(t,.91,1));
     },
     dispose() {

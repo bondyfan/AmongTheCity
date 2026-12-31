@@ -80,7 +80,7 @@ export function createOrganizerFinale({scene,world,game,camera,playerCar,rivalCa
   return {
     update(dt) {
       if (disposed || busy || !(dt>0) || document.hidden) return;
-      if (shown && !won) return panel.update(dt);
+      if (!won) return;
       dt=Math.min(.1,dt);
       if (curtain) {
         exitTime+=dt;

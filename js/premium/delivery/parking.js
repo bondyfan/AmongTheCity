@@ -57,12 +57,12 @@ function nearbyStalls(ctx, car) {
   return candidates.sort((a, b) => a.d - b.d);
 }
 
-export function carSpot(ctx, car) {
+export function carSpot(ctx, car, candidates = nearbyStalls(ctx, car).slice(0, 48)) {
   const { world, city, placement } = ctx;
   const size = envelope(car.kind);
-  for (const { st, street } of nearbyStalls(ctx, car).slice(0, 48)) {
+  for (const { st, street } of candidates) {
     const { x, z, h } = st;
-    if (dealerBayAt(x,z) || world.stationParking?.blocks(st,size.len,size.wid) ||
+    if (ctx.avoidSpot?.(st) || dealerBayAt(x,z) || world.stationParking?.blocks(st,size.len,size.wid) ||
         world.poles?.near(x,z,2.6).length || ctx.cityLife?.kerb?.veto?.(x,z)) continue;
     // A parking polygon can include the through lane or the deck of a bridge.
     // Kerb stalls already exclude junctions, pedestrian crossings and driveways.

@@ -1,17 +1,16 @@
 import { hasPremium, premiumStatus } from '../access.js';
 import { offerPremium } from '../offers.js';
 import { activeHome } from '../homes/model.js';
-import { canTravelByRail } from '../rail/policy.js';
 import { bindJourney } from './journey.js';
 import { createController } from './controller.js';
-import { stationShortcut, travelScreen } from './phone.js';
+import { travelScreen } from './phone.js';
 import { showFilm } from './film.js';
 
 export function install(ctx) {
   if (import.meta.env?.MODE) import('./travel.css');
   const controller = createController(ctx, {
     activeHome, showFilm,
-    allowed: kind => kind === 'rail' ? canTravelByRail() : hasPremium(),
+    allowed: hasPremium,
     offer(kind) {
       if (!premiumStatus().ready) return ctx.hint('Premium teď nelze ověřit.');
       return offerPremium('travel', { source: kind, anchor: document.activeElement });
@@ -24,7 +23,6 @@ export function install(ctx) {
     if (!controller.active && !ctx.signal.aborted) ctx.showPhone(screen);
   };
   const removeApp = ctx.phoneHome.registerApp({ id: 'travel', title: screen.title, open });
-  const station = stationShortcut(ctx, open);
   ctx.signal.addEventListener('abort', dispose, { once: true });
   let disposed = false;
   function dispose() {
@@ -34,14 +32,10 @@ export function install(ctx) {
     unbind();
     unregister();
     removeApp?.();
-    station.dispose();
     if (ctx.phone.screen === screen) ctx.phone.close();
   }
   return {
-    step(dt) {
-      if (controller.active) controller.step();
-      else station.step(dt);
-    },
+    step: controller.step,
     dispose,
   };
 }

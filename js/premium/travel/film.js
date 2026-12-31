@@ -9,7 +9,7 @@ export function showFilm(ctx, target, cancel) {
   scene.setAttribute('aria-hidden', 'true');
   scene.append(el('div', 'trip-ridge'), el('div', 'trip-city'), el('div', 'trip-bridge'));
   const info = el('div', 'trip-info');
-  const label = el('small', '', { rail: 'Rychlík', home: 'Cesta domů', transit: 'MHD' }[target.kind]);
+  const label = el('small', '', { home: 'Cesta domů', transit: 'MHD' }[target.kind]);
   const status = el('p', '', 'Na cestě');
   status.setAttribute('role','status');
   info.append(label, el('h2','',target.name), status);

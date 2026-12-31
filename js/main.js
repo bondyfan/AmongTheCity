@@ -61,6 +61,8 @@ import { input } from './input.js';
 import { createCarCameraHint } from './car-camera-hint.js';
 import '../css/car-camera-hint.css';
 import '../css/mission-passed.css';
+import '../css/mission-failed.css';
+import { failureOpen, missionFailed } from './mission-failed.js';
 import { warmVictory } from './mission-passed.js';
 import { Player, worldSeatAnchor, localSeatAnchor } from './player.js';
 import { canCover, takeCover, leaveCover, lostVehicle } from './player-cover.js';
@@ -136,7 +138,7 @@ import { shouldEject, launchDamage, impactDamage } from './ejection.js';
 import { sameLevel } from './levelsep.js';
 import * as fuel from './fuel.js';
 import { retry, setHome, parkHome } from './story-retry.js';
-import { overCard, dueMove, dueLift, deathGoesTo } from './story-over.js';
+import { overCard, dueMove, dueLift, deathGoesTo, MOVE_AT } from './story-over.js';
 import { arrestCard, arrestStep, arrestLift, heldPose } from './arrest-card.js';
 import { stationTransfer } from './police-station/transfer.js';
 import { policeReturn, standOutside } from './police-station/release.js';
@@ -202,7 +204,6 @@ import { boardingMode } from './premium/rail/boarding.js';
 import { tickets, sayText } from './tickets.js';
 import { makePhone } from './phone.js';
 import { makePhoneHome } from './phone-home.js';
-import { jumpToPalac } from './welcome/campaign.js';
 import { storyPanelOpen } from './welcome/activity.js';
 import { createHall } from './anti-strike/hall.js';
 import { projectionCamera } from './anti-strike/hall-camera.js';
@@ -224,7 +225,7 @@ import { START as raceStart } from '../server-city/races/course.js';
 import { prepareOrganizer, prepareRaceStarter, startRace } from './race/play.js';
 import { arrivalShot } from './race/arrival-shot.js';
 import { leaveDuel, receiveDuels, validMatch, watchEntry } from './race/guest-invite.js';
-import { RACE_WEATHER, resetRaceInventory } from './race/arrival.js';
+import { RACE_WEATHER, missionDay, resetRaceInventory } from './race/arrival.js';
 import { NOON, prepareBuses, prepareRaceMap, raceTraffic } from './race/traffic.js';
 import { setRaceTime, setRoomClock, overrideSky, overrideTod, resetDevTime } from './worldclock.js';
 import { initSeated, updateSeated } from './characters/seated.js';
@@ -290,7 +291,7 @@ import * as career from './career.js';
 import { meetVasek } from './prologue-parking.js';
 import { createHeist } from './heist.js';
 import { fillCampaigns } from './campaignmenu.js';
-import { startGate, gateStep, quitSpot } from './campaignparts.js';
+import { startGate, gateStep, quitSpot, partOf } from './campaignparts.js';
 import { campaignMark } from './campaignmark.js';
 import { storyClock } from './prologue-clock.js';
 // the airport and the flight to the Seychelles (js/flight-life.js says what it owns)
@@ -412,6 +413,10 @@ let startJourney = null, storyOver = null;
 const heistHost = {
   addCar(kind, x, z, h, color) { const c = vehicles.add(kind, x, z, h, color); parked.push(c); return c; },
   removeCar(c) {
+    if (c.sinking) {
+      c.dryStart = null;
+      if (waterPlay?.finishSinking(c)) return;
+    }
     if (game.car === c || player.inCar === c) this.exitCar();
     const i = parked.indexOf(c);
     if (i >= 0) parked.splice(i, 1);
@@ -447,11 +452,8 @@ const heistHost = {
   },
   fail: (why) => failStory(why),
 };
-// THE CAMPAIGN HAS NO SECOND CHANCES (Frank, 18 Nov 2026): miss the last train
-// or die, and it starts again on the street in Kolín. Nothing was saved (see
-// career.js), so this is the same start a reload would give, without the menu.
-// The screen goes black with one line, the world streams in round the first
-// scene, and the film begins again with a new platform and a full clock.
+// The first part returns to Kolín on failure. Only an explicit retry
+// restarts the film with a new platform and a full clock.
 // Part one's maker, loaded when the campaign first needs it: at boot when it
 // is being played, or when a finished one is started again from the settings.
 async function journeyFactory() {
@@ -519,8 +521,18 @@ function quitCampaign() {
 // The start of the part that waits: its mark in the world and the gate into it.
 const campaignGate = startGate();
 let startMark = null;
+function navigateCampaign(id) {
+  if (game.mode !== 'play' || net || storyOver || !worldMap) return false;
+  const part = career.choosePart(id);
+  if (!part) return false;
+  campaignGate.armed = false;
+  phone.close();
+  worldMap.setWaypoint(part.at.x, part.at.z);
+  ui_hint('Navigace · ' + part.place + ' · Vstup do značky na startu.');
+  return true;
+}
 function pumpCampaignStart(dt) {
-  const next = game.mode === 'play' && !net ? career.nextPart() : null;
+  const next = game.mode === 'play' && !net ? career.waitingPart() : null;
   if (next || startMark) {
     startMark ??= campaignMark(scene);
     startMark.update(dt, next, next ? world.heightAt(next.at.x, next.at.z) : 0, player.pos.x, player.pos.z);
@@ -528,7 +540,7 @@ function pumpCampaignStart(dt) {
   // (the gate is told every frame, a closed start included: while a part runs,
   // or a card is up, it forgets the mark, so the part that waits again after
   // it never begins under his feet: part one ends ON part two's start)
-  const open = next && !storyOver && !arrest && !journey && !meeting && !heist && !vitals.down() && !game.heli && !game.jet;
+  const open = next && !phone?.isOpen && !storyOver && !arrest && !journey && !meeting && !heist && !vitals.down() && !game.heli && !game.jet;
   if (gateStep(campaignGate, open && !player.bike ? next : null, player.pos.x, player.pos.z, !!(game.car || player.inCar))) startCampaign(next.id);
 }
 window.addEventListener('atc:campaigns', (e) => {
@@ -538,7 +550,7 @@ window.addEventListener('atc:campaigns', (e) => {
     play: (id) => { close(); startCampaign(id); },
     quit: () => { close(); quitCampaign(); },
     // the navigation to the start of the part that waits
-    route: (p) => { close(); worldMap?.setWaypoint?.(p.at.x, p.at.z); ui_hint('Navigace: ' + p.place); },
+    route: (p) => { close(); navigateCampaign(p.id); },
   });
 });
 function failStory(why) {
@@ -552,20 +564,44 @@ function failStory(why) {
     train: 'Poslední vlak odjel', busted: 'Zatkli tě', death: 'Zemřel jsi',
     estate: 'Vaškův kombík je na odpis', vasek: 'Ztratil jsi Vaška',
   }[why], 'Zpátky do Kolína'];
-  veil.querySelector('strong').textContent = 'Mise selhala · ' + head;
-  veil.querySelector('span').textContent = line;
-  document.body.append(veil);
-  requestAnimationFrame(() => veil.classList.add('on'));
+  const part = heist ? 'part2' : 'part1';
+  veil.querySelector('strong').textContent = partOf(part).title;
+  veil.querySelector('span').textContent = 'Nový pokus';
   retry.mark();            // he has seen its films: from now on T skips them
-  storyOver = overCard({ veil });
+  // Release the scene on the first safe step outside its own update.
+  storyOver = overCard({ veil, part, t:MOVE_AT, failure:head, detail:line });
+}
+function offerStoryRetry(o) {
+  const memory = career.memoryPart();
+  const label = memory ? (memory === 1 ? '7A' : '7B') : partOf(o.part).n;
+  missionFailed(label, o.failure, {
+    ctx:{phone,worldMap}, detail:o.detail,
+    retry() {
+      if (storyOver !== o) return;
+      o.failure = null;
+      if (o.part === 'part1') career.restartStory();
+      document.body.append(o.veil);
+      o.veil.classList.add('on');
+    },
+    free() {
+      if (storyOver !== o) return;
+      campaignGate.armed = false;
+      // Leaving a memory restores the real character at its entry point.
+      // Keep the disposable world blocked while that document unloads.
+      if (!memory) storyOver = null;
+      career.quitCampaign();
+    },
+  });
 }
 function pumpStoryOver(dt) {
   const o = storyOver;
-  if (!o) return;
+  if (!o || (o.failure && o.moved)) return;
   // (js/story-over.js keeps the card's clock: a death UNDER the card, while the
   // start is still being built, makes this move and its revive due again)
   if (dueMove(o, dt, vitals.down())) {
     world.incidents?.reset();
+    if (o.failure && vasekCar?.sinking) waterPlay.finishSinking(vasekCar);
+    if (o.failure && heist) { heist.close(); heist = null; }
     // part two has its own way back, and its own start when it is replayed
     const two = heist || o.replay === 'part2';
     if (!two) { journey?.dispose(); journey = null; meeting?.close?.(); meeting = null; }
@@ -587,16 +623,24 @@ function pumpStoryOver(dt) {
     wanted.clear?.();
     crimeLaw?.clear();
     let at;
-    if (heist) at = heist.rewind();
+    if (o.part) at = partOf(o.part).at;
     // (a replay begins once: a second move of the same card goes where the first went)
     else if (o.replay) at = o.at ??= career.beginPart(o.replay) ?? { x: player.pos.x, z: player.pos.z };
-    else { career.restartStory(); at = career.startPoint(); }
-    if (Number.isFinite(at.h) && (heist || o.replay === 'part2')) player.heading = at.h;
+    else at = career.startPoint();
+    if (Number.isFinite(at.h) && (o.part || o.replay === 'part2')) player.heading = at.h;
     player.pos.x = at.x; player.pos.z = at.z;
     player.y = world.terrain.heightAt(at.x, at.z);
     world.city.ensureTiles?.(at.x, at.z)?.catch?.(() => {});
     world.terrain.ensure?.(at.x, at.z);
     camInit = false;
+    if (o.failure) {
+      storyClock.release();
+      document.body.classList.remove('story-cinema');
+      resetMissionPlayer();
+      player.speed = player.vy = 0;
+      player.mesh.position.set(at.x,player.y,at.z);
+      return offerStoryRetry(o);
+    }
   }
   // wait for the street to exist again (he may have died in Pardubice)
   const ready = o.moved && world.terrain.ready(player.pos.x, player.pos.z) && world.built.has(chunkKey(player.pos.x, player.pos.z));
@@ -761,12 +805,13 @@ function cancelArrival(error) {
   if (!returnToWelcome(false)) location.reload();
 }
 
-function launchRace(choice) {
+function launchRace(choice, savedTime) {
   if (raceChoice || raceArrival || raceSession || graphics.active !== 'webgpu' || graphicsLost ||
       (choice.organizerBet && (net || choice.live || choice.rival || choice.personal || !career.isFreePlay())) ||
       (choice.live && !validMatch(choice.live)) || (net && choice.live?.role!=='guest') ||
       game.mode !== 'play' || !career.welcomeReady() || vitals.down() || arrest) return false;
-  raceArrival = arrivalShot({scene, world, camera, buses:cityLife.buses,
+  const day = missionDay(choice, savedTime, climate.solar);
+  raceArrival = arrivalShot({scene, world, camera, buses:cityLife.buses, day,
     loadOrganizer:choice.organizerBet ? prepareOrganizer : null,
     guest:choice.live?.role==='guest', move:moveToGrid,
     prepare:()=>prepareRaceStarter(scene,world,camera,radio),
@@ -774,7 +819,7 @@ function launchRace(choice) {
   try {
     // The station save and return ticket are now durable. Switch every
     // subsequent career write, including automatic ones, to a disposable slot.
-    raceChoice = choice;
+    raceChoice = day ? { ...choice, day } : choice;
     stopPremium();
     stopInvites?.();
     if (choice.live) stopEntry=watchEntry(choice.live,cancelArrival);
@@ -839,7 +884,7 @@ function enterGrid(ranked, starter, organizer) {
   welcome?.dispose();
   welcome = freeCar = null;
   overrideSky(null);
-  overrideTod(null);
+  overrideTod(raceChoice.day?.hour);
   resetDevTime();
   peds.max = cyclists.max = 0;
   cyclists.clear();
@@ -1944,7 +1989,7 @@ function nearestEnterableCar() {
   for (const c of parked) {
     // (a car on the deck overhead, or in the street under this bridge, has
     // no door within reach: js/levelsep.js)
-    if (c.damage>=1 || c.driverExit || !sameLevel(py, c.y) || driverless.active.has(c) || c._parkKick || c.remoteCoast) continue;
+    if (c.storyWaiting || c.damage>=1 || c.driverExit || !sameLevel(py, c.y) || driverless.active.has(c) || c._parkKick || c.remoteCoast) continue;
     const d = c.armourKind ? armourRange(c,px,py,pz) : Math.hypot(c.x - px, c.z - pz);
     if (d < bd) { bd = d; best = c; }
   }
@@ -4022,7 +4067,7 @@ function updateHud(dt) {
       hint.innerHTML = (t.label ? t.label + ' · ' : '') + (t.halted
         ? `<b>${t.stopName ?? 'Trať'}</b>` + (t.station ? ` · odjezd za ${Math.ceil(t.dwellLeft ?? 0)} s` : '') + seat
         : `Jedete do <b>${t.nextStopName ?? 'další stanice'}</b>` + seat
-          + (express?.skipping ? '' : ' · <kbd>N</kbd> do další stanice')) + (fare ? ' · ' + fare : '');
+          + (express?.canSkip() ? ' · <kbd>N</kbd> do další stanice' : '')) + (fare ? ' · ' + fare : '');
       hint.classList.remove('hidden');
     }
     else if (!player.inCar && !journey && trains?.nearestBoardable?.(player.pos.x, player.pos.z, 9)?.station) {
@@ -4353,6 +4398,7 @@ function refreshClimate() {
   const weather = raceChoice ? RACE_WEATHER : climateSettings();
   const ms = climateTimeMs();
   Object.assign(climate, sampleClimate(ms, region(), weather, storyClock.active));
+  if (raceChoice?.day) climate.solar = raceChoice.day.solar;
   updateVinohrady(scene, world, player?.pos, getSettings(), weather, climate, ms);
   refreshFoliage(previous);
   nextClimate = performance.now() + 500;
@@ -4738,8 +4784,9 @@ async function boot(graphicsReady, memoryLoan) {
     quiet: () => ui_hint('Řidič neodpovídá'),
   });
   minimap = new Minimap($id('minimap'), city);
-  tickets.baseRailMode = () => boardingMode(net,
-    journey || meeting || heist || career.replayOf(), welcome?.campaign?.());
+  // Enforce fares before the optional Premium UI loads, including multiplayer.
+  tickets.baseRailMode = t => (gameAccount()?.uid ?? null) === premiumOwner
+    ? boardingMode(net || career.multiplayerKey(), express?.connection, t) : 'restricted';
   trains = new Trains(scene, city, {
     canBoard: t => tickets.canBoard(t),
     terrain: world.terrain,   // (the terrain: trains ran 220 m underground)
@@ -4757,13 +4804,19 @@ async function boot(graphicsReady, memoryLoan) {
   // its floor, walls and doors, for the walker (js/city.js, js/railbarrier.js)
   world.rideDeck = trains.deck;
   trainPeople = trainPassengers(trains);
-  express = new Express(trains, city, player);
+  express = new Express(trains, city, player, tickets);
   worldMap = new WorldMap(city, minimap);
+  // Both overlays sample the active actor at draw time, outside career's POI cache.
+  worldMap.kubaPosition = minimap.kubaPosition = () => welcome?.kubaPosition;
   phoneHome = makePhoneHome({
     phone, map:toggleMap, contacts:() => dealer.screen, tickets:() => ticketScreen,
     balance:wallet.money, campaign:() => welcome?.campaign() ?? null,
-    classic:() => career.activeStory()==='done' ? career.campaigns().list : null,
-    playClassic:id => { phone.close(); startCampaign(id); },
+    classic:() => {
+      if (net || career.memoryPart()) return null;
+      const { able, busy, list } = career.campaigns();
+      return able && !busy ? list.filter(part => career.canStart(part.id)) : null;
+    },
+    navigateClassic:navigateCampaign,
   });
   initNavigation(city);   // lazy + optional; never blocks the boot
   // the pumps that have streamed in so far, and every one that arrives later
@@ -5113,7 +5166,7 @@ async function boot(graphicsReady, memoryLoan) {
       walking:walkingNow, blocked:()=>vitals.down() || game.mode!=='play' || !!arrest || !!storyOver ||
         !!journey || !!meeting || !!heist, map:worldMap});
   }
-  input.suspended = code => !!trial?.loading || theftActivity?.busy || antiStrike?.open || !!raceArrival || !!cityReveal ||
+  input.suspended = code => failureOpen() || !!trial?.loading || theftActivity?.busy || antiStrike?.open || !!raceArrival || !!cityReveal ||
     raceSession?.finished || welcome?.filming ||
     ((worldMap?.open || phone?.openingMap) && code !== 'KeyM' && code !== 'KeyP');
   footCombat.viewMuzzle = () => armFoot && firstPerson.indoor.muzzle(camera);
@@ -5296,22 +5349,18 @@ async function boot(graphicsReady, memoryLoan) {
     if (raceSession?.onDown) {
       // The organizer uses a disposable career. Show the death, then
       // return to the saved character without a hospital trip in the race.
-      deathTimer = setTimeout(cancelArrival, 2200);
+      const failedMission = raceChoice?.organizerBet?.mission && !raceSession.locked;
       raceSession.onDown();
+      if (failedMission) cancelArrival();
+      else deathTimer = setTimeout(cancelArrival, 2200);
       return;
     }
-    // In the campaign there is no hospital to wake up in: it starts again.
+    // The failed chapter owns this return, including deaths under its veil.
     // (js/story-over.js deathGoesTo: a replay's black card is the campaign too,
     // though the save still says 'done' and part two is not made before it lifts)
     const inStory = () => deathGoesTo({ chapter: career.activeStory(), journeys: !!startJourney, heist: !!heist, card: !!storyOver }) === 'story';
-    const body = player.ragdoll;
     if (inStory()) {
-      // (still down: a death under the black card is already undone by then,
-      // and must not start the campaign over a second time once the card lifts)
-      setTimeout(() => {
-        if (body !== player.ragdoll) return;
-        if (game.mode === 'play' && vitals.down()) failStory('death');
-      }, 2200);
+      if (game.mode === 'play' && vitals.down()) failStory('death');
       return;
     }
     if (roomAid && !visiting() && !spaceflight?.active) {
@@ -5364,7 +5413,8 @@ async function boot(graphicsReady, memoryLoan) {
   if (career.isFreePlay() && !raceChoice && !skipLoan) {
     freeCar = new FreeCar(world, vehicles, parked);
     // An arriving flight puts the player aboard the aircraft.
-    if (!arrival()?.carry?.flight && (!testTrip || testTrip.returning) && !restoreLoan(freeCar, memoryLoan)) {
+    if (!arrival()?.carry?.flight && (!testTrip || testTrip.returning) && !restoreLoan(freeCar, memoryLoan) &&
+        !career.returningFromMission()) {
       const beside = (regionId() === 'be-liege' || regionId() === 'us-cape') && !sp.saved ? -Math.PI / 2 : 0;
       freeCar.request(player.pos, player.heading + beside);
     }
@@ -5463,6 +5513,7 @@ async function boot(graphicsReady, memoryLoan) {
   world.buildCooldownMs = 60;
   if (MOBILE) touchControls = installTouch({
     hud: $id('hud'), canvas: renderer.domElement, input, ignition: ignitionKey, releaseHorn: siren.release, arms: footCombat.arms,
+    canSkipTrain: () => express?.canSkip(),
     blocked: () => graphicsLost || fistsBusy() || visiting() || shopping() || spaceflight?.active
       || document.body.classList.contains('story-cinema') || raceArrival || cityReveal || raceSession?.finished || storyOver || arrest,
   });
@@ -5633,9 +5684,20 @@ function tick(src) {
     // pictures behind a cold mobile device's first submission.
     const deferUploads = (fromInterval || (MOBILE && $id('enter-overlay'))) &&
       graphics.inWorld && graphics.backend?.pending?.length > 0;
+    // Keep the solo player on the restored spot while deciding. Police,
+    // traffic and held movement keys cannot start a second failure here.
     while (remaining > 0) {
       const dt = Math.min(remaining, 0.05);
       remaining -= dt;
+      if (!net && failureOpen()) {
+        // A distant station may still be streaming after the transfer.
+        if (!career.welcomeReady()) {
+          world.update(dt,player.pos,{onFoot:true});
+          career.update(dt);
+          updateCamera(dt);
+        }
+        break;
+      }
       stepGame(dt, fromInterval || document.hidden || needsLandscape ? 0 : Math.min(elapsed, .5), deferUploads);
     }
     playerHit?.update(Math.min(elapsed,.05), camera);
@@ -6336,6 +6398,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   updateCover(world, eye, performance.now());
   const sheltered = (climate.rain + climate.flakes > .01) && (
     shopping() || journey?.aboard || trains?.riding || flightNow()?.aboard
+    || world.storyCoach?.covered?.(eye.x,eye.z,eye.y)
     || world.stationPassages?.inside(eye.x, eye.z, eye.y)
     || world.interiors?.palac?.garageView(eye.x,eye.z,game.car?.y ?? player.y) && world.interiors.palac.covered(eye.x,eye.z)
     || world.clubs?.inside(player.pos.x,player.pos.z,player.y)
@@ -6432,7 +6495,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
           : 'Odemčeno · plná nádrž · ' + Math.round(d) + ' m od tebe' });
     }
   }
-  if (career.activeStory() === 'forecourt' && vasekCar) {
+  if (!storyOver && career.activeStory() === 'forecourt' && vasekCar) {
     meeting ??= meetVasek(vasekCar, scene, world, worldMap, career.checkpointStory, player, failStory);
     meeting.update(player, dt);
   }
@@ -6834,8 +6897,7 @@ async function start(choice, playLoadingMusic, connectSettings) {
     if ((gameAccount()?.uid ?? null) !== premiumOwner) stopPremium();
     if (accountNotice() && game.mode === 'play') ui?.toast(accountNotice(), 'error');
   });
-  // Begin from the local clock. Multiplayer replaces
-  // this with the server epoch; single player is phased to 06:00 below.
+  // Multiplayer replaces the local clock with the server epoch.
   setEpoch(null);
   // The HUD comes up BEFORE the socket, because the thing it most needs to be
   // able to say is that the socket did not come up.
@@ -6940,7 +7002,7 @@ async function start(choice, playLoadingMusic, connectSettings) {
   applyPolicing(getSettings());
   const chapter = career.activeStory();
   const opening = chapter && chapter !== 'done';
-  const openingHour = opening ? storyHours.street / 24 : 6 / 24;
+  const openingHour = opening ? storyHours.street / 24 : career.campaignTime ?? 6 / 24;
   if (!net) {
     if (raceChoice) setRaceTime(NOON);
     else setSoloTime(openingHour);
@@ -7152,6 +7214,7 @@ function careerHost() {
     game, input, scene, parked, parkedFleet, footCombat,
     hasCargo: car => !!hunting?.cargo(car),
     get loanCar() { return freeCar?.car; },
+    get placement() { return placement; }, get kerb() { return cityLife?.kerb; },
     inspectCar: car => theftActivity?.inspect(car),
     get kubaMarker() { return welcome?.marker; },
     get roadLaw() { return roadLaw; },
@@ -7269,14 +7332,12 @@ function mountWelcome() {
   const host = Object.assign(careerHost(), {
     camera, renderer, phone, wallet, career, vitals, wanted, showPhone, bikes,
     storyCars: heistHost, speakClip, express, tickets, ticketScreen, resetMissionPlayer,
+    exitThroughDoor(car) {
+      if (game.car === car && player.inCar === car && player.seat === 0) leaveCar(true);
+    },
   });
   Object.defineProperty(host, 'police', { get: () => police });
   host.past = memoryHost(host, () => !net && !raceChoice && graphics.active === 'webgpu' && handsFree(), gameAccount);
-  host.jumpToPalac = () => jumpToPalac(host, {
-    exitCar: () => heistHost.exitCar(), loan: freeCar,
-    canMove: () => freeCar && !waterPlay?.active && !raceChoice && !player.doorAnim &&
-      !player.vault && (!game.car || Math.abs(game.car.speed) < .6),
-  });
   host.filmCache = () => graphics.active === 'webgpu' ? graphics.backend?.cache : null;
   if (mobileStart) host.openingPicture = video => {
     if (revealWorld && !graphicsLost && mobileStart.picture(graphics, video)) reveal();
@@ -7327,7 +7388,7 @@ function mountWelcome() {
       startRace(choice) {
         if (!career.saveFreeVisit()) return false;
         const uid = gameAccount()?.uid ?? null;
-        return startVisit({ ...career.live().choice, uid }, () => launchRace(choice), choice);
+        return startVisit({ ...career.live().choice, uid }, launchRace, choice);
       },
     } : null,
     ready: () => game.mode === 'play' && career.welcomeReady() && !document.hidden && !graphicsLost &&

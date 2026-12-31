@@ -41,6 +41,7 @@ import { fetchMapProps, readMapProps } from './map-props/catalog.js';
 import { surveySquares } from './town-squares.js';
 import { finishLawn, roundLawnEnds } from './lawn-ends.js';
 import { stationSquare } from './pardubice-square.js';
+import { serviceBay } from './k-silu.js';
 import { courtGround, courtFences } from './pardubice-court.js';
 import { mapShelters } from './stop-shelters/map.js';
 import { hospitalTile, hospitalLots, hospitalWays } from './hospital-pardubice/plan.js';
@@ -2957,6 +2958,8 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // ids for the resident layers continue past the heavy ones in the same slot
   let roads = stamp(data.roads), rails = stamp(data.rails), paved = stamp(data.paved);
   // Keep the IDs of all mapped features stable across streaming and reloads.
+  if (region().id==='cz' && data.tx===0 && data.tz===0 && roads.some(r=>r.n==='K Silu'))
+    paved = paved.concat(serviceBay((slot+1)*IDS_PER_TILE-1027));
   if (fuelWalks.length) paved = paved.concat(fuelWalks.map((walk,i) =>
     ({ ...walk, _id: (slot + 1) * IDS_PER_TILE - 2048 - i })));
   if (region().czech && hospitalTile(data)) {

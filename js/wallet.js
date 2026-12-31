@@ -195,7 +195,12 @@ export function canEarn(n) {
  * the one price it is guaranteed to be able to afford.
  */
 export function pay(n, what) {
-  const amt = _amount(charge(n));
+  return payFullPrice(charge(n), what);
+}
+
+// Public train tickets cost the posted fare even in a relaxed world.
+export function payFullPrice(n, what) {
+  const amt = _amount(n);
   if (!_afford(amt)) return false;
   if (amt !== 0) _apply(_money - amt, what);
   return true;

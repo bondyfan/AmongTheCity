@@ -1,5 +1,6 @@
 import { directions, distance, FARE, guidance, PALAC, PAVEMENT, roadCue, STATION, toStation } from './route.js';
 import { hullContains } from '../../carhull.js';
+import { speedKmh, warningSpeed } from './speed.js';
 import { missionCredit, missionPassed } from '../../mission-passed.js';
 import { handOff } from '../next/departure.js';
 import { canInteract } from '../activity.js';
@@ -55,7 +56,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
   let voice, handsFree = false, quietUntil = 0, blocked = false;
   let disposed = false, exiting = false, invitation, invited = false;
   let pickup = PALAC, waiting = PAVEMENT;
-  let police;
+  let police, expected = false;
   let returnBy = null, returnPoint = null;
   // Older saves timed the trip from the call. A player can now take a detour.
   delete state.deadline;
@@ -79,9 +80,8 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
     return true;
   }
   function onRoad(dt,car,near,cue) {
-    const threshold = ctx.roadLaw?.threshold;
-    const kmh = (car.vGround ?? Math.abs(car.speed))*3.6;
-    speeding = kmh>threshold && !car.air && !car.airborne && !ctx.wanted?.stars?.() ? speeding+dt : 0;
+    const fast = speedKmh(car)>=warningSpeed(ctx.roadLaw?.limit);
+    speeding = fast && !car.air && !car.airborne && !ctx.wanted?.stars?.() ? speeding+dt : 0;
     queued = near>60 && stopped(car) ? queued+dt : 0;
     if (cue && hintOnce(cue)) return;
     if (ctx.elapsed<hurtUntil && hintOnce('hurt')) return;
@@ -132,10 +132,19 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
     if (failed) returnToStart(ctx,state.origin);
     delete state.origin;
     ctx.save();
-    if (replay && message && !failed) notify('Opakování ukončeno', 'Kampaň zůstává dohraná.');
-    else if (message) notify(message, replay ? 'Kampaň zůstává dohraná.' :
-      mobile ? 'Zavolej Kubovi zpátky ze Zpráv.' : 'P · Zprávy · Zavolat zpět', failed);
+    if (failed) notify(message, undefined, {ctx, retry:retryRide});
+    else if (replay && message) notify('Opakování ukončeno', 'Kampaň zůstává dohraná.');
+    else if (message) notify(message, mobile ? 'Trasu ke Kubovi najdeš ve Zprávách.' : 'P · Zprávy · Navigovat ke Kubovi');
     return true;
+  }
+  // The replay scene may already have unmounted in life. The next update
+  // mounts a fresh passenger with the paid flag and the original ending.
+  function retryRide() {
+    if (ctx.state.kuba !== state || !['explore','life'].includes(ctx.phase)) return;
+    delete state.outcome;
+    state.origin = missionStart(ctx);
+    ctx.setPhase('kuba');
+    ctx.save();
   }
   const miss = text => defer('missed',text);
 
@@ -150,17 +159,31 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
   function decide(accepted) {
     if (disposed || !call || ctx.phase!=='explore') return;
     if (!accepted) return defer('declined','Kuba · Odvoz odložen');
-    if (!controllable(ctx)) return miss('Hovor s Kubou byl přerušen.');
+    if (!controllable(ctx)) {
+      miss('Hovor s Kubou byl přerušen.');
+      return false;
+    }
+    handsFree = ctx.navigateToKuba();
+    return handsFree;
+  }
+
+  function onMyWay() {
     call?.dispose();
     call = null;
+    expected = true;
+  }
+
+  function startPickup() {
+    if (disposed || ctx.phase !== 'explore' || !canInteract(ctx) || !controllable(ctx)) return false;
+    expected = false;
     delete state.outcome;
     state.origin = missionStart(ctx);
     ctx.setPhase('kuba');
-    if (checkPolice()) return;
-    handsFree = true;
-    nav.point(pickup);
+    if (checkPolice()) return false;
+    // Let the waiting encounter release its pin first. drive() takes
+    // ownership on the next frame and remembers the player's own route.
     ctx.save();
-    notify('Palác · Palackého třída',mobile ? 'Telefon · Mapy' : 'M · Mapa s trasou k Paláci');
+    return true;
   }
 
   function begin() {
@@ -180,7 +203,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
       if (!controllable(ctx)) miss('Hovor s Kubou byl přerušen.');
       return;
     }
-    if (state.outcome) return;
+    if (state.outcome || expected) return;
     const available = canInteract(ctx) && controllable(ctx);
     if (Number.isFinite(state.called)) {
       // Reloading during the ring leaves one message instead of a second call.
@@ -239,7 +262,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
     const train = !ctx.state.next.completed && ctx.state.next.transfer !== 'done';
     if (train) ctx.state.next.transfer = 'train';
     const amount = missionCredit(ctx.wallet,pay ? FARE : 0,'Kuba · odvoz na nádraží');
-    const saved = ctx.save();
+    const saved = ctx.save({passed:true});
     // On a replay the driver can go straight back to the organizer.
     if (!train) speak?.('thanks');
     passed('Hoď mě na nádraží',{amount, detail:saved === false ? 'Postup se nepodařilo uložit.' :
@@ -283,7 +306,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
     const show = text => hud.update(dest,text,vehicle ? null : kuba?.body);
     const near = distance(atStop ? vehicle : pos,dest);
     if (!kuba && near<150) {
-      kuba = passenger(ctx,waiting);
+      kuba = ctx.takePickupPassenger?.() ?? passenger(ctx,waiting);
       if (state.picked) warmSpeech?.('reboard','blocked');
       else warmSpeech?.('door','pickup','blocked');
     }
@@ -372,6 +395,9 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
 
   return {
     get ringing() { return !!call?.ringing; },
+    get expected() { return expected; },
+    // Before his body streams in, use his pavement spot, not the road GPS.
+    kubaPosition: () => disposed || state.outcome ? null : kuba ? kuba.position() : waiting,
     get waitingForReboard() { return ctx.phase==='kuba' && !!state.picked && (!vehicle || !!returnPoint); },
     get waitingInCar() { return !!returnPoint; },
     answer() { return !!call?.ringing && begin(); },
@@ -380,7 +406,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
       invitation.stop();
       return true;
     },
-    begin,
+    begin, onMyWay, startPickup,
     target,
     route() {
       if (disposed || ctx.phase!=='kuba') return false;

@@ -10,22 +10,22 @@ const {Player}=await import('../js/player.js');
 const {installDummies}=await import('../js/characters/dummy.js');
 const {Wildlife}=await import('../js/wildlife/herd.js');
 const {ANIMALS}=await import('../js/wildlife/models.js');
-const {Vehicles}=await import('../js/vehicles.js');
+const {Vehicles,carShape}=await import('../js/vehicles.js');
 const {createHunting}=await import('../js/hunting/carry.js');
 const {createHuntTrunk}=await import('../js/hunting/trunk.js');
 const {createHuntSale}=await import('../js/hunting/sale.js');
 installDummies();
 
-function setup(t,species='roe') {
+function setup(t,species='roe',scale=1) {
   wallet.reset();
   const scene=new Scene(), player=new Player(scene,0,0,0,'hunter:1');
   const input={keys:new Set(),moveX:0,moveZ:0}, cars=[], game={mode:'play'};
   const world={surfaceY:()=>({y:0}),supportY:()=>0,collide:()=>false,city:{chunkIndex:{get:()=>({})}}};
   const herd=world.wildlife=new Wildlife(scene,world);
-  const a=herd.add({species,x:0,y:0,z:-1.12,heading:Math.PI*.5,scale:1,id:'w2,0/1'});
+  const a=herd.add({species,x:0,y:0,z:-1.12,heading:Math.PI*.5,scale,id:'w2,0/1'});
   const trunk=createHuntTrunk(),sale=createHuntSale();
-  const s={a,player,world,herd,scene,cars,game,input,stowed:0,visit:null};
-  const hunt=s.hunt=createHunting({world,scene,player,game,wallet,notify:()=>{},visit:()=>s.visit,
+  const s={a,player,world,herd,scene,cars,game,input,stowed:0,visit:null,notes:[]};
+  const hunt=s.hunt=createHunting({world,scene,player,game,wallet,notify:m=>s.notes.push(m),visit:()=>s.visit,
     stow:()=>s.stowed++,trunk,sale:{...sale,update(ctx){s.ctx=ctx;sale.update(ctx);}}});
   s.step=(n=1,interrupt=false)=>{
     for(let i=0;i<n;i++) {
@@ -262,8 +262,8 @@ const { withTrunkFinds }=await import('../js/hunting/trunk-finds.js');
 const { kitInCar }=await import('../js/hunting/trunk-gear.js');
 const { buyStrap,strapCount,STRAP_ID }=await import('../js/stores/tie-downs.js');
 
-function roofSetup(t,found=false) {
-  const s=setup(t,'stag'),{hunt,player,cars,world,step,a}=s;
+function roofSetup(t,{found=false,kind='octaviaCombi',scale=1}={}) {
+  const s=setup(t,'stag',scale),{hunt,player,cars,world,step,a}=s;
   s.collect();
   const values=new Map();
   const store={getItem:k=>values.get(k),setItem(k,v) {
@@ -273,7 +273,7 @@ function roofSetup(t,found=false) {
   const bag=new Bag(withCargoKits(withTrunkFinds(store)));
   world.stores={bag};
   const fleet=new Vehicles(s.scene);
-  const car=fleet.add('octaviaCombi',0,0,0);
+  const car=fleet.add(kind,0,0,0);
   t.after(()=>{for(const c of fleet.cars) fleet.remove(c);});
   car.unlocked=true;
   for(let i=0;i<100;i++) {
@@ -295,7 +295,7 @@ function roofSetup(t,found=false) {
     return o;
   }
   stand();
-  assert.match(offer().label,/Chybí/);
+  assert.match(offer().label,/Položit na střechu.*bez popruhů/);
   if(!found) {
     assert.ok(buyStrap(bag,wallet));
     const stale=offer();
@@ -354,11 +354,96 @@ test('one kit per rig, guarded saves, full bag, stream and disposal', t=>{
   assert.equal(a.root.parent,null);
 });
 
+for(const kind of ['compactSUV','short4x4','ranger']) test(kind+' takes a large stag first and a found kit later',t=>{
+  const {car,bag,hunt,stand,use,a,notes,step}=roofSetup(t,{found:true,kind,scale:1.06});
+  const root=a.root,body=car.mesh.userData.body;
+  const load=use(/Položit na střechu/);
+  assert.equal(load.run(),false);
+  assert.match(notes.at(-1),/sklouznout/);
+  assert.equal(hunt.held,null);
+  assert.deepEqual(hunt.contents(car),[a]);
+  assert.equal(root.parent,body);
+  assert.ok(root.visible && root.scale.x===a.scale);
+  assertRoofContact(car,a);
+  const home=root.position.clone();
+  const nearHome=()=>root.parent===body && root.visible && root.position.distanceTo(home)<1e-6;
+  const loose=use(/Upnout/);
+  assert.match(loose.note,/kufru.*benzínce/);
+  assert.equal(strapCount(bag),0);
+  assert.equal(car.mesh.getObjectByName('cargo-tie-downs'),undefined);
+  assert.ok(nearHome());
+  use(/Sundat/,true);
+  assert.equal(hunt.held,a);
+  assert.deepEqual(hunt.contents(car),[]);
+  stand(1.54,.7);
+  use(/Položit/);
+  stand(0,car.len*.5+.8);
+  use(/Otevřít/);
+  const kit=use(/Vzít popruhy/);
+  assert.equal(kit.run(),false);
+  assert.match(notes.at(-1),/bočních dveří.*Upnout/);
+  use(/Zavřít/);
+  assert.ok(nearHome());
+  assert.equal(strapCount(bag),1);
+  stand();
+  assert.equal(loose.run(),false);
+  const tie=use(/Upnout/);
+  assert.equal(tie.run(),false);
+  assert.equal(tie.alt.run(),false);
+  assert.equal(strapCount(bag),0);
+  assert.equal(car.mesh.getObjectByName('cargo-tie-downs').parent,body);
+  car.speed=14;step(20);car.speed=0;step(20);
+  assert.ok(nearHome());
+  use(/Uvolnit/);
+  use(/Sundat/,true);
+  assert.equal(strapCount(bag),1);
+  assert.equal(hunt.held.root,root);
+  assert.deepEqual(hunt.contents(car),[]);
+});
+
+test('roof placement and removal work without an inventory, even after an interrupted lift',t=>{
+  const {world,hunt,car,a,use,stand,step}=roofSetup(t,{found:true});
+  delete world.stores;
+  use(/Položit.*bez popruhů/);
+  use(/Upnout/);
+  const lift=use(/Sundat/,true,12);
+  stand(4,4);
+  step(65);
+  assert.equal(lift.run(),false);
+  assert.equal(hunt.held,null);
+  assert.deepEqual(hunt.contents(car),[a]);
+  stand();
+  use(/Sundat/,true);
+  assert.equal(hunt.held,a);
+  assert.deepEqual(hunt.contents(car),[]);
+});
+
+test('a shifted roof load stays put on a failed save and is centred when tied',t=>{
+  const {a,car,bag,store,step,use}=roofSetup(t,{found:true});
+  use(/Položit/);
+  const home=a.root.position.clone();
+  car.speed=1;step(36);
+  for(let i=1;i<=30;i++) {car.speed=1-i/30;step();}
+  const shifted=a.root.position.clone();
+  assert.ok(shifted.distanceTo(home)>.05);
+  assert.ok(buyStrap(bag,wallet));
+  store.fail=true;
+  use(/Upnout/);
+  assert.ok(a.root.position.distanceTo(shifted)<1e-6);
+  assert.equal(strapCount(bag),1);
+  store.fail=false;
+  use(/Upnout/);
+  assert.ok(a.root.position.distanceTo(home)<1e-6);
+  assert.equal(strapCount(bag),0);
+});
+
 test('a kit at the centre never blocks taking an animal at the edge, even with full inventory',t=>{
-  const {car,bag,hunt,stand,offer,use,a,herd,player,step}=roofSetup(t,true);
+  const {car,bag,hunt,stand,offer,use,a,herd,player,step,notes}=roofSetup(t,{found:true});
   stand(0,3.35);
   use(/Otevřít/);
   assert.match(offer().label,/Nevejde/);
+  use(/střecha z boku/);
+  assert.match(notes.at(-1),/bez popruhů/);
   use(/Zavřít/,true);
   stand(4,4);
   use(/Odložit/,false,160);
@@ -385,7 +470,9 @@ test('a kit at the centre never blocks taking an animal at the edge, even with f
 });
 
 for(const event of ['secured','turn','impact','brake','slope']) test('exposed cargo dynamics: '+event,t=>{
-  const s=roofSetup(t),{hunt,car,a,player,world,game,step,use,bag,scene,cars}=s;
+  const empty=event==='brake';
+  const s=roofSetup(t,{found:empty}),{hunt,car,a,player,world,game,step,use,bag,scene,cars}=s;
+  if(empty) use(/Položit.*bez popruhů/);
   const root=a.root;
   if(event==='secured') use(/Upnout/);
   const local=root.position.clone();
@@ -436,7 +523,7 @@ for(const event of ['secured','turn','impact','brake','slope']) test('exposed ca
   for(let i=0;i<185;i++)drive();
   assert.ok(a.rest && a.root.visible);
   assert.equal(a.y,8);
-  assert.equal(strapCount(bag),1);
+  assert.equal(strapCount(bag),empty?0:1);
   game.car=null;
   car.speed=0;
   Object.assign(player.pos,{x:a.x,z:a.z+.7});
@@ -550,9 +637,8 @@ test('an animal on the roof does not consume boot capacity or change which catch
   assert.equal(strapCount(bag),0);
 });
 
-test('the flank rests on the roof even when a lower antler overhangs the windscreen',async t=>{
-  const {car,a}=roofSetup(t);
-  const {S}=(await import('../js/vehicles.js')).carShape(car.kind);
+function assertRoofContact(car,a) {
+  const {S}=carShape(car.kind);
   const mesh=a.root.children.find(n=>n.isSkinnedMesh),v=new Vector3();
   a.root.updateMatrixWorld(true);
   let min=Infinity,flank=Infinity;
@@ -562,7 +648,12 @@ test('the flank rests on the roof even when a lower antler overhangs the windscr
     min=Math.min(min,gap);
     if(v.z>S.green.hdrZ && v.z<S.green.cZ) flank=Math.min(flank,gap);
   }
-  assert.ok(min>-.01 && flank<.02,JSON.stringify({min,flank}));
+  assert.ok(min>-.01 && flank<.02,JSON.stringify({kind:car.kind,min,flank}));
+}
+
+test('the flank rests on the roof even when a lower antler overhangs the windscreen',t=>{
+  const {car,a}=roofSetup(t);
+  assertRoofContact(car,a);
 });
 
 function rangerSetup(t) {

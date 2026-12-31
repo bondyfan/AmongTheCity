@@ -117,6 +117,7 @@ function _slew(t) {
 // is our first or measurably better than the one we are using.
 // Returns the offset now in force, in ms, for logging.
 export function setEpoch(serverNowMs, rttMs = null) {
+  if (missionOwner) overrideTod(null);
   resetDevTime();
   const t = mono();
   _reanchor(t); _slew(t);
@@ -201,13 +202,39 @@ export function worldT() {
 // touched, so signals and timetables keep their shared phase underneath.
 // A number 0..1 holds that hour; null gives the day back to the world clock.
 let _todOverride = null;
+let missionOwner = null;
 let roomClock = null;
 // Rebase the sun and HUD at the instant of approval. Leave network timestamps,
 // physics and traffic schedules on their original monotonic clock.
 export function setRoomClock(clock) { roomClock = clock ?? null; }
 export function overrideTod(tod01) {
+  missionOwner = null;
   _todOverride = Number.isFinite(tod01) ? tod01 - Math.floor(tod01) : null;
   if (_todOverride !== null) resetDevTime();
+}
+
+// A scripted jump belongs to this scene until it hands the displayed minute
+// back to solo play. A later scene can take over, even at the very same hour.
+export function missionClock(start, duration = 0) {
+  if (!Number.isFinite(start) || roomRules || raceTime !== null || devTimeMode() !== 'auto') return null;
+  overrideTod(start);
+  const owner = {};
+  missionOwner = owner;
+  let elapsed = 0;
+  return {
+    tick(dt) {
+      if (missionOwner !== owner || !(dt > 0)) return;
+      elapsed = Math.min(duration, elapsed + dt);
+      const day = start + elapsed / 86400;
+      _todOverride = day - Math.floor(day);
+    },
+    dispose() {
+      if (missionOwner !== owner) return;
+      const end = _todOverride;
+      overrideTod(null);
+      if (!_synced && !roomRules && raceTime === null && _skyOverride === null) setSoloTime(end);
+    },
+  };
 }
 
 // THE STORY'S OWN LIGHT. The campaign's clock says eight in the evening, and
@@ -290,6 +317,7 @@ export function offsetMs() { return _offsetMs; }
 
 // Test hook / hard reset — forget the server and re-anchor to this machine.
 export function resetClock() {
+  if (missionOwner) overrideTod(null);
   raceTime = null;
   roomClock = null;
   resetDevTime();

@@ -2,6 +2,7 @@ import { FINISH } from '../../../../server-city/races/course.js';
 import { MOBILE } from '../../../mobile.js';
 import { fill } from '../../../fuel.js';
 import { releaseCar } from '../car-release.js';
+import { waitingCar } from '../waiting.js';
 import { passenger } from '../../kuba/passenger.js';
 import { distance } from './route.js';
 import { drive } from './drive.js';
@@ -22,14 +23,35 @@ function serviceSpot(ctx) {
   }
 }
 
-export function mount(ctx,mission) {
+function arrival(ctx) {
   const spot=serviceSpot(ctx);
-  if (!spot) {
+  if (!spot) return;
+  const car=ctx.storyCars.addCar('van',spot.x,spot.z,start.h,0xeaeae4);
+  try {
+    const kuba=passenger(ctx,{
+      x:car.x+Math.cos(start.h)*1.95,
+      z:car.z-Math.sin(start.h)*1.95,
+    });
+    return { car, kuba };
+  } catch (error) {
+    ctx.storyCars.removeCar(car);
+    throw error;
+  }
+}
+
+export function stage(ctx) {
+  const cast=arrival(ctx);
+  if (cast) return waitingCar(ctx,cast,()=>cast.kuba.dispose());
+}
+
+export function mount(ctx,mission) {
+  const cast=mission.waiting?.take() ?? arrival(ctx);
+  if (!cast) {
     mission.fail('Uvolni prostor pro dodávku u cíle závodu.');
     return { update(){}, use(){return false;}, dispose(){} };
   }
-  const {storyCars}=ctx;
-  let van,kuba,view,trip,disposed=false;
+  const {car:van,kuba}=cast;
+  let view,trip,disposed=false;
   function dispose() {
     if (disposed) return;
     disposed=true;
@@ -39,13 +61,8 @@ export function mount(ctx,mission) {
     releaseCar(ctx,mission,van);
   }
   try {
-    van=storyCars.addCar('van',spot.x,spot.z,start.h,0xeaeae4);
     Object.assign(van,{story:true,unlocked:true,ignition:'running'});
     fill(van,15);
-    kuba=passenger(ctx,{
-      x:van.x+Math.cos(start.h)*1.95,
-      z:van.z-Math.sin(start.h)*1.95,
-    });
     view=scenery(ctx,van);
     trip=drive(ctx,mission,van,kuba,view,MOBILE);
     trip.begin();
@@ -55,5 +72,5 @@ export function mount(ctx,mission) {
   }
   // The host handles both E and mobile Akce, including the normal door
   // animation and taking the driver's seat. No key listeners to detach.
-  return {update:trip.update, use(){return false;}, afterCamera:trip.afterCamera, dispose};
+  return {kubaPosition:kuba.position, update:trip.update, use(){return false;}, afterCamera:trip.afterCamera, dispose};
 }

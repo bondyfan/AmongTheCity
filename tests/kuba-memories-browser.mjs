@@ -116,7 +116,10 @@ try {
   async function play(part) {
     await phone();
     if (part===1) await button('Přeskočit dohranou část 7A').waitFor();
-    await reload(()=>button(part===1?'Spustit 7A':'Spustit 7B').click());
+    await button('Navigovat k Vaškově garáži').click();
+    await button('Začít').waitFor();
+    assert.equal(await page.evaluate(()=>!!history.state?.kubaMemory),false);
+    await reload(()=>button('Začít').click());
     await ready(part);
   }
   await page.goto(url,{waitUntil:'domcontentloaded'});
@@ -141,7 +144,7 @@ try {
   await reload(()=>page.evaluate(()=>__atc.career.completeHeist()));
   assert.equal((await ready(0)).past,2);
   await phone();
-  await button('Vrátit se k Vaškovi').waitFor();
+  await button('Navigovat k Vaškovi').waitFor();
   assert.deepEqual(errors,[]);
   console.log('7A cancellation, separate 7A/7B starts and returns, profile, wallet and garage offer OK');
 } catch (error) {

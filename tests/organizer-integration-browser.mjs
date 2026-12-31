@@ -70,9 +70,10 @@ async function grid(label) {
   await wait(()=>!probe().raceArrival && probe().raceSession?.prepared);
   await api();
   const grid=await page.evaluate(()=>{
-    const {raceSession:r,raceChoice}=probe();
+    const {raceSession:r,raceChoice,climate}=probe();
     const car=__atc.game.car, rival=r.rivalCar;
-    return {x:car.x,z:car.z,kind:car.kind,speed:car.speed,rival:rival.kind,locked:r.locked,
+    return {tod:__atc.tod,solar:climate.solar,night:__atc.sky.nightK,
+      x:car.x,z:car.z,kind:car.kind,speed:car.speed,rival:rival.kind,locked:r.locked,
       visible:rival.mesh.visible && !!rival.mesh.parent,otherSpeed:rival.speed,money:__atc.wallet.money(),
       actors:__atc.traffic.actors?.includes(rival),bet:raceChoice.organizerBet,traffic:__atc.traffic.cars.size};
   });
@@ -82,6 +83,10 @@ async function grid(label) {
   assert.equal(grid.otherSpeed,0);
   assert.equal(grid.x,START.x);
   assert.equal(grid.bet.mission,mission);
+  if (mission) {
+    assert.equal(grid.tod,(await saved()).tod);
+    assert.ok(grid.solar.sd<0 && grid.night>.5,'the winter evening must survive the race transition');
+  }
   assert.equal(grid.money,(await saved()).money);
   await wait(()=>document.querySelector('.db-count')?.dataset.cue==='3',null,50000);
   await shot(label+'-grid');
@@ -121,7 +126,13 @@ async function npcFirst() {
       c.z=f.z;
     },FINISH);
   }
-  await page.locator('.db-receipt[data-outcome=loss]:visible').waitFor();
+  if (mission) {
+    await button('Opakovat misi').waitFor({timeout:180000});
+    await ready();
+    assert.equal(await receipt(),undefined);
+    assert.match(await page.locator('.kb-failure').innerText(),/Pořadatel dojel první/);
+    assert.ok(await page.evaluate(()=>!__atc.player.inCar && !__atc.game.car && !probe().raceSession));
+  } else await page.locator('.db-receipt[data-outcome=loss]:visible').waitFor();
   await shot('loss');
   console.log('NPC first',await receipt());
 }
@@ -187,6 +198,7 @@ async function playerFirst() {
   await shot('handover');
   await button('Pokračovat ve městě').waitFor({timeout:40000});
   await shot('win');
+  if (mission) assert.equal(await page.evaluate(()=>__atc.tod),(await saved()).tod);
   if (mode==='fast') {
     const outcome=await page.evaluate(()=>({
       deaths:window.raceDeaths,hp:__atc.vitals.hp(),before:window.approachHP,down:__atc.vitals.down(),
@@ -223,7 +235,7 @@ async function scenario() {
   assert.equal((await saved()).money,2891);
   assert.equal(await receipt(),undefined);
   await offer(420);
-  const old=await page.evaluate(()=>performance.timeOrigin);
+  let old=await page.evaluate(()=>performance.timeOrigin);
   await page.locator('.db-bet .db-primary').click();
   if (mode!=='failure') await grid('first');
   let expected=2891;
@@ -231,8 +243,8 @@ async function scenario() {
   if (mode==='loss') {
     await npcFirst();
     expected=0;
-    await page.getByText(/Návrat k nádraží za/).waitFor();
-    // No click on the receipt. The game must restore the station on foot.
+    await page.keyboard.press('Escape');
+    await page.locator('.kb-failure').waitFor({state:'detached'});
   }
   if (mode==='reload') {
     await page.reload({waitUntil:'domcontentloaded'});
@@ -245,10 +257,16 @@ async function scenario() {
     await npcFirst();
     expected=mission ? 0 : expected-420;
     assert.equal((await saved()).money,expected);
-    await button(mission?'Hrát znovu':'Nová sázka').click();
-    assert.equal((await receipt()).outcome,'loss');
-    if (mission) await button('Jet bez sázky').click();
-    else {
+    if (mission) {
+      const restored = await snapshot();
+      assert.deepEqual(restored.car,before.car);
+      assert.ok(Math.hypot(restored.pos.x-before.pos.x,restored.pos.z-before.pos.z)<.5);
+      old=await page.evaluate(()=>performance.timeOrigin);
+      await button('Opakovat misi').click();
+      assert.equal(await page.evaluate(()=>probe().raceChoice?.organizerBet.stake),0);
+    } else {
+      await button('Nová sázka').click();
+      assert.equal((await receipt()).outcome,'loss');
       await page.locator('.db-receipt input').fill('37');
       await page.locator('.db-receipt .db-primary').click();
     }
@@ -309,7 +327,7 @@ async function checkReturn(before,old,win,expected) {
   assert.equal(await page.evaluate(()=>__atc.input.suspended?.() || false),false);
   await page.keyboard.press('p');
   await button('Kampaně').click();
-  if (win) await button('Hrát znovu od Paláce').waitFor();
+  if (win) await button('Navigovat k Paláci · opakovat odvoz').waitFor();
   await page.keyboard.press('Escape');
   if (!win) {
     await offer(1);

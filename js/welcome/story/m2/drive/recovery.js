@@ -33,7 +33,7 @@ function sweep(c,time) {
   return {...offset(c,0,travel/2),heading:c.heading,len:c.len+Math.abs(travel),wid:c.wid};
 }
 
-function paved(ctx,lead,p) {
+export function paved(ctx,lead,p) {
   const world=ctx.world;
   for (const side of [-1,1]) {
     const {x,z}=offset(p,side*lead.wid/2,0);

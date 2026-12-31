@@ -24,7 +24,7 @@ function line() {
 }
 const DT = 1 / 15;
 
-// The game's own wiring (js/main.js), with a purse instead of the wallet.
+// Test ordinary sales and conductor logic independently of the access gate.
 function game(money = 1000) {
   // (the rider waits well off the line: a body standing where a coach stops is aboard it)
   const g = { money, said: [], rider: { pos: { x: 400, z: 400 }, y: 0 } };
@@ -32,6 +32,7 @@ function game(money = 1000) {
     pay: (n) => (g.money >= n ? ((g.money -= n), true) : false),
     say: (event, data) => g.said.push([event, data]),
   });
+  g.tk.baseRailMode = () => 'tickets';
   g.tr = new Trains(scene, line(), { onBoard: (t) => g.tk.board(t), onAlight: () => g.tk.alight() });
   g.tr.update(0.01, null);
   g.tr.player = g.rider;
@@ -270,7 +271,7 @@ test('the ticket screen: where he is, the trains there, the prices, what he hold
   assert.deepEqual(s.lines, [A + ' · 1,5 km']);
   assert.deepEqual(s.offers.map((o) => [o.kind, o.price, o.can]), [['os', PRICE.train.local, true], ['r', PRICE.train.ticket, false]]);
   assert.match(s.offers[1].why, /Chybí ti/);
-  assert.match(s.note, /přirážku/);
+  assert.match(s.note, /před nástupem/);
   // at the station, nothing there yet
   s = ticketScreen({ tickets: g.tk, trains: g.tr, x: 20, z: 30, money: g.money });
   assert.equal(s.place, A);

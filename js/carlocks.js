@@ -49,6 +49,7 @@ export function lockDraw(car) {
 
 /** Does this parked car refuse the handle? */
 export function isLocked(car) {
+  if (car?.story && (car.delivered || car.storyWaiting)) return true;
   if (relaxed || !car || car.owned || car.unlocked) return false;
   return lockDraw(car) >= (ordinaryFreePlay ? FREE_OPEN_SHARE : OPEN_SHARE);
 }

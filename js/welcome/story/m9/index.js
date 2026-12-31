@@ -1,6 +1,7 @@
 import { storyRecording } from '../../../audio.js';
 import { parkMotion } from '../../../carcontrol.js';
 import { releaseCar } from '../car-release.js';
+import { waitingCar } from '../waiting.js';
 import { hullContains } from '../../../carhull.js';
 import { tilesReady } from '../../../startplace.js';
 import { passenger } from '../../kuba/passenger.js';
@@ -12,6 +13,35 @@ import { dialogue } from './dialogue.js';
 import { card, morning, shotHud } from './ending.js';
 
 export const start = AUCTION;
+
+function lane(stall) {
+  const {m,right}=local(stall);
+  return m>0 && m<30 && right>-4 && right<6;
+}
+
+const blocked = (ctx,bay) => [...ctx.vehicles.cars].some(v=>distance(v,bay)<2.9+v.len/2);
+const mercedes = (ctx,bay) => ctx.storyCars.addCar('mercedes',bay.x,bay.z,bay.h,0xb7bcc3);
+
+export function stage(ctx) {
+  const bay = ramp(5.2);
+  if (distance(ctx.player.pos,bay)<2.7) return;
+  // Free generated stalls without replacing the organizer's reservation.
+  const lots = ctx.parkingLots;
+  if (lots?.reserveBays) {
+    const previous = lots.reservedBays;
+    lots.reserveBays(lane)();
+    lots.reservedBays = previous;
+  }
+  if (blocked(ctx,bay)) return;
+  const car = mercedes(ctx,bay);
+  try {
+    const sticker = tag(car);
+    return waitingCar(ctx,{car,sticker},sticker);
+  } catch (error) {
+    ctx.storyCars.removeCar(car);
+    throw error;
+  }
+}
 
 export function mount(ctx, mission) {
   const {world, player, game, storyCars, camera} = ctx;
@@ -86,20 +116,17 @@ export function mount(ctx, mission) {
     if (!car) {
       // Only generated, unclaimed parking stalls may be released here.
       if (!ctx.parkingLots?.reservedBays && !releaseBays) {
-        releaseBays=ctx.parkingLots?.reserveBays(stall=>{
-          const {m,right}=local(stall);
-          return m>0 && m<30 && right>-4 && right<6;
-        });
+        releaseBays=ctx.parkingLots?.reserveBays(lane);
       }
       bay=ramp(5.2);
-      const obstruction=[...ctx.vehicles.cars].some(v=>distance(v,bay)<2.9+v.len/2);
-      if (obstruction) {
+      const waiting = mission.waiting?.take();
+      if (!waiting && blocked(ctx,bay)) {
         if (age>15) return fail('Výjezd je zablokovaný. Uvolni cestu u západní brány.');
         return tell('Uvolni místo u západního výjezdu z garáží');
       }
-      car=storyCars.addCar('mercedes',bay.x,bay.z,bay.h,0xb7bcc3);
+      car=waiting?.car ?? mercedes(ctx,bay);
       Object.assign(car,{story:true,unlocked:true,ignition:'running'});
-      sticker=tag(car);
+      sticker=waiting?.sticker ?? tag(car);
       mission.target(bay,'Mercedes · 017');
       speech.play('keys');
     }
@@ -336,5 +363,6 @@ export function mount(ctx, mission) {
     return !!(ctx.active && !finished && !disposed && car && game.car===car &&
       mode!=='meet' && mode!=='escape' && mode!=='palac' && mode!=='safe');
   }
-  return {update,use,afterCamera,dispose};
+  const kubaPosition = () => kuba?.position() ?? room?.kubaPosition();
+  return {kubaPosition,update,use,afterCamera,dispose};
 }

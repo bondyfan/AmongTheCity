@@ -215,6 +215,17 @@ export class WaterPlay {
     return true;
   }
 
+  // A mission can return the driver before the escape animation ends.
+  // Retire that car once, without affecting any other car in the water.
+  finishSinking(car) {
+    const index=this.sinking.findIndex(a=>a.car===car);
+    if(index<0) return false;
+    const [entry]=this.sinking.splice(index,1);
+    if(this.escape===entry) this.reset();
+    this.host.retire(car);
+    return true;
+  }
+
   sink(a,dt) {
     const {car:c,w,sign}=a;
     const v=a.v*dt*sign;

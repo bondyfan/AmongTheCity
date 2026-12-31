@@ -41,6 +41,7 @@ function first(t, replay = false) {
   const ctx = {
     wanted, player, state, active:true, game:{car}, world:{walkY:()=>0},
     get phase() { return state.phase; }, setPhase(p) { state.phase=p; },
+    navigateToKuba() { ride.onMyWay(); return true; },
     get elapsed() { return state.elapsed; },
     vitals:{down:()=>false,hp:()=>100},
     worldMap:{setWaypoint(x,z) { this.waypoint = x == null ? null : {x,z}; }},
@@ -75,7 +76,7 @@ function first(t, replay = false) {
   });
   t.after(()=>ride.dispose());
   const frame = () => ride.update(.8);
-  function accept() { assert.ok(ride.begin()); ctx.decide(true); }
+  function accept() { assert.ok(ride.begin()); ctx.decide(true); ride.startPickup(); }
   function board() { frame(); frame(); assert.ok(state.kuba.picked); }
   function arrive() {
     for (let i=1;i<=30;i++) {
@@ -88,13 +89,16 @@ function first(t, replay = false) {
   return {ctx,state,ride,car,frame,accept,board,arrive};
 }
 
-test('M1 starts at acceptance, catches a pursuit already underway and allows a clean retry',async t=>{
+test('M1 ignores police on the phone and catches a pursuit at pickup, then allows a clean retry',async t=>{
   const {ctx,state,ride,frame,accept,board,arrive} = first(t);
   wanted.add(18);
   assert.ok(ride.begin());
   await Promise.resolve();
   assert.equal(state.kuba.outcome,undefined);
   ctx.decide(true);
+  assert.equal(state.phase,'explore');
+  assert.equal(ctx.saved.kuba.outcome,undefined);
+  assert.equal(ride.startPickup(),false);
   assert.equal(ctx.saved.kuba.outcome,'missed');
   assert.equal(wanted.stars(),1);
   wanted.clear();
@@ -132,7 +136,7 @@ test('M1 catches even a short star while paused and waiting for the driver',asyn
   assert.deepEqual(ctx.earnings,[]);
 });
 
-test('M1 returns on foot to the accepted call, after the player and car have both moved',async t=>{
+test('M1 returns on foot to the pickup, after the player and car have both moved',async t=>{
   const {ctx,state,car,accept} = first(t);
   car.heading = 0;
   car.wid = 2;
@@ -194,6 +198,7 @@ function campaign(t, {hold,replay=false,realTrain=false}={}) {
   const events = [], saves = [];
   const host = {
     wanted, game:{}, player:{pos:{...second.start}}, phone:{close(){}},
+    worldMap:{setWaypoint(x,z) { this.waypoint = x == null ? null : {x,z}; }},
     wallet:{earn:assert.fail}, hint(){}, paused:false,
     speakClip(id,lines,{done}) {
       host.finishLine = done;
@@ -226,7 +231,7 @@ function campaign(t, {hold,replay=false,realTrain=false}={}) {
   const frame = ()=>game.update(.016);
   frame();
   const card = ()=>game.campaign();
-  async function start() { assert.ok(await card().train()); frame(); }
+  async function start() { assert.ok(await (replay ? card().continuation.select(2) : host.startTrain())); frame(); }
   function alight() {
     host.player.pos = {x:-12994.85,z:-861.06};
     host.leg.complete();
@@ -237,13 +242,16 @@ function campaign(t, {hold,replay=false,realTrain=false}={}) {
   return {host,game,events,state,saves,card,frame,start,alight};
 }
 
-test('M2 protects the choice, pending import and approach before the scene mounts',async t=>{
+test('M2 ignores police during navigation and protects the actual start and pending import',async t=>{
   let resolve;
   const f = campaign(t,{hold:new Promise(r=>resolve=r)});
   wanted.add(18);
-  assert.equal(await f.card().train(),false);
+  assert.ok(f.card().train());
+  assert.equal(f.card().stage,'train');
+  assert.deepEqual(f.saves,[]);
+  assert.equal(await f.host.startTrain(),false);
   wanted.clear();
-  const pending = f.card().train();
+  const pending = f.host.startTrain();
   wanted.add(18);
   resolve();
   assert.equal(await pending,false);

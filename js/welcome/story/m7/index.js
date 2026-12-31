@@ -2,6 +2,7 @@ import { SERVICE } from '../m6/site.js';
 import { seatAnchor } from '../../../vehicles.js';
 import { setDriver } from '../../../cardoor.js';
 import { releaseCar } from '../car-release.js';
+import { waitingCar } from '../waiting.js';
 import { fill } from '../../../fuel.js';
 import { SIT_DROP, seatX } from '../../../seating.js';
 import { dressFarm } from '../../../heist-sets.js';
@@ -13,6 +14,39 @@ import { actor, crossing, defence, photograph } from './scenes.js';
 import { pursuit } from './pursuit.js';
 
 export const start = { ...SERVICE };
+
+function workshop(ctx) {
+  const occupied = [ctx.game.car,ctx.loanCar,...ctx.parked].filter(c=>c && dist(c,start)<35);
+  const bay = bays.find(b => dist(ctx.player.pos,b)>2.6 &&
+    occupied.every(c => dist(c,b) > (c.len ?? 5)*.5+2.55));
+  const [shop,kuba] = meetingSpot(occupied) ?? [];
+  if (bay && shop) return {bay,shop,kuba};
+}
+
+export function stage(ctx) {
+  const spot = workshop(ctx);
+  if (!spot) return;
+  const {bay,shop,kuba} = spot;
+  const road = resources(), story = resources();
+  const clear = () => { road.clear(); story.clear(); };
+  try {
+    const friend = actor(ctx,'Kuba',kuba,road.own);
+    const mechanic = actor(ctx,'Tereza',shop,story.own);
+    const car = ctx.storyCars.addCar('octaviaCombi',bay.x,bay.z,bay.h,0x217577);
+    return waitingCar(ctx,{car,at:shop,spot,friend,mechanic,road,story,
+      update() {
+        for (const person of [friend,mechanic]) {
+          const p = person.group.position, to = ctx.player.pos;
+          person.group.rotation.y = Math.atan2(p.x-to.x,p.z-to.z);
+          person.walk(0,0);
+        }
+      },
+    },clear);
+  } catch (error) {
+    clear();
+    throw error;
+  }
+}
 
 export function mount(ctx,mission) {
   const { player, world, storyCars:host, camera } = ctx;
@@ -59,13 +93,21 @@ export function mount(ctx,mission) {
 
   function prepare() {
     // Keep an arriving car intact, including a car parked across the exit.
-    const occupied = [ctx.game.car,ctx.loanCar,...ctx.parked].filter(c=>c && dist(c,start)<35);
-    bay = bays.find(b => occupied.every(c => dist(c,b) > (c.len ?? 5)*.5+2.55));
-    [shop,kuba] = meetingSpot(occupied) ?? [];
-    if (!bay || !shop) return fail('Před servisem není místo. Zaparkuj vedle dílny a zkus to znovu.');
-    friend = actor(ctx,'Kuba',kuba,road.own);
-    mechanic = actor(ctx,'Tereza',shop,story.own);
-    mechanicCar = vehicle('octaviaCombi',bay,0x217577,story.own);
+    const cast = mission.waiting?.take();
+    const spot = cast?.spot ?? workshop(ctx);
+    if (!spot) return fail('Před servisem není místo. Zaparkuj vedle dílny a zkus to znovu.');
+    ({bay,shop,kuba}=spot);
+    if (cast) {
+      ({friend,mechanic,car:mechanicCar}=cast);
+      road.own(cast.road.clear);
+      story.own(cast.story.clear);
+      story.own(() => releaseCar(ctx,mission,mechanicCar));
+      mechanicCar._lockDraw = 1;
+    } else {
+      friend = actor(ctx,'Kuba',kuba,road.own);
+      mechanic = actor(ctx,'Tereza',shop,story.own);
+      mechanicCar = vehicle('octaviaCombi',bay,0x217577,story.own);
+    }
     fill(mechanicCar,18);
     mechanicCar.seats = [mechanic];
     suvs = tails.map(p => vehicle('compactSUV',p,0x101215,road.own));
@@ -268,5 +310,6 @@ export function mount(ctx,mission) {
     direct(false);
   }
   try { prepare(); } catch (error) { dispose(); throw error; }
-  return {update,use,afterCamera,dispose};
+  const kubaPosition = () => friend?.group.parent ? friend.group.position : null;
+  return {kubaPosition,update,use,afterCamera,dispose};
 }

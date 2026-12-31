@@ -1,3 +1,6 @@
+import { bayPosition, STOP_HALF_LENGTH, STOP_HALF_WIDTH } from '../../../k-silu.js';
+export { SHELTER } from '../../../k-silu.js';
+
 // Service loop at Lidl, Husova roundabout, Na Drážce, Dašická, K Silu,
 // Průmyslová. Metres in the CZ tiles 0_-1, 0_0 and 1_0. Points follow the
 // right lane, not the road axis. Third value is a local speed cap in m/s.
@@ -36,12 +39,11 @@ const patrol = [
   [4051.5,343.4], [4055.2,335.9], [4070,344], [4124,371],
 ];
 
-export const SHELTER = { x: 3993, z: 470, h: 3.015 };
 export const distance = (a,b) => Math.hypot(a.x-b.x, a.z-b.z);
 
 export function underRoof(car) {
-  const x = car.x-SHELTER.x, z = car.z-SHELTER.z;
-  return Math.abs(x*.992 + z*.126) < 2.85 && Math.abs(z*.992 - x*.126) < 9;
+  const {u,v}=bayPosition(car);
+  return Math.abs(u)<STOP_HALF_WIDTH && Math.abs(v)<STOP_HALF_LENGTH;
 }
 
 // Round only the last few metres at a bend. A spline through the raw points

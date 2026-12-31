@@ -211,7 +211,7 @@ async function handover() {
   if (!TOUCH) {
     await page.keyboard.press('p');
     await page.getByRole('button',{name:'Kampaně',exact:true}).click();
-    await page.locator('.atc-phone').getByRole('button',{name:'Spustit misi 2',exact:true}).waitFor();
+    await page.locator('.atc-phone').getByRole('button',{name:'Navigovat ke Kubovi na hlavák',exact:true}).waitFor();
     await page.keyboard.press('Escape');
     await wait(()=>!__atc.phone.isOpen);
     await testMap();
@@ -220,7 +220,13 @@ async function handover() {
   await wait(()=>!__atc.game.car && !__atc.player.exiting && !__atc.player.doorAnim);
   await page.waitForTimeout(6000);
   assert.ok(await page.evaluate(()=>__atc.scene.getObjectByName('Kuba')===kuba));
-  if (TOUCH) await panel.getByRole('button',{name:'Spustit misi 2'}).tap();
+  await page.evaluate(()=>{
+    const {x,z}=kuba.position;
+    Object.assign(__atc.player.pos,{x:x+1.6,z});
+    __atc.player.y=__atc.world.walkY(x+1.6,z);
+  });
+  await panel.getByRole('button',{name:'Začít'}).waitFor();
+  if (TOUCH) await panel.getByRole('button',{name:'Začít'}).tap();
   else await page.keyboard.press('e');
   await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('vchodu'),35000);
   const train=await page.evaluate(()=>[__atc.scene.getObjectByName('Kuba')===kuba,__atc.wallet.money(),document.querySelector('.kb-objective').textContent]);
@@ -258,27 +264,49 @@ async function takeCall() {
     await page.keyboard.press('p');
     await page.getByRole('button',{name:'Zprávy',exact:true}).click();
     await shot('callback');
-    await page.getByRole('button',{name:'Zavolat zpět',exact:true}).click();
-  } else if (TOUCH) await press('.kb-banner .kb-yes');
-  else await page.keyboard.press('p');
-  await page.locator('.kb-line').waitFor();
-  await page.waitForTimeout(380);
-  await shot('offer');
-  for (const selector of ['.kb-line .kb-yes','.kb-line .kb-no']) {
-    assert.ok(await page.locator(selector).evaluate(el=>{
-      const {x,y,width,height}=el.getBoundingClientRect();
-      return height>=44 && document.elementFromPoint(x+width/2,y+height/2)===el;
-    }));
+    await page.getByRole('button',{name:'Navigovat ke Kubovi',exact:true}).click();
+  } else {
+    if (TOUCH) await press('.kb-banner .kb-yes');
+    else await page.keyboard.press('p');
+    await page.locator('.kb-line').waitFor();
+    await page.waitForTimeout(380);
+    await shot('offer');
+    for (const selector of ['.kb-line .kb-yes','.kb-line .kb-no']) {
+      assert.ok(await page.locator(selector).evaluate(el=>{
+        const {x,y,width,height}=el.getBoundingClientRect();
+        return height>=44 && document.elementFromPoint(x+width/2,y+height/2)===el;
+      }));
+    }
+    await press('.kb-line .kb-yes');
   }
-  await press('.kb-line .kb-yes');
-  await wait(()=>__atc.career.welcome().phase==='kuba');
   if (TOUCH && CALLBACK) await page.setViewportSize({width:844,height:390});
+  assert.equal(await page.evaluate(()=>__atc.career.welcome().phase),'explore');
+  await page.keyboard.press('e');
+  await wait(()=>!__atc.game.car && !__atc.player.exiting && !__atc.player.doorAnim);
+  const door=await page.evaluate(()=>{
+    const {player,world,worldMap}=__atc;
+    const {x,z}=worldMap.waypoint;
+    const original={x:player.pos.x,z:player.pos.z};
+    Object.assign(player.pos,{x:x+1.6,z});
+    player.y=world.walkY(x+1.6,z);
+    return original;
+  });
+  await page.getByRole('button',{name:'Začít',exact:true}).click();
+  await wait(()=>__atc.career.welcome().phase==='kuba');
+  await page.evaluate(({x,z})=>{
+    Object.assign(__atc.player.pos,{x,z});
+    __atc.player.y=__atc.world.walkY(x,z);
+  },door);
+  await page.keyboard.press('e');
+  await wait(()=>__atc.game.car && !__atc.player.doorAnim);
+  if (await page.evaluate(()=>__atc.game.car.ignition==='off')) await page.keyboard.press('f',{delay:700});
+  await wait(()=>__atc.game.car.ignition==='running');
   await page.waitForTimeout(2100);
   await log('Accepted');
-  assert.ok(await page.evaluate(()=>rideIds.includes('accepted')));
+  assert.equal(await page.evaluate(()=>rideIds.includes('accepted')),!CALLBACK);
   await shot('accepted');
   await checkRadio('.kb-trip');
-  await checkSubtitle();
+  if (!CALLBACK) await checkSubtitle();
   if (TOUCH) {
     await page.setViewportSize({width:390,height:844});
     await page.waitForTimeout(900);
@@ -424,7 +452,7 @@ async function driveAndReload() {
   const heard=await page.evaluate(()=>rideIds);
   console.log('Recorded speech',heard);
   const expected=RESUME ? ['reboard','left','park',...invitation] :
-    ['accepted','pickup','map','turn','access','left','park',...invitation];
+    [...(CALLBACK?[]:['accepted']),'pickup','map','turn','access','left','park',...invitation];
   assert.deepEqual(heard.filter(id=>expected.includes(id)),expected);
   assert.equal(heard.includes(RESUME?'pickup':'reboard'),false);
   assert.equal(greeted.panel,false);

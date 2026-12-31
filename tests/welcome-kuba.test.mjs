@@ -90,6 +90,7 @@ function start(saved,heading=1.93,origin=PALAC) {
     worldMap:{setWaypoint(x,z) { this.waypoint = x==null ? null : {x,z}; }},
     get phase() { return state.phase; },get elapsed() { return state.elapsed; },
     setPhase(p) { state.phase=p; },
+    navigateToKuba() { mod.onMyWay(); return true; },
     save() {
       ctx.saved = parse(serialize({...blank(),money:wallet.money(),welcome:state})).state;
       return true;
@@ -101,8 +102,7 @@ function start(saved,heading=1.93,origin=PALAC) {
     ...speech,
     incoming(ctx,decide) {
       ctx.decide=yes=>{
-        decide(yes);
-        if (yes && ctx.phase==='kuba') speech.speak('accepted');
+        if (decide(yes) && yes) speech.speak('accepted');
       };
       return {
         show() { ctx.ring='ring'; },
@@ -124,7 +124,7 @@ function start(saved,heading=1.93,origin=PALAC) {
       mod.update(.05);
     }
   };
-  function accept() { tick(); assert.ok(mod.answer()); ctx.decide(true); tick(); }
+  function accept() { tick(); assert.ok(mod.answer()); ctx.decide(true); mod.startPickup(); tick(); }
   function drive(path,mps=15) {
     for (const point of path) {
       const n = Math.ceil(distance(car,point)/(.05*mps));
@@ -173,6 +173,9 @@ test('offer waits for control, reload is silent and a decline allows a later cal
   assert.equal(ctx.saved.welcome.phase,'explore');
   assert.equal(mod.begin(),true);
   ctx.decide(true);
+  assert.equal(state.phase,'explore');
+  assert.ok(mod.startPickup());
+  tick();
   assert.equal(state.phase,'kuba');
   assert.deepEqual(ctx.worldMap.waypoint,PALAC);
   assert.equal(wallet.money(),2500);
@@ -197,6 +200,8 @@ test('an ignored ring becomes one persistent callback with no forced navigation'
   later.tick();
   assert.equal(later.mod.begin(),true);
   later.ctx.decide(true);
+  assert.equal(later.state.phase,'explore');
+  assert.ok(later.mod.startPickup());
   assert.equal(later.state.phase,'kuba');
   assert.equal(later.state.kuba.outcome,undefined);
   assert.equal(later.mod.target(),PALAC);
@@ -208,6 +213,7 @@ test('campaign can be started early, suspended in transit and called back again'
   assert.equal(mod.begin(),true);
   assert.equal(ctx.ring,'talking');
   ctx.decide(true);
+  assert.ok(mod.startPickup());
   tick(160);
   assert.equal(car.seats[1],ctx.body);
   assert.equal(mod.cancel(),true);
@@ -220,6 +226,7 @@ test('campaign can be started early, suspended in transit and called back again'
   assert.equal(mod.ringing,false);
   assert.equal(mod.begin(),true);
   ctx.decide(true);
+  assert.ok(mod.startPickup());
   tick(160);
   assert.equal(car.seats[1],ctx.body);
   assert.equal(mod.target(),TURN);
@@ -405,7 +412,7 @@ test('another car cannot stop the countdown, timeout keeps the map and offers a 
   assert.equal(ctx.saved.welcome.kuba.outcome,'missed');
   assert.equal(car.seats[1],null);
   assert.deepEqual(ctx.worldMap.waypoint,{x:-22,z:88});
-  assert.match(events.at(-1),/Jízda skončila.*Zavolat zpět/);
+  assert.match(events.at(-1),/Jízda skončila/);
   assert.equal(wallet.money(),2500);
   assert.ok(mod.begin());
   mod.dispose();
@@ -619,6 +626,7 @@ test('the hands-free exchange survives the approach and only seating or cancella
   assert.ok(mod.begin());
   ctx.decide(true);
   assert.equal(speech.current,'accepted');
+  assert.ok(mod.startPickup());
   assert.equal(mod.cancel(),true);
   assert.equal(speech.current,undefined);
   mod.dispose();
@@ -693,15 +701,15 @@ test('blocked right door never claims the seat, retries quietly, and may be bloc
   mod.dispose();
 });
 
-test('warnings respect police threshold, injuries and saved speech history, and reset on a fresh attempt',()=>{
+test('warnings use the current sign, respect injuries and saved speech history and reset on a fresh attempt',()=>{
   const {ctx,accept,car,tick,mod,speech}=start();
   accept();
   tick(260);
-  car.speed=35;
-  ctx.roadLaw={threshold:130};
+  car.speed=89.9/3.6;
+  ctx.roadLaw={limit:50,threshold:130};
   tick(40);
   assert.ok(!speech.ids.includes('speed'));
-  car.speed=38;
+  car.speed=90/3.6;
   tick(6);
   assert.ok(!speech.ids.includes('speed'));
   tick(100);
@@ -714,7 +722,7 @@ test('warnings respect police threshold, injuries and saved speech history, and 
   mod.dispose();
   const b=start(ctx.saved);
   b.tick(180);
-  b.ctx.roadLaw={threshold:130};
+  b.ctx.roadLaw={limit:50,threshold:130};
   b.car.speed=40;
   b.ctx.health-=20;
   b.tick(90);
@@ -723,6 +731,7 @@ test('warnings respect police threshold, injuries and saved speech history, and 
   b.car.speed=0;
   b.mod.begin();
   b.ctx.decide(true);
+  assert.ok(b.mod.startPickup());
   b.tick(270);
   b.car.speed=40;
   b.tick(20);

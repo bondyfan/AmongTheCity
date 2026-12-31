@@ -29,15 +29,15 @@ function memories(body, story, button, primary) {
     const [label, title, detail] = parts[n];
     if (primary) body.append(heading('Vzpomínka ' + label, title));
     body.append(objective(label, title, detail));
-    body.append(el('p','ph-result','Po návratu budeš mít svoji postavu, auto i peníze.'));
-    body.append(button('Spustit ' + label, 'ph-primary', () => past.play(n + 1)));
+    body.append(el('p','ph-result','Vzpomínku si přehraješ u Vaškovy garáže Na Staré poště. Po návratu budeš mít svoji postavu, auto i peníze.'));
+    body.append(button('Navigovat k Vaškově garáži', 'ph-primary', () => past.navigate(n + 1)));
     const known = past.known();
     if (known > n) body.append(button(known === 2 ? 'Přeskočit dohrané vzpomínky' :
       'Přeskočit dohranou část 7A', 'ph-secondary', past.skip));
   } else {
     if (primary) body.append(heading('Pardubice · současnost', 'Zpátky u Vaška'));
     body.append(objective('7', 'Garáž Na Staré poště', 'Poznáš muže, který přinesl kufřík? Promluv s Vaškem.'));
-    body.append(button('Vrátit se k Vaškovi', 'ph-primary', () => story.select('garage')));
+    body.append(button('Navigovat k Vaškovi', 'ph-primary', () => story.navigate('garage')));
   }
 }
 
@@ -55,7 +55,7 @@ export function continuation(body, story, button) {
       body.append(button('Ukončit misi', 'ph-secondary', story.cancel));
       return;
     }
-    if (story.available(n)) body.append(button('Spustit misi ' + n, 'ph-primary', () => story.select(n)));
+    if (story.available(n)) body.append(button('Navigovat na začátek mise ' + n, 'ph-primary', () => story.navigate(n)));
     else body.append(el('p', 'ph-result', 'Tahle mise zatím není k dispozici.'));
   } else {
     body.append(heading('Příběh dokončen', 'Špinavý prachy'));
@@ -70,16 +70,17 @@ export function continuation(body, story, button) {
   }
   if (through > 3) {
     const replays = el('details', 'ph-replays');
-    replays.append(el('summary', '', 'Znovu si zahrát dokončené mise'));
+    replays.append(el('summary', '', 'Opakování dokončených misí'));
+    replays.append(el('p', 'ph-result', 'Vyber misi pro navigaci. Opakování zahájíš až na místě.'));
     if (ending) replays.append(el('p', 'ph-result', 'Opakování nemění uložený konec ani odměnu.'));
     for (const [id, label] of chapters) {
       if (id > through || !story.available(id)) continue;
-      replays.append(button(id + '. ' + label, 'ph-secondary', () => story.select(id)));
+      replays.append(button(id + '. ' + label, 'ph-secondary', () => story.navigate(id)));
       if (id !== 7 || !past) continue;
       parts.slice(0, past.completed).forEach(([code, name], i) => {
-        replays.append(button(code + '. ' + name, 'ph-secondary', () => past.play(i + 1)));
+        replays.append(button(code + '. ' + name, 'ph-secondary', () => past.navigate(i + 1)));
       });
-      if (past.returned) replays.append(button('Zpátky u Vaška', 'ph-secondary', () => story.select('garage')));
+      if (past.returned) replays.append(button('Zpátky u Vaška', 'ph-secondary', () => story.navigate('garage')));
     }
     body.append(replays);
   }

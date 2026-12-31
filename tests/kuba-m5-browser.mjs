@@ -67,17 +67,18 @@ try {
   console.log('WebGPU active');
   await key('p');
   await button('Kampaně').click();
-  await button('Spustit misi 5').click();
-  await objective('Dojdi ke Kubovi');
+  await button('Navigovat na začátek mise 5').click();
+  await stand(at(-12.15,2.4));
+  await button('Začít').waitFor();
+  assert.equal(await page.locator('.kb-objective').count(),0);
+  await button('Začít').click();
+  await objective('K vratům 05');
   const plate=await page.evaluate(()=>{
     const car=__atc.parked.find(c=>c.story && c.kind==='bmw');
     window.testBMW=car;
     return car.mesh.userData.registration;
   });
   console.log('BMW',plate,await page.evaluate(()=>__atc.tod));
-  await stand(at(-12.15,2.4));
-  await objective('Oslov Kubu');
-  await key('e');
   await wait(()=>document.querySelector('.kb-subtitle')?.textContent.includes('Červený'));
   await shot('m5-car');
   await stand(at(-3.7,6.1));
@@ -171,16 +172,18 @@ try {
   assert.ok(await api());
   const result=await page.evaluate(()=>({
     money:__atc.wallet.money(),through:__atc.career.kubaCampaign().next.story.through,
-    removed:!__atc.vehicles.cars.has(testBMW) && !__atc.parked.includes(testBMW) && !testBMW.mesh.parent &&
-      !testBMW.seats?.some(Boolean) && !__atc.scene.getObjectByName('Noční směna · výdej') && !__atc.world.storyCoach,
+    removed:!__atc.vehicles.cars.has(testBMW) && !__atc.parked.includes(testBMW) && !testBMW.mesh.parent,
+    parked:__atc.vehicles.cars.has(testBMW) && __atc.parked.filter(c=>c===testBMW).length===1 &&
+      !!testBMW.mesh.parent && testBMW.delivered===5 && !testBMW.unlocked && !testBMW.owned,
+    clean:!testBMW.seats?.some(Boolean) && !__atc.scene.getObjectByName('Noční směna · výdej') && !__atc.world.storyCoach,
     onFoot:!__atc.player.inCar && !__atc.game.car,
   }));
-  assert.deepEqual(result,{money:5782,through:finish ? 5 : 4,removed:true,onFoot:true});
+  assert.deepEqual(result,{money:5782,through:finish ? 5 : 4,removed:!finish,parked:finish,clean:true,onFoot:true});
   assert.equal(await page.evaluate(()=>__atc.wanted.heat()),0);
   if (finish) {
     await key('p');
     await button('Kampaně').click();
-    await button('Spustit misi 6').waitFor();
+    await button('Navigovat na začátek mise 6').waitFor();
     await shot('m5-next');
   }
   assert.deepEqual(errors,[]);

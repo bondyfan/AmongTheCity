@@ -1,5 +1,6 @@
 import { setHeadlights } from '../../../car-lights.js';
 import { stopped } from '../../../ignition.js';
+import { bayPosition, STOP_HALF_LENGTH } from '../../../k-silu.js';
 import { dialogue } from './dialogue.js';
 import { distance, makeRoute, SHELTER, underRoof } from './route.js';
 import { HALL } from './site.js';
@@ -43,6 +44,11 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
     hint(ctx.game.car ? 'Vystup a přesedni do servisní dodávky' :
       'Nasedni do bílé dodávky · '+(mobile?'Akce':'E'));
   }
+  function showBay() {
+    view.guide?.(true);
+    mission.target(SHELTER,'Žluté stání pod střechou');
+    hint('Zpomal a zajeď vpravo do žlutého obdélníku');
+  }
 
   // Wait for a blocked lane, brake before the sharp turns, and let a player
   // delayed by traffic gain ground. The truck never teleports back.
@@ -69,7 +75,7 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
     if (gap<6.2) return fail('Narazil jsi do odtahovky.');
     if (first && at>=marks.cover-69) {
       enter('hide');
-      mission.target(SHELTER,'Krytý průjezd vpravo');
+      showBay();
       voice.say('hide');
       return;
     }
@@ -110,21 +116,25 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
 
   function hide(dt) {
     move(dt,marks.wait);
-    const inside=underRoof(van);
+    const inside=underRoof(van), parked=inside && stopped(van);
     if (phase==='hide') {
       if (distance(van,truck)<7 || distance(van,SHELTER)>210 || van.z>SHELTER.z+47)
         return fail('Hlídka vás zahlédla na silnici.');
-      if (!inside || !stopped(van)) {
-        hint(inside?'Úplně zastav pod střechou':'Zajeď vpravo do krytého průjezdu a zastav');
+      if (!parked) {
+        const {v}=bayPosition(van);
+        hint(inside?'Úplně zastav ve žlutém obdélníku':
+          v<-STOP_HALF_LENGTH?'Minul jsi stání · vrať se do žlutého obdélníku':
+          'Vpravo pod střechou · zastav ve žlutém obdélníku · '+Math.round(distance(van,SHELTER))+' m');
         return;
       }
       enter('patrol');
       mission.target(null);
       voice.say('lights','engine');
     }
+    view.guide?.(!parked);
     const dark=van.headlights===false;
     const quiet=van.ignition==='off';
-    const safe=inside && stopped(van) && dark && quiet;
+    const safe=parked && dark && quiet;
     // The patrol turns in from Průmyslová. Test both switches on every
     // frame from the first line of sight to the rear bumper clearing us.
     patrolTime+=dt;
@@ -138,7 +148,7 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
       mission.target(truck,'Odtahovka');
       return;
     }
-    if (!inside || !stopped(van)) hint('Zastav pod střechou průjezdu');
+    if (!parked) hint('Zastav ve žlutém obdélníku');
     else if (!dark) hint('Zhasni světla · krátce '+key);
     else if (!quiet) hint('Vypni motor · drž '+key+' při stání');
     else {
@@ -214,7 +224,7 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
     if (away) {
       away=nextPin=0;
       if (van.headlights==null) setHeadlights(van,true);
-      if (phase==='hide') mission.target(SHELTER,'Krytý průjezd vpravo');
+      if (phase==='hide') showBay();
       else if (phase==='park') mission.target(HALL,'Zastav před halou');
       else mission.target(truck,'Odtahovka');
     }

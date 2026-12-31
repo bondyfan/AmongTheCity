@@ -4,8 +4,8 @@
 // hour of GAME time (at half past, the clock's own phase; it runs in from the
 // east and stands there with its doors open first), calling at Přelouč, Kolín, Český Brod and Praha-Libeň,
 // and running into Praha hl.n. over the 6.2 km the chainer could not join
-// (js/railstitch.js). A ticket is charged on boarding (main.js), and because
-// one game hour is one real minute, a rider can skip to the next station
+// (js/railstitch.js). A ticket covers one train, and because one game hour
+// is one real minute, a paid passenger can skip to the next station
 // (N): fade out, the train is moved there with the tiles loaded, fade in.
 //
 // CO-OP. The departure is a pure function of the shared clock (worldT) and
@@ -23,6 +23,7 @@ import { DAY_LENGTH } from './config.js';
 import { tilesReady } from './startplace.js';
 import { stitchPath } from './railstitch.js';
 import { gradedPath } from './trains.js';
+import { locate } from './traindeck.js';
 import { lengthOf } from './railops/services.js';
 import { HLN, posAt, transferRoute, towardPrague } from './expressroute.js';
 import { untiledAt, throughHole, loaded, until, sleep } from './expresshole.js';
@@ -58,9 +59,10 @@ export function clockAt(dep, nowT, nowTod) {
 }
 
 export class Express {
-  constructor(trains, city, player = null) {
+  constructor(trains, city, player = null, tickets = null) {
     this.trains = trains;
     this.city = city;
+    this.tickets = tickets;
     this.player = player;       // the rider's body: a skip puts its feet down (see _land)
     this.train = null;          // the express standing or running, if any
     this._dep = -1;             // the departure it was set up for
@@ -237,20 +239,47 @@ export class Express {
   through(fade) { return throughHole(this, fade); }
 
   // ---- the skip -------------------------------------------------------------
+  _paidPassenger(t) {
+    const tr = this.trains;
+    if (!t || tr.riding !== t || !tr.trains.has(t) || !this.tickets?.paidRide(t)) return false;
+    // Passing a train to fareMode checks boarding at an open door. Here the
+    // rider is already aboard and the mission may own the fare.
+    const mode = this.tickets.fareMode();
+    return mode === 'premium' || (this.connection != null && t === this.train &&
+      (mode === 'tickets' || mode === 'free'));
+  }
+
+  _inside(t) {
+    const tr = this.trains, p = tr.player;
+    if (tr.riding !== t || !p?.pos || p.inCar || p.boarding || p.exiting) return false;
+    const floor = tr.floorY();
+    return floor != null && Math.abs(p.y - floor) < 1.5 &&
+      !!locate(t.frames, p.pos.x, p.pos.z);
+  }
+
+  // All controls use the same test. A station, ticket or old phone action
+  // alone cannot move the player. The train must have actually departed.
+  canSkip() {
+    const t = this.trains.riding;
+    return !!t && !t.halted && !t.hold && !this.skipping && t.speed > 0 &&
+      this._inside(t) && this._paidPassenger(t);
+  }
+
   /** Skip the ridden train to its next station. Resolves true when it got there. */
   async skip(fade) {
     const tr = this.trains, t = tr.riding;
-    if (!t || t.halted || this.skipping || this.connection?.deferSkip(t)) return false;
+    if (!this.canSkip() || this.connection?.deferSkip(t)) return false;
     this.skipping = true;
     t.hold = true;
     let ok = false;
     // keep the body's feet on the train the whole time, not only after each
     // jump: while the tiles stream the ground under it changes, and any drop
     // the walk physics sees is billed as a fall (10 HP at Přelouč otherwise)
-    const pin = setInterval(() => this._land(t), 100);
+    const pin = setInterval(() => { if (tr.riding === t) this._land(t); }, 100);
     try {
       await fade?.(1);
-      for (let i = 0; i < 60 && tr.riding === t; i++) {
+      if (!this._inside(t)) return false;
+      for (let i = 0; i < 60 && this._paidPassenger(t); i++) {
         const st = tr._nextStop(t);
         const end = t.dir > 0 ? tr._sHi(t) : tr._sLo(t);
         const goal = st ? tr.stopS(t, st) : end;
@@ -262,6 +291,7 @@ export class Express {
         this.city.ensureTiles?.(t.x, t.z)?.catch?.(() => {});
         await until(() => loaded(this.city, t.x, t.z, 800), 25000);
         await sleep(250);                       // trains.update ingests the new rails
+        if (!this._paidPassenger(t)) break;
         tr._reheight?.();                       // and the track there stands on the ground now known
         tr._place(t, 0); tr._syncRide();
         this._land(t);
@@ -271,6 +301,7 @@ export class Express {
           // train would run to the end of the known route 76 m on and turn
           // back (seen at Přelouč): load the tiles ahead and wait for track
           await this._trackAhead(t, AHEAD);
+          if (!this._paidPassenger(t)) break;
           tr._halt(t, st, 14); ok = true;
           // the platform the express leaves from, chosen while the screen is
           // still dark (a change of platform track would show as a jump)
@@ -283,12 +314,13 @@ export class Express {
         tr._pending = true;
         const grown = () => Math.abs((t.dir > 0 ? tr._sHi(t) : tr._sLo(t)) - t.s) >= 1 || !!tr._nextStop(t);
         await until(grown, 4000);
+        if (!this._paidPassenger(t)) break;
         if (!grown() && this.transfer(t)) continue;   // the line runs on in another route
         if (!grown()) { tr._halt(t, null, 9); t.turning = true; ok = true; break; }
       }
     } finally {
       clearInterval(pin);
-      this._land(t);
+      if (tr.riding === t) this._land(t);
       t.hold = false;
       await fade?.(0);
       this.skipping = false;

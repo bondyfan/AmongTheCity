@@ -37,9 +37,9 @@ export function missionPassed(name,{amount=0,detail='',into=null}={}) {
   if (detail) box.append(el('div','mp-detail',detail));
   const hint = el('div','mp-guide');
   if (document.documentElement?.classList?.contains('mobile')) {
-    hint.append('Přehled misí najdeš v nabídce Mobil → Kampaně');
+    hint.append('Navigace na start · Mobil → Kampaně');
   } else {
-    hint.append(el('kbd','','P'),' Otevři telefon → ',el('b','','Kampaně'));
+    hint.append(el('kbd','','P'),' Navigace v telefonu → ',el('b','','Kampaně'));
   }
   box.append(hint);
   (into ?? document.body).append(box);

@@ -124,6 +124,26 @@ function clean() {
   assert.equal(disk.getItem('atc-story-retry'),'1');
 }
 
+test('a Přelouč checkpoint keeps midnight across loading and releases the clock exactly once', async () => {
+  const store = soloStore(freeSlot());
+  const state = stored();
+  state.welcome = welcomeState({phase:'station',kuba:{outcome:'delivered'},next:{transfer:'drive'}});
+  state.tod = 0;
+  assert.ok(store.save(state,20));
+  await open({mode:'single',start:null,freeroam:true,realistic:true});
+  assert.equal(career.kubaCampaign().next.transfer,'drive');
+  assert.equal(career.campaignTime,0);
+  setSoloTime(.3);
+  career.revealMemoryReturn();
+  const restored = automaticTod();
+  assert.ok(Math.min(restored,1-restored)<.001);
+  setSoloTime(.94);
+  career.revealMemoryReturn();
+  assert.ok(Math.abs(automaticTod()-.94)<.001);
+  assert.ok(career.saveWelcome());
+  assert.ok(Math.abs(store.peek().state.tod-.94)<.001);
+});
+
 test('7A starts the prologue in Kolín and returns to the exact local welcome checkpoint without starting 7B', async () => {
   const { h,store } = await present('welcome');
   h.player.pos.x = 885.2;

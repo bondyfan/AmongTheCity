@@ -7,15 +7,18 @@ import { setPlayRules } from '../js/playrules.js';
 register(new URL('./three-alias.mjs',import.meta.url));
 const { installRide } = await import('../js/trainride.js');
 
-test('only an active campaign allows boarding without Premium', () => {
-  for (const stage of ['offer','done','missed','ringing',undefined]) {
-    assert.equal(boardingMode(false,false,{stage},false),'restricted');
+test('only a live solo rail leg provides a mission fare', () => {
+  for (const stage of ['offer','done','missed','ringing','train','pickup','drive','race',undefined]) {
+    const card = {stage,replaying:true,continuation:{number:2}};
+    assert.equal(boardingMode(false,card,null,false),'restricted');
+    assert.equal(boardingMode(false,true,card,false),'restricted');
   }
-  for (const stage of ['pickup','drive','race']) {
-    assert.equal(boardingMode(false,false,{stage},false),'tickets');
-    assert.equal(boardingMode(true,true,{stage},false),'restricted');
-  }
-  assert.equal(boardingMode(false,true,null,false),'tickets');
+  const express = { id:1 };
+  const connection = { fare:t=>!t || t===express ? 'tickets' : 'restricted' };
+  assert.equal(boardingMode(false,connection,express,false),'tickets');
+  assert.equal(boardingMode(false,connection,{id:1},true),'restricted');
+  assert.equal(boardingMode(true,connection,express,false),'restricted');
+  assert.equal(boardingMode(true,connection,express,true),'premium');
   assert.equal(boardingMode(true,false,null,true),'premium');
   assert.equal(boardingMode(false,false,null,true),'premium');
 });
@@ -40,7 +43,7 @@ test('saved tickets, a previous validation and relaxed rules never unlock the do
   ride.riding = t;
   assert.ok(ride._mayBoard(t));
   ride.riding = null;
-  tickets.baseRailMode = () => boardingMode(false,true,null,false);
+  tickets.baseRailMode = () => boardingMode(false,null,null,true);
   assert.ok(ride._mayBoard(t));
   setPlayRules({});
 });

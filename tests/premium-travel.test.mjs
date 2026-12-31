@@ -1,23 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
-import { bindJourney, railDestinations, requestTrip } from '../js/premium/travel/journey.js';
-import { asHome, destination, stationAt } from '../js/premium/travel/destinations.js';
+import { bindJourney, requestTrip } from '../js/premium/travel/journey.js';
+import { asHome, destination } from '../js/premium/travel/destinations.js';
 import { activityRegistry, travelBlocked } from '../js/premium/runtime.js';
 import { beginChallenge } from '../js/premium/challenges/state.js';
 import { stopId, transitDestination } from '../js/premium/transit/network.js';
 import { catalog } from '../js/premium/homes/catalog.js';
-import { canTravelByRail } from '../js/premium/rail/policy.js';
+import { SPAWN } from '../js/config.js';
+import { doors, point } from '../js/praha-nadrazi/plan.js';
 
 register(new URL('./three-alias.mjs', import.meta.url));
 const { createController } = await import('../js/premium/travel/controller.js');
 const { install } = await import('../js/premium/travel/install.js');
-const [pce, prg] = railDestinations();
+const origin = { x:SPAWN.x, z:SPAWN.z };
 const home = asHome(catalog[0]);
 const line = { id: 8, stops: [{ x: 30, z: 40 }, { n: 'Park', x: 450, z: 103 }] };
 const key = (p,T) => Math.floor(p.x/T)+','+Math.floor(p.z/T);
 
-function setup(t, target = prg) {
+function setup(t, target = home) {
   const events = [], activities = activityRegistry();
   const controller = new AbortController();
   const flags = { film: true, ready: true, allowed: true, home: catalog[0], owner: 'solo' };
@@ -43,7 +44,7 @@ function setup(t, target = prg) {
     signal: controller.signal, graphicsApi:'webgpu', profileKey: () => flags.owner, regionId: () => 'cz',
     game: { mode:'play' }, wanted:{ stars: () => 0 }, world, vitals:{ down: () => false },
     career: { multiplayerKey: () => null, isFreePlay: () => true, transferred: () => events.push('transfer') },
-    player: { pos: { x:pce.x,z:pce.z }, y:220, vy:0, speed:0, grounded:true, heading:Math.PI },
+    player: { pos: { ...origin }, y:220, vy:0, speed:0, grounded:true, heading:Math.PI },
     isBusy: ({except}={}) => travelBlocked(flags.mission,except) || activities.busy(except),
     cityLife: { buses: { lines:[line] } }, registerActivity: activities.register,
     camReset: () => events.push('camera'), hint: msg => events.push(msg),
@@ -63,58 +64,78 @@ function setup(t, target = prg) {
 }
 
 test('world binding and actual Free policy never start an unauthorised transfer', async t => {
-  assert.equal(await requestTrip(prg), false);
-  assert.equal(canTravelByRail(), false);
+  assert.equal(await requestTrip(home), false);
   const { ctx, controller, events } = setup(t);
-  const previous = globalThis.window;
-  globalThis.window = new EventTarget();
-  t.after(() => { if (previous) globalThis.window = previous; else delete globalThis.window; });
   ctx.phone = {};
   let app;
   ctx.phoneHome = { registerApp(a) { app = a; return () => { app = null; }; } };
   const installed = install(ctx);
   assert.equal(app.id,'travel');
-  assert.equal(await requestTrip(prg), false);
+  assert.equal(await requestTrip(home), false);
   assert.ok(!events.includes('hold'));
   controller.abort();
   assert.equal(app,null);
-  assert.equal(await requestTrip(prg),false);
+  assert.equal(await requestTrip(home),false);
   installed.dispose();
 });
 
-test('Pardubice to Prague, only one journey, no position change until the film and terrain are ready', async t => {
+test('old station selections fail on both platforms and elsewhere, including with Premium', async t => {
   const { ctx, session, flags, events, world } = setup(t);
-  assert.equal(stationAt(ctx),pce);
+  const [x,z] = point(doors[2],102);
+  const legacy = [
+    { kind:'rail', id:'praha', name:'Praha hlavní nádraží', region:'cz', x,z },
+    { kind:'rail', id:'pardubice', name:'Pardubice hlavní nádraží', region:'cz', ...SPAWN },
+  ];
+  for (const allowed of [true,false]) {
+    flags.allowed = allowed;
+    for (const pos of [origin, {x,z}, {x:2415,z:3100}]) {
+      ctx.player.pos = { ...pos };
+      for (const target of legacy) {
+        assert.equal(destination(ctx,target,()=>flags.home),null);
+        assert.equal(await requestTrip(target),false);
+        assert.equal(await session.request(target),false);
+        assert.deepEqual(ctx.player.pos,pos);
+        assert.equal(session.active,false);
+        assert.equal(world._streamHold,undefined);
+      }
+    }
+  }
+  assert.ok(!events.some(e=>['hold','offer','survey','transfer'].includes(e)));
+});
+
+test('one trip home at a time, no position change until the film and terrain are ready', async t => {
+  const { ctx, session, flags, events, world } = setup(t);
+  assert.deepEqual(ctx.player.pos,origin);
   flags.ready = flags.film = false;
-  const result = requestTrip(prg);
-  assert.equal(await requestTrip(prg),false);
+  const result = requestTrip(home);
+  assert.equal(await requestTrip(home),false);
   assert.ok(ctx.isBusy());
   session.step();
   flags.ready = true;
   session.step();
-  assert.equal(stationAt(ctx),pce);
+  assert.deepEqual(ctx.player.pos,origin);
   assert.equal(world._streamHold.cells.size,9);
   flags.film = true;
   session.step();
   assert.equal(await result,true);
-  assert.equal(stationAt(ctx),prg);
+  assert.deepEqual(ctx.player.pos,{ x:home.x,z:home.z });
   assert.equal(ctx.player.y,204.12);
-  assert.equal(ctx.player.heading,prg.heading);
+  assert.equal(ctx.player.heading,Math.PI);
   assert.equal(ctx.isBusy(),false);
   assert.equal(world._streamHold,undefined);
-  assert.deepEqual(events,['survey','hold','camera','transfer','release','close',prg.name]);
+  assert.deepEqual(events,['survey','hold','camera','transfer','release','close',home.name]);
 });
 
 test('in-flight loads, grading, stale cells and shell meshes cannot be skipped', async t => {
   const { ctx, session, world, flags } = setup(t);
   const deferred = Promise.withResolvers();
   flags.wait = deferred.promise;
-  const result = requestTrip(prg);
+  const result = requestTrip(home);
   session.step();
   assert.equal(world._streamHold.cells.size,0);
   deferred.resolve();
   await deferred.promise;
-  const k = key(prg,4800);
+  const k = key(home,4800);
   world.terrain._conformed.delete(k);
   session.step();
   assert.equal(world._streamHold.cells.size,0);
@@ -122,9 +143,9 @@ test('in-flight loads, grading, stale cells and shell meshes cannot be skipped',
   world._detail = { get: () => 'shell' };
   session.step();
   world._detail = { get: () => 'full' };
-  world._stale.add(key(prg,120));
+  world._stale.add(key(home,120));
   session.step();
-  assert.equal(stationAt(ctx),pce);
+  assert.deepEqual(ctx.player.pos,origin);
   world._stale.clear();
   session.step();
   assert.equal(await result,true);
@@ -135,8 +156,8 @@ test('use the active home entrance and a live MHD platform, reject forged inputs
   const stop = transitDestination(ctx, stopId(line,1));
   assert.deepEqual(destination(ctx, stop),stop);
   assert.equal(destination(ctx, { ...stop, id:'other' }),null);
-  for (const bad of [{...prg,x:Infinity},{...prg,z:0},{...prg,region:'mahe'},
-    {...prg,kind:'transit'}, {...home,id:'invented'}, {...prg,kind:'car'}, {}, null])
+  for (const bad of [{...home,x:Infinity},{...home,z:0},{...home,region:'mahe'},
+    {...home,kind:'transit'}, {...home,id:'invented'}, {...home,kind:'car'}, {}, null])
     assert.equal(await requestTrip(bad),false);
   const changed = requestTrip(home);
   flags.home = catalog[1];
@@ -184,14 +205,14 @@ test('a timeout while suspended releases the area even if no more frames arrive'
   const pending = Promise.withResolvers();
   flags.wait = pending.promise;
   t.mock.timers.enable({ apis:['setTimeout'] });
-  const result = requestTrip(prg);
+  const result = requestTrip(home);
   t.mock.timers.tick(60001);
   assert.equal(await result,false);
   assert.equal(world._streamHold,undefined);
   pending.resolve();
   await pending.promise;
   session.step();
-  assert.equal(stationAt(ctx),pce);
+  assert.deepEqual(ctx.player.pos,origin);
 });
 
 test('no departure in network games, vehicles, pursuits, missions or races, no contextual offer on a block', async t => {
@@ -205,13 +226,13 @@ test('no departure in network games, vehicles, pursuits, missions or races, no c
     [flags,'mission',{stage:'pickup'}], [flags,'mission',{continuation:{number:6}}],
   ]) {
     const old = obj[prop]; obj[prop] = val;
-    assert.equal(await requestTrip(prg),false,prop);
+    assert.equal(await requestTrip(home),false,prop);
     obj[prop] = old;
   }
   const end = beginChallenge();
-  try { assert.equal(await requestTrip(prg),false); } finally { end(); }
+  try { assert.equal(await requestTrip(home),false); } finally { end(); }
   assert.ok(!events.includes('hold') && !events.includes('offer'));
-  assert.equal(await requestTrip(prg),false);
+  assert.equal(await requestTrip(home),false);
   assert.equal(events.at(-1),'offer');
 });
 
@@ -226,7 +247,7 @@ for (const [name,change] of Object.entries({
   network: s => { s.ctx.net = {}; },
   dispose: s => s.session.dispose(),
   void: s => { s.world.supportY = () => -Infinity; },
-  survey: s => s.world.terrain.grids.set(key(prg,4800),null),
+  survey: s => s.world.terrain.grids.set(key(home,4800),null),
   water: s => { s.ctx.waterPlay = {waters:{entry:()=>true}}; },
   blocked: s => { s.world.collide = () => true; },
   camera: s => { s.ctx.camReset = () => { throw Error('reset'); }; },
@@ -237,7 +258,7 @@ for (const [name,change] of Object.entries({
   const deferred = Promise.withResolvers();
   s.flags.wait = deferred.promise;
   s.flags.reject = deferred.reject;
-  const result = requestTrip(prg);
+  const result = requestTrip(home);
   change(s);
   deferred.resolve();
   await Promise.resolve();
