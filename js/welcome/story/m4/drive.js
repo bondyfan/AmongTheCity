@@ -172,7 +172,7 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
   function update(dt) {
     shot=null;
     if (finished) return;
-    if (ctx.wanted?.stars?.()>0) return fail('Mise selhala · Policie vás odhalila při sledování odtahovky.');
+    if (ctx.wanted?.stars?.()>0) return fail('Policie vás odhalila při sledování odtahovky.');
     if (!ctx.active) return;
     if (ctx.vitals?.down?.()) return fail('Odvoz se nepodařil.');
     if (van.damage>=1 || van.gone || van.sinking || !van.mesh.parent)

@@ -29,7 +29,7 @@ export function nightShift(ctx,mission,view) {
   // The right key triggers a police report. A star before that is a
   // blown approach, including a report just before pressing E at the keys.
   function compromised() {
-    if (!alert() && !clear()) end('Mise selhala · Policie tě odhalila u haly.');
+    if (!alert() && !clear()) end('Policie tě odhalila u haly.');
     if (stage==='drive' && !view.aboard()) end('Kuba už není v BMW.');
     return ended;
   }

@@ -2,8 +2,11 @@ import { directions, distance, FARE, guidance, PALAC, PAVEMENT, roadCue, STATION
 import { hullContains } from '../../carhull.js';
 import { missionCredit, missionPassed } from '../../mission-passed.js';
 import { handOff } from '../next/departure.js';
+import { canInteract } from '../activity.js';
 import { conversation } from '../story/m2/invite.js';
-import { policeFailure, watchPolice } from '../police-rule.js';
+import { watchPolice } from '../police-rule.js';
+import { missionStart, returnToStart } from '../mission-return.js';
+import { clearFailure } from '../../mission-failed.js';
 
 export { FARE };
 export const OFFER_AT = 120;
@@ -56,6 +59,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
   let returnBy = null, returnPoint = null;
   // Older saves timed the trip from the call. A player can now take a detour.
   delete state.deadline;
+  if (ctx.phase==='kuba') state.origin ??= missionStart(ctx);
   if (state.picked && !state.outcome && ctx.phase==='kuba') {
     pickup = waiting = meetAgain(ctx);
   }
@@ -111,6 +115,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
   function defer(outcome,message) {
     if (disposed || state.outcome==='delivered') return false;
     const replay = state.paid && ctx.state.next.completed;
+    const failed = ctx.phase==='kuba' && outcome==='missed';
     state.outcome = replay ? 'delivered' : outcome;
     delete state.picked;
     cleanup();
@@ -124,16 +129,20 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
     delete state.heard;
     last = hp = null;
     ctx.setPhase(replay ? 'life' : 'explore');
+    if (failed) returnToStart(ctx,state.origin);
+    delete state.origin;
     ctx.save();
-    if (replay && message) notify('Opakování ukončeno', 'Kampaň zůstává dohraná.');
-    else if (message) notify(message, mobile ? 'Zavolej Kubovi zpátky ze Zpráv.' : 'P · Zprávy · Zavolat zpět');
+    if (replay && message && !failed) notify('Opakování ukončeno', 'Kampaň zůstává dohraná.');
+    else if (message) notify(message, replay ? 'Kampaň zůstává dohraná.' :
+      mobile ? 'Zavolej Kubovi zpátky ze Zpráv.' : 'P · Zprávy · Zavolat zpět', failed);
     return true;
   }
   const miss = text => defer('missed',text);
 
   function checkPolice() {
+    if (!police) clearFailure();
     police ??= watchPolice(ctx.wanted, () => {
-      if (ctx.phase==='kuba' && miss()) policeFailure(1,ctx.phase==='life');
+      if (ctx.phase==='kuba') miss('Hledá tě policie.');
     });
     return police.check();
   }
@@ -145,6 +154,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
     call?.dispose();
     call = null;
     delete state.outcome;
+    state.origin = missionStart(ctx);
     ctx.setPhase('kuba');
     if (checkPolice()) return;
     handsFree = true;
@@ -155,7 +165,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
 
   function begin() {
     if (disposed || ctx.phase!=='explore' || state.outcome==='delivered' || call?.talking) return false;
-    if (!ctx.active || !controllable(ctx)) return false;
+    if (!canInteract(ctx) || !controllable(ctx)) return false;
     call ??= incoming(ctx,decide);
     if (!call.answer()) return false;
     if (!Number.isFinite(state.called)) {
@@ -171,7 +181,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
       return;
     }
     if (state.outcome) return;
-    const available = ctx.active && controllable(ctx) && !ctx.phone?.isOpen;
+    const available = canInteract(ctx) && controllable(ctx);
     if (Number.isFinite(state.called)) {
       // Reloading during the ring leaves one message instead of a second call.
       if (!call?.ringing || !available || ctx.elapsed-state.called>=RING)
@@ -218,6 +228,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
     if (state.outcome || checkPolice()) return;
     police.dispose();
     state.outcome = 'delivered';
+    delete state.origin;
     delete state.heard;
     ctx.setPhase('station');
     nav.clear();

@@ -1,5 +1,6 @@
 // One offline WebGPU page. Real station, start, standings, receipt and reload.
 // The finish fixtures place cars near the gate, not a timed drive of the route.
+// CASE=fast also checks the GPS under the map and crosses at highway speed.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -103,6 +104,7 @@ async function npcFirst() {
       const progress=[];
       for (let n=0;n<10000 && !r.finished;n++) {
         r.updateTraffic(.05);
+        r.update();
         if (!(n%500)) {
           progress.push(Math.round(Math.hypot(r.rivalCar.x-finish.x,r.rivalCar.z-finish.z)));
           await new Promise(resolve=>requestAnimationFrame(resolve));
@@ -123,7 +125,39 @@ async function npcFirst() {
   await shot('loss');
   console.log('NPC first',await receipt());
 }
+async function checkRaceMap() {
+  await api();
+  await wait(()=>__atc.navigation?.route?.length>1 && !__atc.navigation.partial);
+  const read=()=>page.evaluate(()=>{
+    const {worldMap,navigation}=__atc;
+    const {x,z}=probe().raceSession.rivalCar;
+    return {pin:worldMap.waypoint,destination:navigation.destination,points:navigation.route?.length,
+      metres:navigation.remainingM,x,z};
+  });
+  const before=await read();
+  console.log('GPS on departure',before);
+  await page.keyboard.press('m');
+  await wait(()=>__atc.worldMap.open);
+  await page.evaluate(()=>__atc.worldMap.cancelWaypoint());
+  await wait(({x,z})=>{
+    const rival=probe().raceSession.rivalCar;
+    return __atc.worldMap.waypoint && Math.hypot(rival.x-x,rival.z-z)>1;
+  },before);
+  const during=await read();
+  await page.keyboard.press('m');
+  await wait(()=>!__atc.worldMap.open);
+  const after=await read();
+  for (const sample of [before,during,after]) {
+    for (const point of [sample.pin,sample.destination]) {
+      assert.equal(point?.x,FINISH.x);
+      assert.equal(point?.z,FINISH.z);
+    }
+    assert.ok(sample.points>1 && sample.metres>500);
+  }
+  console.log('GPS during and after M',during,after);
+}
 async function playerFirst() {
+  if (mode==='fast') await checkRaceMap();
   await page.evaluate(f=>{
     const {game,world}=__atc;
     const h=-.83, x=f.x+Math.sin(h)*16,z=f.z+Math.cos(h)*16;
@@ -133,6 +167,17 @@ async function playerFirst() {
   await wait(f=>__atc.world.terrain.ready(f.x,f.z) && __atc.scene.getObjectByName('dubina-finish')?.visible,FINISH);
   await page.waitForTimeout(1400);
   await shot('finish');
+  if (mode==='fast') await page.evaluate(()=>{
+    const {game,vitals}=__atc;
+    // Prime the previous sample for this fixture. The engine runs the
+    // entire crossing and handover without any further intervention.
+    vitals.update(0,{onFoot:true});
+    game.car.speed=38;
+    vitals.update(0,{car:game.car});
+    window.approachHP=vitals.hp();
+    window.raceDeaths=[];
+    vitals.onDown(reason=>window.raceDeaths.push(reason));
+  });
   await page.keyboard.down('w');
   await wait(()=>!!document.querySelector('.db-ceremony, .db-receipt[data-outcome=win]'));
   await page.keyboard.up('w');
@@ -142,6 +187,15 @@ async function playerFirst() {
   await shot('handover');
   await button('Pokračovat ve městě').waitFor({timeout:40000});
   await shot('win');
+  if (mode==='fast') {
+    const outcome=await page.evaluate(()=>({
+      deaths:window.raceDeaths,hp:__atc.vitals.hp(),before:window.approachHP,down:__atc.vitals.down(),
+    }));
+    console.log('High-speed finish',outcome);
+    assert.deepEqual(outcome.deaths,[]);
+    assert.equal(outcome.hp,outcome.before);
+    assert.equal(outcome.down,false);
+  }
   console.log('Player first',await receipt());
   assert.equal((await receipt()).outcome,'win');
   await button('Pokračovat ve městě').click();
@@ -157,7 +211,7 @@ async function scenario() {
   if (mission) {
     await page.keyboard.press('p');
     await button('Kampaně').click();
-    const story=await page.locator('.ph-missions').innerText();
+    const story=await page.locator('.ph-missions').filter({hasText:'První jízda'}).innerText();
     assert.match(story,/dřív než on/);
     assert.doesNotMatch(story,/3:30|5\s?000/);
     await shot('phone');
@@ -173,10 +227,16 @@ async function scenario() {
   await page.locator('.db-bet .db-primary').click();
   if (mode!=='failure') await grid('first');
   let expected=2891;
-  const win=!['failure','cancel','reload','free'].includes(mode);
+  const win=!['failure','cancel','reload','free','loss'].includes(mode);
+  if (mode==='loss') {
+    await npcFirst();
+    expected=0;
+    await page.getByText(/Návrat k nádraží za/).waitFor();
+    // No click on the receipt. The game must restore the station on foot.
+  }
   if (mode==='reload') {
     await page.reload({waitUntil:'domcontentloaded'});
-    await button('Hrát zdarma').waitFor();
+    await page.locator('.atc-welcome:enabled').waitFor();
     assert.equal((await saved()).money,2471);
     console.log('Reload forfeited once.');
     return;
@@ -259,7 +319,7 @@ async function checkReturn(before,old,win,expected) {
 
 try {
   if (dir) await mkdir(dir,{recursive:true});
-  server=await createServer({server:{host:'127.0.0.1',port:5643,strictPort:true,hmr:false,watch:null},logLevel:'error',
+  server=await createServer({server:{host:'127.0.0.1',port:0,hmr:false,watch:null},logLevel:'error',
     plugins:[{name:'read-race-state',transform(code,id) {
       if (id.endsWith('/js/main.js')) return code+'\nwindow.probe=()=>({raceChoice,raceSession,raceArrival,cityReveal,climate,sound:audioGraph(true)});';
     }}]});
@@ -329,8 +389,10 @@ try {
   },{slot,mission,host});
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
   console.log('Selected scenario',mode);
-  await button('Hrát zdarma').click({timeout:60000});
+  await page.locator('.atc-welcome:enabled').click({timeout:60000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:60000});
+  const profile=page.locator('.fp-profile[aria-label="Zkušební jezdec"]');
+  if (await profile.isVisible()) await profile.click();
   await button('Pokračovat, kde jsem skončil').click();
   await scenario();
   assert.deepEqual(requests,[]);

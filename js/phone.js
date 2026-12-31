@@ -75,6 +75,7 @@ export function makePhone({ clock = () => '' } = {}) {
   const phone = {
     panel,
     get isOpen() { return panel.isOpen; },
+    get openingMap() { return !!launch; },
     get screen() { return screen; },
     setHome(next) { home = next; },
     refresh,

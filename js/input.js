@@ -34,7 +34,7 @@ class Input {
     window.addEventListener('keydown', (e) => {
       // Space is the keyboard attack button — stop it scrolling the page
       if (e.code === 'Space' && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault();
-      if (e.repeat || this.suspended?.()) return;
+      if (e.repeat || this.suspended?.(e.code)) return;
       // ⌘-anything is a browser shortcut, never a game key — and macOS does
       // not deliver keyup while ⌘ is held, so tracking the key at all would
       // leave it stuck down (⌘A used to walk the player left forever).

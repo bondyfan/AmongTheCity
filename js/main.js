@@ -203,6 +203,7 @@ import { tickets, sayText } from './tickets.js';
 import { makePhone } from './phone.js';
 import { makePhoneHome } from './phone-home.js';
 import { jumpToPalac } from './welcome/campaign.js';
+import { storyPanelOpen } from './welcome/activity.js';
 import { createHall } from './anti-strike/hall.js';
 import { projectionCamera } from './anti-strike/hall-camera.js';
 import { Dealer } from './dealer.js';
@@ -544,14 +545,15 @@ function failStory(why) {
   if (storyOver || !(startJourney || heist)) return;
   const veil = document.createElement('div');
   veil.className = 'story-over';
-  veil.innerHTML = '<div><strong></strong><span>Kampaň začíná znovu</span></div>';
-  veil.querySelector('strong').textContent = why === 'train' ? 'Poslední vlak odjel' : why === 'busted' ? 'Zatkli tě' : 'Zemřel jsi';
+  veil.setAttribute('role','alert');
+  veil.innerHTML = '<div><strong></strong><span></span></div>';
   // part two does not start the whole campaign again: it has its own way back
-  if (heist) {
-    const [head, line] = heist.failText(why);
-    veil.querySelector('strong').textContent = head;
-    veil.querySelector('span').textContent = line;
-  }
+  const [head, line] = heist ? heist.failText(why) : [{
+    train: 'Poslední vlak odjel', busted: 'Zatkli tě', death: 'Zemřel jsi',
+    estate: 'Vaškův kombík je na odpis', vasek: 'Ztratil jsi Vaška',
+  }[why], 'Zpátky do Kolína'];
+  veil.querySelector('strong').textContent = 'Mise selhala · ' + head;
+  veil.querySelector('span').textContent = line;
   document.body.append(veil);
   requestAnimationFrame(() => veil.classList.add('on'));
   retry.mark();            // he has seen its films: from now on T skips them
@@ -704,7 +706,16 @@ function tryCar(kind,color,look,valid) {
   return driveSession().start(kind,color,look,valid);
 }
 
-function lockFinish() {
+function lockFinish(car, rival) {
+  // The last driving step has already billed its real impacts. Drop the
+  // velocity sample at the cut, without advancing time or changing HP.
+  if (game.car === car) vitals.update(0);
+  for (const racer of [car, rival]) {
+    parkMotion(racer);
+    racer._pv = racer.impactV = racer.impactCos = racer.impactVx = racer.impactVz = 0;
+    racer.impactWith = null;
+  }
+  if (player.inCar === car) player.speed = 0;
   clearRaceControls();
   if (worldMap.open) worldMap.toggle(false);
   phone?.close();
@@ -1973,8 +1984,15 @@ function toggleMap() {
   if (game.mode !== 'play' || !worldMap || dealer?.open || antiStrike?.open || welcome?.filming ||
       raceArrival || cityReveal || raceSession?.finished) return;
   if (document.body.dataset.panelOpen && !worldMap.open && !phone?.isOpen) return;
-  input.cancelCombat();
   if (worldMap.open) return worldMap.toggle(false);
+  // Release held controls before the phone starts moving. A moving car can coast.
+  input.keys.clear();
+  input.touch.active = input.touch.jump = false;
+  input.cancelCombat();
+  input.takeDrag();
+  input.takeWheel();
+  ignitionKey.cancel();
+  siren.cancel();
   phone?.openMap(() => {
     if (game.mode !== 'play' || document.hidden || document.body.dataset.panelOpen ||
         dealer?.open || antiStrike?.open || welcome?.filming || raceArrival || cityReveal ||
@@ -3748,7 +3766,7 @@ async function initDev() {
 // ---------- navigation: where am I, and how do I get to the waypoint ------
 // Keep pathfinding optional. Only the dashboard and planning map paint the road route.
 let placeFinder = null, navigation = null;
-let _navWpX = null, _navWpZ = null, _navUid = null, _followAge = 0;
+let _navUid = null, _followAge = 0;
 async function initNavigation(city) {
   try {
     const [{ PlaceFinder }, { Navigation }] = await Promise.all([
@@ -3784,6 +3802,8 @@ function updateNavigation(dt) {
     _tripTxt = '';
     return;
   }
+  // Recover the race pin before a transient map change can clear the GPS.
+  const fixedRoute = raceSession?.syncWaypoint?.();
   if (!navigation) return;
   if (MOBILE && !revealWorld && !welcome?.filming) navigation.warmGraph();
   const wp = worldMap?.waypoint;
@@ -3792,16 +3812,16 @@ function updateNavigation(dt) {
   if (wp) {
     // The marker follows every network update. Limit expensive road searches
     // while a friend drives, and always catch up when they stop.
-    const changed = wp.x !== _navWpX || wp.z !== _navWpZ;
+    const changed = wp.x !== navigation.destination?.x || wp.z !== navigation.destination?.z;
     if (uid !== _navUid || (changed && (!uid || _followAge >= .5))) {
-      _navWpX = wp.x; _navWpZ = wp.z; _navUid = uid; _followAge = 0;
+      _navUid = uid; _followAge = 0;
       navigation.setDestination(wp.x, wp.z);
     }
-  } else if (_navWpX !== null) {
-    _navWpX = _navWpZ = _navUid = null;
+  } else if (navigation.destination) {
+    _navUid = null;
     navigation.clear();
   }
-  navigation.update(dt, player.pos.x, player.pos.z, game.car);
+  navigation.update(dt, player.pos.x, player.pos.z, game.car, fixedRoute);
   updateTripHud();
 }
 
@@ -5093,8 +5113,9 @@ async function boot(graphicsReady, memoryLoan) {
       walking:walkingNow, blocked:()=>vitals.down() || game.mode!=='play' || !!arrest || !!storyOver ||
         !!journey || !!meeting || !!heist, map:worldMap});
   }
-  input.suspended = () => !!trial?.loading || theftActivity?.busy || antiStrike?.open || !!raceArrival || !!cityReveal ||
-    raceSession?.finished || welcome?.filming;
+  input.suspended = code => !!trial?.loading || theftActivity?.busy || antiStrike?.open || !!raceArrival || !!cityReveal ||
+    raceSession?.finished || welcome?.filming ||
+    ((worldMap?.open || phone?.openingMap) && code !== 'KeyM' && code !== 'KeyP');
   footCombat.viewMuzzle = () => armFoot && firstPerson.indoor.muzzle(camera);
   traders = new StreetTraders({ shared: !!net, scene, world, player, wallet, input, hint: ui_hint,
     sound: { prepare: () => warmSounds(['paper_exchange']),
@@ -5272,6 +5293,13 @@ async function boot(graphicsReady, memoryLoan) {
     fpHideSelf(false);
     $id('speedo').classList.add('hidden');
     hideCarName();
+    if (raceSession?.onDown) {
+      // The organizer uses a disposable career. Show the death, then
+      // return to the saved character without a hospital trip in the race.
+      deathTimer = setTimeout(cancelArrival, 2200);
+      raceSession.onDown();
+      return;
+    }
     // In the campaign there is no hospital to wake up in: it starts again.
     // (js/story-over.js deathGoesTo: a replay's black card is the campaign too,
     // though the save still says 'done' and part two is not made before it lifts)
@@ -5327,9 +5355,9 @@ async function boot(graphicsReady, memoryLoan) {
   }
 
   const chapter = career.activeStory();
-  if (chapter && chapter !== 'done' && chapter !== 'forecourt') {
+  if (chapter && chapter !== 'done') {
     await journeyFactory();
-    journey = startJourney(chapter);
+    if (chapter !== 'forecourt') journey = startJourney(chapter);
   }
   // An on-foot camera can opt out of the solo loan, including respawns.
   const skipLoan = isDevMode() && new URLSearchParams(location.search).get('loanCar') === 'off';
@@ -6405,7 +6433,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
     }
   }
   if (career.activeStory() === 'forecourt' && vasekCar) {
-    meeting ??= meetVasek(vasekCar, scene, world, worldMap, career.checkpointStory, player);
+    meeting ??= meetVasek(vasekCar, scene, world, worldMap, career.checkpointStory, player, failStory);
     meeting.update(player, dt);
   }
   // part two runs once it has been started (at its mark by Vašek's door, or as
@@ -7202,10 +7230,45 @@ function startPremium() {
   premiumRuntime = createPremiumRuntime(host);
 }
 
+function resetMissionPlayer() {
+  // A hospital or station transfer must not move the player a second time.
+  if (arrest) {
+    dropArrest();
+    resetPoliceSpeech();
+    crimeLaw?.clear();
+    police?.reset();
+    wanted.clear();
+  }
+  finishHospitalExit();
+  if (vitals.down()) {
+    vitals.revive();
+    statusbar.hideBanner();
+  } else {
+    // Drop the previous speed and fall samples without changing health.
+    vitals.update(0,{onFoot:true});
+  }
+  if (waterPlay?.active) waterPlay.reset();
+  if (player.cover) leaveCover(player,input);
+  player.transitRide = null;
+  if (game.heli) { claimHeli(game.heli,false); game.heli = null; }
+  if (game.jet) {
+    game.jet.throttle = jetThrottle = 0;
+    if (game.jet.spawnLife) roomCars?.park(game.jet);
+    game.jet = null;
+  }
+  ignitionKey.cancel();
+  fpCabin(null);
+  fpHideSelf(false);
+  fpView = false;
+  $id('speedo').classList.add('hidden');
+  hideCarName();
+  clearRaceControls();
+}
+
 function mountWelcome() {
   const host = Object.assign(careerHost(), {
     camera, renderer, phone, wallet, career, vitals, wanted, showPhone, bikes,
-    storyCars: heistHost, speakClip, express, tickets, ticketScreen,
+    storyCars: heistHost, speakClip, express, tickets, ticketScreen, resetMissionPlayer,
   });
   Object.defineProperty(host, 'police', { get: () => police });
   host.past = memoryHost(host, () => !net && !raceChoice && graphics.active === 'webgpu' && handsFree(), gameAccount);
@@ -7269,7 +7332,7 @@ function mountWelcome() {
     } : null,
     ready: () => game.mode === 'play' && career.welcomeReady() && !document.hidden && !graphicsLost &&
       (!!mobileStart?.opening || !$id('enter-overlay')),
-    active: () => !fistsBusy() && !fistsTaken() && !anyPanelOpen() && !worldMap?.open && !phone?.isOpen &&
+    active: () => !antiStrike?.open && !fistsTaken() && !storyPanelOpen(host) &&
       !dealer?.open && !traders?.exchange && !shopping() && !visiting() && !placement?.view &&
       !player.ragdoll && !player.boarding && !player.exiting && !player.held &&
       !flightNow()?.busy && !spaceflight?.active && !document.hidden && !graphicsLost,

@@ -3,6 +3,7 @@ import { startWelcomeRace } from './return.js';
 import { soundtrack } from './film/sound.js';
 import { openingTimeout, reduceMotion } from './film/cut.js';
 import { campaignCard } from './campaign.js';
+import { canInteract } from './activity.js';
 import { createStory } from './story/controller.js';
 import { trainPending } from './organizer-bet.js';
 import { STATION_DROPOFF } from './station-meet.js';
@@ -59,7 +60,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
   const filming = () => !disposed && state.phase === 'film';
   const ctx = Object.assign(host, {
     state, setPhase, finishFilm,
-    startTrain() { return ctx.active && trainPending(state) && story?.select(2); },
+    startTrain() { return canInteract(ctx) && trainPending(state) && story?.select(2); },
     takeStationPassenger() {
       const passenger = stationPassenger;
       stationPassenger = null;
@@ -162,7 +163,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     get filming() { return filming(); },
     answer() {
       const kuba = live.get('kuba');
-      return !!(ctx.active && kuba?.ringing && kuba.answer());
+      return !!(canInteract(ctx) && kuba?.ringing && kuba.answer());
     },
     campaign() {
       if (!campaign || disposed || leaving || filming()) return null;
@@ -206,16 +207,18 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
         else if (!live.has('film') && (!ctx.loanCar || !ctx.trains) && filmTime < 4) return;
       } else if (ctx.active) state.elapsed += seconds;
       if (disposed) return;
-      if (story?.active) {
+      const inStory = story?.active;
+      if (inStory) {
         // A mission can use the same car park as the organizer. Only one
         // scene may own its E prompt, passengers and camera at a time.
         if (trainPending(state) && state.next.transfer==='train' && live.has('next'))
           stationPassenger = live.get('next').takePassenger?.();
         for (const name of live.keys()) remove(name);
         if (stationPassenger && ctx.active) stationPassenger.update(dt,false);
-        story.update(dt);
-        return;
       }
+      // An ended mission may still be waiting for the driver to step out.
+      story?.update(dt);
+      if (inStory) return;
       ctx.takeStationPassenger()?.dispose();
       mount();
       call('update', dt);
@@ -227,7 +230,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       }
     },
     presented() { if (filming() && ready()) call('presented'); },
-    use() { return ctx.active && (story?.active ? story.use() : call('use')); },
+    use() { return canInteract(ctx) && (story?.active ? story.use() : call('use')); },
     skip() {
       if (!filming() || skipTime != null || (!started && !free)) return;
       skipTime = filmTime;

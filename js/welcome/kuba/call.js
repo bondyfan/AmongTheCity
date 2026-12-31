@@ -2,6 +2,7 @@ import { el } from '../../panel.js';
 import { storyRecording } from '../../audio.js';
 import { MOBILE } from '../../mobile.js';
 import { FARE } from './route.js';
+import { canInteract } from '../activity.js';
 import { speak, warmSpeech } from './speech.js';
 
 const button = (label,style,hit) => {
@@ -96,7 +97,7 @@ export function incoming(ctx, decide) {
   };
 
   function answer() {
-    if (connected || ended || !ctx.active || ctx.phase!=='explore') return false;
+    if (connected || ended || !canInteract(ctx) || ctx.phase!=='explore') return false;
     ctx.showPhone(screen);
     if (!owns()) return false;
     connected = true;
@@ -114,7 +115,7 @@ export function incoming(ctx, decide) {
     who.append(el('strong','','Kuba'),el('small','','Příchozí hovor'));
     banner.append(el('span','kb-avatar','K'),who,
       button(MOBILE ? 'Zvednout' : 'P · Zvednout','kb-yes',answer),
-      button('Teď ne','kb-no',()=>{ if (ctx.active) decline(); }));
+      button('Teď ne','kb-no',()=>{ if (canInteract(ctx)) decline(); }));
     ring = ctx.phone?.ring?.() ?? storyRecording('phone-ring',{level:.58,loop:true});
     document.body.append(banner);
     warmSpeech(intro);

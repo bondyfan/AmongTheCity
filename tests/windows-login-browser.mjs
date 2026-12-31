@@ -37,6 +37,7 @@ try {
     return r.abort();
   });
   await page.goto(origin+'/windows-login#bad');
+  assert.equal(await page.locator('meta[name=referrer]').getAttribute('content'),'strict-origin-when-cross-origin');
   await page.getByText('Přihlášení se nezdařilo.',{exact:false}).waitFor();
   assert.equal(issued,0);
   assert(await page.locator('#allow').isHidden());

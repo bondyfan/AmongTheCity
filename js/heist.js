@@ -37,8 +37,7 @@ import { retry } from './story-retry.js';
 //          roadblock; the lock-up in Na Staré poště
 //   end    the door comes down; at noon the buyer pays (js/heist-garage.js,
 //          js/heist-deal.js), and it is saved
-// Nothing is written before the end. Caught, dead or without the car, he goes
-// back to the villa's gate once he has reached it, else to Vašek's street.
+// On failure the whole memory starts again on Vašek's street.
 const km = (m) => (m < 950 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km');
 const lerp = (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t));
 
@@ -53,7 +52,6 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
   scene.add(vasek.group);
   host.quiet?.({ x: villa.x, z: villa.z, r: villa.quiet }); // nobody walks round the villa
   let stage = 'wake',
-    checkpoint = 'start',
     age = 0, // seconds in this stage
     far = 1,
     estate = null,
@@ -97,7 +95,7 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       storyClock.start(hours.leave);
       hud.veil(true, 'O několik hodin později', 'Dražkovická 119 · 02:30', true);
       // the estate at the kerb, wherever the evening left it
-      estate = host.kombi() ?? host.addCar('octaviaCombi', kombi.x, kombi.z, kombi.h, 0x54695d);
+      estate = host.kombi() ?? estate ?? host.addCar('octaviaCombi', kombi.x, kombi.z, kombi.h, 0x54695d);
       unlock(estate);
       estate.story = true;
       host.mend?.(estate); // whatever the last try did to it
@@ -124,7 +122,6 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       rang = false;
       goal({ x: villa.x, z: villa.z }, 'Vila', false);
     } else if (next === 'theft') {
-      checkpoint = 'villa';
       goal(null);
     } else if (next === 'run') {
       job.leave();
@@ -386,13 +383,11 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       if (film) return;
       villaIsHere();
       if (what === 'inside') {
-        checkpoint = 'villa';
         stage = 'theft';
         mask.set(true);
         job.goIn();
       } else if (what === 'villa') {
-        checkpoint = 'villa';
-        const at = api.rewind();
+        const at = api.rewind({rehearseVilla:true});
         Object.assign(player.pos, { x: at.x, z: at.z });
         hud.veil(false);
       } else if (what === 'end') finale();
@@ -402,15 +397,15 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       failed = true;
       const head = {
         camera: 'Natočila tě kamera', laser: 'Spustil jsi alarm', plate: 'Dostali tě',
-        spotted: 'Mise selhala · Policie tě odhalila u vily', busted: 'Zatkli tě', death: 'Zemřel jsi',
+        spotted: 'Policie tě odhalila u vily', busted: 'Zatkli tě', death: 'Zemřel jsi',
         wreck: 'Mercedes je na odpis', left: 'Nechal jsi Mercedes za sebou',
         estate: 'Vaškův kombík je na odpis', abandoned: 'Opustil jsi Vaškův kombík',
         van: 'Jardova dodávka je na odpis', jarda: 'Ztratil jsi Jardu s dodávkou',
       }[why] ?? 'Konec';
       const reason = why === 'camera' ? 'Bez kukly tě poznají. ' : why === 'laser' ? 'Paprsek tě našel. ' : why === 'plate' || (why === 'busted' && police?.known) ? 'Poznali auto podle značky. ' : '';
-      return [head, reason + (checkpoint === 'villa' ? 'Zpátky k vile' : 'Zpátky na Dražkovickou')];
+      return [head, reason + 'Zpátky na Dražkovickou'];
     },
-    rewind() {
+    rewind({rehearseVilla = false} = {}) {
       failed = returning = false;
       hud.veil(false);
       talk.stop();
@@ -427,7 +422,7 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       mask.set(false);
       called = rang = false;
       fading = -1;
-      if (checkpoint === 'villa') {
+      if (rehearseVilla) {
         job.reset();
         storyClock.start(hours.villa);
         stage = 'theft';

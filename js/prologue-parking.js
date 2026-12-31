@@ -19,7 +19,7 @@ import { atHouse, walkHome } from './prologue-walk.js';
 // the film says what the job is (js/prologue-table.js).
 //   talk → drive → walk (to the door) → fade → table → over
 // Nothing spoken is skipped or waited for: the lines follow one another.
-export function meetVasek(car, scene, world, map, complete, player) {
+export function meetVasek(car, scene, world, map, complete, player, fail) {
   const friend = makeCitizen({ uid: 'vasek', jacket: 0x525f4d, archetype: 'man' });
   const hud = storyHud(),
     lights = storyLights(scene),
@@ -38,7 +38,7 @@ export function meetVasek(car, scene, world, map, complete, player) {
   friend.group.rotation.y = facing;
   scene.add(friend.group);
   map.setWaypoint(car.x, car.z);
-  let voice, walk, pin;
+  let voice, walk, pin, loss;
   const distance = (p) => Math.hypot(player.pos.x - p.x, player.pos.z - p.z);
   function point(at, label) {
     if (pin?.label === label && Math.hypot(pin.x - at.x, pin.z - at.z) < 2) return;
@@ -137,11 +137,12 @@ export function meetVasek(car, scene, world, map, complete, player) {
       return true;
     },
     update(player_, dt = 0.016) {
-      if (over || stage === 'lost') return;
+      if (over) return;
       if (stage === 'talk' || stage === 'drive' || stage === 'walk') {
         const wreck = stage !== 'walk' && (car.damage >= 1 || car.gone || car.sinking || !car.mesh.parent);
         if (wreck || !friend.group.parent || (stage !== 'walk' && ready && car.seats?.[1] !== friend)) {
           stage = 'lost';
+          loss = wreck ? 'estate' : 'vasek';
           line = parkingLines.length;
           voice?.stop();
           hud.say();
@@ -150,9 +151,17 @@ export function meetVasek(car, scene, world, map, complete, player) {
           mark.set(null);
           map.setWaypoint(null);
           hud.guide('Mise selhala', wreck ? 'Vaškův kombík je na odpis' : 'Ztratil jsi Vaška',
-            'Ukonči tuto část v Nastavení · Kampaně a zkus ji znovu.');
-          return;
+            fail ? 'Zpátky do Kolína' : 'Ukonči tuto část v Nastavení · Kampaně a zkus ji znovu.');
         }
+      }
+      if (stage === 'lost') {
+        // Let the water simulation finish the escape before parking the
+        // estate back at the station under the regular failure card.
+        if (loss && !car.sinking) {
+          fail?.(loss);
+          loss = null;
+        }
+        return;
       }
       hud.offer(retry.on && (film?.running || talking()) ? (film?.running ? 'Přeskočit film' : 'Přeskočit rozhovor') : '');
       if (stage === 'talk') {

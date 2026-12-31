@@ -1,8 +1,7 @@
 import { FINISH } from '../../../../server-city/races/course.js';
 import { MOBILE } from '../../../mobile.js';
 import { fill } from '../../../fuel.js';
-import { detachCabin } from '../../../vehicles.js';
-import { shutDoors } from '../../../cardoor.js';
+import { releaseCar } from '../car-release.js';
 import { passenger } from '../../kuba/passenger.js';
 import { distance } from './route.js';
 import { drive } from './drive.js';
@@ -29,7 +28,7 @@ export function mount(ctx,mission) {
     mission.fail('Uvolni prostor pro dodávku u cíle závodu.');
     return { update(){}, use(){return false;}, dispose(){} };
   }
-  const {player,storyCars}=ctx;
+  const {storyCars}=ctx;
   let van,kuba,view,trip,disposed=false;
   function dispose() {
     if (disposed) return;
@@ -37,15 +36,7 @@ export function mount(ctx,mission) {
     trip?.dispose();
     view?.dispose();
     kuba?.dispose();
-    if (!van) return;
-    if (player.boarding?.veh===van) player.cancelBoarding();
-    if (player.doorAnim?.veh===van) player.doorAnim=null;
-    // Player's exit step finishes the move to the pavement when the mesh
-    // disappears. Cancelling it here would strand the character mid-pose.
-    if (ctx.game.car===van || player.inCar===van) storyCars.exitCar();
-    shutDoors(van);
-    detachCabin(van);
-    storyCars.removeCar(van);
+    releaseCar(ctx,mission,van);
   }
   try {
     van=storyCars.addCar('van',spot.x,spot.z,start.h,0xeaeae4);

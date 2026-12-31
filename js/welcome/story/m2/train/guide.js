@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { MOBILE } from '../../../../mobile.js';
 import { distance } from '../../../kuba/route.js';
+import { canInteract } from '../../../activity.js';
 
 // A marker in the actual doorway or aisle. A road GPS alone can't show
 // which side of a stairwell or which of two adjacent doors is open.
@@ -38,8 +39,9 @@ export function guide(ctx,mission,skip) {
     }
   }
   function frame() {
-    if (button) button.hidden = !canSkip || !ctx.active || ctx.express.skipping;
-    pin.hidden = !ctx.active || !at || ctx.express.skipping;
+    const visible = canInteract(ctx) && !ctx.express.skipping;
+    if (button) button.hidden = !canSkip || !visible;
+    pin.hidden = !visible || !at;
     if (pin.hidden) return;
     const {x,z} = at, p = ctx.player.pos;
     const metres = distance(at,p);

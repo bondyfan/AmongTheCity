@@ -161,7 +161,9 @@ test('older completed race, deliberate start, pause, map ownership, interruption
   f.frame();
   assert.equal(f.host.worldMap.waypoint,custom);
   assert.equal(f.story().through,3);
-  assert.equal(f.saves.length,0);
+  assert.equal(f.saves.length,1);
+  assert.equal(f.saves[0].next.story,undefined);
+  assert.deepEqual(f.host.player.pos,{x:98,z:4});
   f.game.dispose();
 });
 

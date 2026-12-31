@@ -1,8 +1,9 @@
 import { MOBILE } from '../../../../mobile.js';
 import { fill } from '../../../../fuel.js';
-import { setDriver, shutDoors } from '../../../../cardoor.js';
-import { detachCabin, kindOf } from '../../../../vehicles.js';
+import { kindOf } from '../../../../vehicles.js';
+import { releaseCar } from '../../car-release.js';
 import { passenger } from '../../../kuba/passenger.js';
+import { phoneBusy } from '../../../activity.js';
 import { stationMeet } from '../../../next/meet.js';
 import { distance, STATION } from '../../../kuba/route.js';
 import { STATION_HOST } from '../../../station-meet.js';
@@ -153,7 +154,7 @@ export function mount(ctx,mission,companion) {
     meet.update(dt,distance(player.pos,STATION_HOST));
     age+=dt;
     if (companion && phase==='keys' && !taken) {
-      if (walk() && !ctx.phone?.isOpen) companion.follow(dt,wheel());
+      if (walk() && !phoneBusy(ctx)) companion.follow(dt,wheel());
     } else if (companion && !kuba.body.boarding && !kuba.body.inCar &&
         (phase==='keys' || phase==='tag' || phase==='service' || phase==='board') &&
         distance(kuba.body.pos,lead)>3) {
@@ -237,25 +238,6 @@ export function mount(ctx,mission,companion) {
     ctx.camera.updateMatrixWorld(true);
     maskEntry(true);
   }
-  function remove(c) {
-    if (!c) return;
-    if (player.boarding?.veh===c) player.cancelBoarding();
-    if (player.doorAnim?.veh===c) player.doorAnim=null;
-    if (player.exiting?.veh===c) {
-      const {tx,ty,tz}=player.exiting;
-      player.exiting=null;
-      player.pos.x=tx;
-      player.pos.z=tz;
-      player.y=ty;
-      player.mesh.position.set(tx,ty,tz);
-    }
-    if (game.car===c || player.inCar===c) storyCars.exitCar();
-    shutDoors(c);
-    setDriver(c,null);
-    detachCabin(c);
-    if (c.sinking) c.dryStart=null;
-    storyCars.removeCar(c);
-  }
   function dispose() {
     if (disposed) return;
     disposed=true;
@@ -267,8 +249,8 @@ export function mount(ctx,mission,companion) {
     keys?.dispose();
     second?.dispose();
     if (!companion) kuba?.dispose();
-    remove(lead);
-    remove(car);
+    releaseCar(ctx,mission,lead);
+    releaseCar(ctx,mission,car);
   }
   try {
     const spots=pickup(ctx);

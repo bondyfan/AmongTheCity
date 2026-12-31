@@ -4,6 +4,9 @@
   --paper: #fffaf3;
   --orange: #ff924a;
 }
+#enter-overlay, .db-lens {
+  background: radial-gradient(ellipse at 65% 30%, #43565b, #1e3039 54%, #10191f);
+}
 #enter-overlay {
   position: fixed;
   inset: 0;
@@ -11,7 +14,6 @@
   overflow: hidden;
   isolation: isolate;
   container-type: size;
-  background: radial-gradient(ellipse at 65% 30%, #43565b, #1e3039 54%, #10191f);
   color: var(--paper);
   font: 500 14px/1.35 'Avenir Next','Segoe UI',system-ui,sans-serif;
   transition: opacity .5s ease;
@@ -19,17 +21,11 @@
 #enter-overlay [hidden] { display: none; }
 #enter-overlay.fade { opacity: 0; pointer-events: none; }
 
-/* Same light as the lens at the finish. Keep real loading progress visible
-   on slow connections, without flashing the menu or its artwork. */
-html.db-returning #enter-overlay {
-  background:radial-gradient(ellipse at 62% 35%,#fff8df,#c0e0e9 55%,#7ea6bd);
+/* Only the initial menu caption is irrelevant on a race return. The map
+   carries errors and is the sole progress display during character loading. */
+.db-returning #enter-overlay:not(.fp-loading) .menu-splash:not(.menu-failed) .menu-status {
+  visibility:hidden;
 }
-.db-returning #enter-overlay .menu-splash,
-.db-returning #enter-overlay .loading-wordmark { display:none; }
-.db-returning #enter-overlay .loading-footer {
-  animation:db-load-in .5s 1.2s backwards;
-}
-@keyframes db-load-in {from { opacity:0; }}
 
 .menu-splash {
   --size: min(74cqw, 67cqh, 530px);

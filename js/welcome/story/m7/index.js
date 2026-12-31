@@ -1,6 +1,7 @@
 import { SERVICE } from '../m6/site.js';
-import { detachCabin, seatAnchor } from '../../../vehicles.js';
-import { setDriver, shutDoors } from '../../../cardoor.js';
+import { seatAnchor } from '../../../vehicles.js';
+import { setDriver } from '../../../cardoor.js';
+import { releaseCar } from '../car-release.js';
 import { fill } from '../../../fuel.js';
 import { SIT_DROP, seatX } from '../../../seating.js';
 import { dressFarm } from '../../../heist-sets.js';
@@ -50,22 +51,7 @@ export function mount(ctx,mission) {
 
   function vehicle(kind,p,color,own) {
     const car = host.addCar(kind,p.x,p.z,p.h,color);
-    own(() => {
-      if (player.boarding?.veh === car) player.cancelBoarding();
-      if (player.exiting?.veh === car) {
-        const {tx,ty,tz} = player.exiting;
-        player.exiting = null;
-        player.pos.x = tx;
-        player.pos.z = tz;
-        player.y = ty;
-        player.mesh.position.set(tx,ty,tz);
-      }
-      if (player.doorAnim?.veh === car) player.doorAnim = null;
-      if (player.inCar === car || ctx.game.car === car) host.exitCar();
-      shutDoors(car);
-      detachCabin(car);
-      host.removeCar(car);
-    });
+    own(() => releaseCar(ctx,mission,car));
     car.story = true;
     car._lockDraw = 1;
     return car;

@@ -1,7 +1,7 @@
 import { el } from '../panel.js';
 import { kc } from '../prices.js';
 import { setMoney } from '../wallet.js';
-import { FINISH, distance } from '../../server-city/races/course.js';
+import { distance } from '../../server-city/races/course.js';
 import { hasWelcomeRace, retryOrganizerBet, settleOrganizerBet, returnToWelcome } from '../welcome/return.js';
 import { warmSpeech } from '../welcome/kuba/speech.js';
 import { button, racePanel } from './panels.js';
@@ -9,6 +9,7 @@ import { ghostLabels } from './labels.js';
 import { raceWorld } from './world.js';
 import { finishOrder } from './timing.js';
 import { createOrganizerDriver, organizerFinishMs } from './organizer-driver.js';
+import { organizerWaypoint } from './organizer-waypoint.js';
 import { createOrganizerFinale } from './organizer-finale.js';
 import { resultLine } from './organizer-speech.js';
 
@@ -16,6 +17,7 @@ export function startOrganizerRace(choice, env) {
   const {scene,world,game,worldMap,spawn,traffic,camera,radio,starter,lockFinish,cancel}=env;
   const {start,countdown}=starter;
   const driver=createOrganizerDriver({scene,world,game,traffic,camera});
+  const waypoint=organizerWaypoint(worldMap);
   const draw=raceWorld(scene,world), labels=ghostLabels();
   const panel=racePanel('Na Dubinu!');
   const hud=el('div','db-hud panel'), readout=el('div');
@@ -25,6 +27,7 @@ export function startOrganizerRace(choice, env) {
   hud.append(readout,button('Závod · E',menu));
   const before={};
   let stage, car, opponent, finale, bet=choice.organizerBet, elapsed, generation=0;
+  let pending=null, disposed=false;
 
   function menu() {
     if (document.body.dataset.panelOpen || stage==='finale' || stage==='leaving') return;
@@ -48,6 +51,7 @@ export function startOrganizerRace(choice, env) {
   function reset() {
     const turn=++generation;
     stage='wait';
+    pending=null;
     finale?.dispose();
     finale=null;
     panel.close();
@@ -57,7 +61,7 @@ export function startOrganizerRace(choice, env) {
     goal.textContent='Lidl · 4,4 km';
     stake.textContent=bet.stake ? 'Sázka '+kc(bet.stake) : 'O postup bez sázky';
     document.body.append(hud,countdown);
-    worldMap.setWaypoint(FINISH.x,FINISH.z);
+    waypoint.start();
     elapsed=0;
     traffic.reset();
     car=spawn(car);
@@ -94,22 +98,25 @@ export function startOrganizerRace(choice, env) {
     catch (error) { cancel(error); return false; }
     return true;
   }
+  function settle(outcome) {
+    const result=settleOrganizerBet(outcome);
+    // Mirror only the committed balance in this disposable HUD and any retry.
+    if (result) setMoney(result.balance);
+    return result;
+  }
   function finish(outcome) {
     if (stage!=='drive') return;
     stage='finale';
     panel.close();
-    lockFinish();
+    lockFinish(car,driver.car);
     start.finish(true);
     radio.stop(true);
     hud.remove();
     countdown.remove();
     labels();
     draw(null);
-    worldMap.setWaypoint(null);
-    car.speed=driver.car.speed=0;
-    const result=settleOrganizerBet(outcome);
-    // Mirror only the committed balance in this disposable HUD and any retry.
-    if (result) setMoney(result.balance);
+    waypoint.clear();
+    const result=settle(outcome);
     const turn=generation;
     finale=createOrganizerFinale({
       scene,world,game,camera,playerCar:car,rivalCar:driver.car,result,
@@ -119,9 +126,13 @@ export function startOrganizerRace(choice, env) {
     });
   }
   function dispose() {
+    if (disposed) return;
+    disposed=true;
     generation++;
     stage='leaving';
+    waypoint.clear();
     finale?.dispose();
+    finale=null;
     driver.dispose();
     panel.close();
     panel.root.remove();
@@ -133,7 +144,16 @@ export function startOrganizerRace(choice, env) {
   try { reset(); }
   catch (error) { dispose(); throw error; }
   return {
-    menu, dispose,
+    menu, dispose, syncWaypoint:waypoint.sync,
+    onDown() {
+      // A fatal contact in the crossing step beats the pending result.
+      // Once paid, only close the scene and stop its speech.
+      const outcome=this.finished ? null : stage==='drive' ? 'forfeit' : 'cancel';
+      dispose();
+      labels();
+      draw(null);
+      if (outcome) settle(outcome);
+    },
     get prepared() { return stage==='count'; },
     get locked() { return stage!=='drive'; },
     get finished() { return stage==='finale' || stage==='leaving'; },
@@ -141,17 +161,17 @@ export function startOrganizerRace(choice, env) {
     get mapGhosts() { return stage==='drive' ? opponent : null; },
     showGrid() { start.ready(car,false); },
     updateTraffic(dt) {
-      if (stage!=='drive') return;
-      if (game.car!==car) return finish('forfeit');
+      if (stage!=='drive' || pending || game.car!==car) return;
       const previous=elapsed;
       elapsed+=dt*1000;
       if (bet.mission && previous<6000 && elapsed>=6000) task.textContent='Poraz pořadatele';
       traffic.advance(elapsed,car);
       driver.step(dt,elapsed,car);
       const crossing=organizerFinishMs(before,car,previous,elapsed);
-      const outcome=finishOrder(crossing,driver.finishMs);
-      if (outcome) return finish(outcome);
-      if (car.damage>=1) return finish('forfeit');
+      // Judge both crossings on this tick. update() runs after vitals has
+      // seen the real velocities, including any impact with the BMW.
+      pending=finishOrder(crossing,driver.finishMs);
+      if (pending || car.damage>=1) return;
       before.x=car.x;
       before.z=car.z;
       // Navigation already reports road distance. Show straight-line
@@ -172,6 +192,7 @@ export function startOrganizerRace(choice, env) {
     },
     update() {
       if (this.finished) return;
+      if (pending && game.car===car) return finish(pending);
       if (game.car!==car || car.damage>=1) {
         if (stage==='drive') finish('forfeit');
         else cancel(Error('Auto není připravené ke startu.'));

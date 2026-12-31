@@ -1,4 +1,5 @@
 import { STATION_DROPOFF } from '../../station-meet.js';
+import { phoneBusy } from '../../activity.js';
 import { trainPending } from '../../organizer-bet.js';
 import { mount as train } from './train/index.js';
 import { companion } from './train/kuba.js';
@@ -51,6 +52,7 @@ export function mount(ctx, mission, legs = { train, drive }) {
     phase = key;
     const valid = () => !disposed && phase === key && !advance;
     scene = legs[key](ctx, {
+      deferCar: mission.deferCar,
       hint: text => { if (valid()) mission.hint(text); },
       target: (p, label) => { if (valid()) mission.target(p, label); },
       say(id, done) {
@@ -77,7 +79,7 @@ export function mount(ctx, mission, legs = { train, drive }) {
     if (disposed) return;
     if (phase === 'walk') {
       const {player} = ctx;
-      if (!ctx.active || ctx.phone?.isOpen || !walk(dt) ||
+      if (!ctx.active || phoneBusy(ctx) || !walk(dt) ||
           Math.hypot(player.pos.x-forecourt.x,player.pos.z-forecourt.z) > 12) return;
       clear();
       mission.target(null);

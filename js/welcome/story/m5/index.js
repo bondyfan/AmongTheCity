@@ -1,8 +1,7 @@
 import { HALL } from '../m4/site.js';
 import { passenger } from '../../kuba/passenger.js';
 import { storyRecording, playRecording } from '../../../audio.js';
-import { detachCabin } from '../../../vehicles.js';
-import { shutDoors } from '../../../cardoor.js';
+import { releaseCar } from '../car-release.js';
 import { fill } from '../../../fuel.js';
 import { devTimeMode, overrideTod, tod } from '../../../worldclock.js';
 import { scenery } from '../../../prologue-kit.js';
@@ -29,24 +28,9 @@ function night(free) {
   };
 }
 
-function redBMW(ctx,free) {
-  const {player,storyCars}=ctx;
-  const car=storyCars.addCar('bmw',CAR.x,CAR.z,CAR.h,0xc51219);
-  free.push(()=>storyCars.removeCar(car));
-  free.push(()=>detachCabin(car));
-  free.push(()=>shutDoors(car));
-  free.push(()=>{
-    if (player.boarding?.veh===car) player.cancelBoarding();
-    if (player.exiting?.veh===car) {
-      const {tx,ty,tz}=player.exiting;
-      player.exiting=null;
-      player.pos.x=tx;
-      player.pos.z=tz;
-      player.y=ty;
-      player.mesh.position.set(tx,ty,tz);
-    }
-    if (player.doorAnim?.veh===car) player.doorAnim=null;
-  });
+function redBMW(ctx,free,mission) {
+  const car=ctx.storyCars.addCar('bmw',CAR.x,CAR.z,CAR.h,0xc51219);
+  free.push(()=>releaseCar(ctx,mission,car));
   car.story=true;
   car._lockTried=true;
   fill(car,18);
@@ -72,9 +56,9 @@ function report(wanted,free) {
   });
 }
 
-function createView(ctx,free) {
+function createView(ctx,free,mission) {
   const clock=night(free);
-  const car=redBMW(ctx,free);
+  const car=redBMW(ctx,free,mission);
   const plate=car.mesh.userData.registration;
   const keyTags=tags(plate);
   const room=bay(ctx,keyTags,free);
@@ -162,7 +146,7 @@ export function mount(ctx,mission) {
       mission.fail('U vrat není místo pro BMW. Přeparkuj k bráně.');
       return {update(){},use:()=>false,dispose};
     }
-    const scene=nightShift(ctx,mission,createView(ctx,free));
+    const scene=nightShift(ctx,mission,createView(ctx,free,mission));
     free.push(scene.dispose);
     return {...scene,dispose};
   } catch (error) {

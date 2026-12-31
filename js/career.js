@@ -901,10 +901,11 @@ function write(point, held, changes, quiet = false) {
   return ok;
 }
 
-// A station transfer contributes no kilometres to walking progress.
-export function transferred() {
+// A transfer contributes no kilometres to walking progress. A distant
+// mission start can need the same ground streaming as a loaded save.
+export function transferred(stand = null) {
   lastX = lastZ = null;
-  pendingStand = null;
+  pendingStand = stand && !groundReady(h?.world,stand.x,stand.z) ? { ...stand,t:0 } : null;
 }
 
 /**

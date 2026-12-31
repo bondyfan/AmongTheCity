@@ -2,8 +2,8 @@ import { HIDEOUT } from '../m5/site.js';
 import { fill } from '../../../fuel.js';
 import { climate, sunHeight } from '../../../climate.js';
 import { devTimeMode, overrideTod, tod } from '../../../worldclock.js';
-import { doorOpen, shutDoors } from '../../../cardoor.js';
-import { detachCabin } from '../../../vehicles.js';
+import { doorOpen } from '../../../cardoor.js';
+import { releaseCar } from '../car-release.js';
 import { SERVICE } from './site.js';
 import { BEND, FOREST, TURN, course, distance, outOfSight, parking } from './route.js';
 import { dialogue } from './lines.js';
@@ -64,21 +64,7 @@ export function mount(ctx, mission) {
     search?.dispose();
     trunk?.dispose();
     tail.dispose();
-    if (!bmw) return;
-    // The phone can cancel mid-animation. Release only this car's handoff.
-    if (player.boarding?.veh===bmw) player.cancelBoarding();
-    if (player.exiting?.veh===bmw) {
-      const {tx,ty,tz}=player.exiting;
-      player.exiting=null;
-      player.pos.x=tx;
-      player.pos.z=tz;
-      player.y=ty;
-      player.mesh.position.set(tx,ty,tz);
-    }
-    if (player.doorAnim?.veh===bmw) player.doorAnim=null;
-    shutDoors(bmw);
-    detachCabin(bmw);
-    storyCars.removeCar(bmw);
+    releaseCar(ctx,mission,bmw);
   }
 
   function begin() {

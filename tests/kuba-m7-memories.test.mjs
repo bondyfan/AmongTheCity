@@ -4,7 +4,7 @@ import { register } from 'node:module';
 import './car-canvas.mjs';
 import { hullContains, hullPushOut } from '../js/carhull.js';
 import { besideCar, retry } from '../js/story-retry.js';
-import { farm, city, dist } from '../js/heist-route.js';
+import { farm, city, dist, start } from '../js/heist-route.js';
 import { rideScript } from '../js/heist-ride.js';
 import { walkHome } from '../js/prologue-walk.js';
 
@@ -107,15 +107,18 @@ test('7A walking to the house without the estate cannot teleport Vašek from the
   } finally { part.close(); }
 });
 
-test('7A a wreck names the lost estate and explains how to retry',t=>{
+test('7A a wreck names the lost estate and hands off once to the failure card',t=>{
   const {scene,world,map,player,car,fields}=fixture(t);
-  const part=meetVasek(car,scene,world,map,()=>assert.fail(),player);
+  const failures=[];
+  const part=meetVasek(car,scene,world,map,()=>assert.fail(),player,reason=>failures.push(reason));
   try {
     car.damage=1;
     part.update(player);
     assert.match(fields[0].textContent,/Mise selhala/);
     assert.match(fields[1].textContent,/kombík/);
-    assert.match(fields[2].textContent,/Kampaně/);
+    assert.match(fields[2].textContent,/Kolína/);
+    part.update(player);
+    assert.deepEqual(failures,['estate']);
     assert.equal(part.finished,false);
   } finally { part.close(); }
 });
@@ -154,7 +157,7 @@ test('7B changing sides lets the passenger out but waits for Jarda before drivin
   assert.deepEqual(failures,['jarda']);
 });
 
-test('7B a single star at the villa retries there, while the actual plate pursuit survives',t=>{
+test('7B failures at the villa and after the theft return to the start without the Mercedes',t=>{
   const {scene,world,map,player,car,fleet}=fixture(t);
   const failures=[], input={keys:new Set()};
   const host={driving:()=>player.inCar,kombi:()=>car,addCar:(...args)=>fleet.add(...args),
@@ -168,9 +171,13 @@ test('7B a single star at the villa retries there, while the actual plate pursui
     part.update(.05);
     assert.equal(failures.length,1);
     assert.match(failures[0][0],/Policie/);
-    assert.match(failures[0][1],/k vile/);
+    assert.match(failures[0][1],/Dražkovickou/);
     wanted.clear();
-    part.rewind();
+    const first = part.job.car.car;
+    assert.deepEqual(part.rewind(),start);
+    assert.equal(part.stage,'wake');
+    assert.ok(!fleet.cars.has(first));
+    part.rehearse('villa');
     assert.equal(part.stage,'theft');
     const merc=part.job.car;
     merc.key();
@@ -187,6 +194,9 @@ test('7B a single star at the villa retries there, while the actual plate pursui
     part.update(.05);
     assert.equal(failures.length,2);
     assert.match(failures[1][0],/Mercedes/);
+    assert.deepEqual(part.rewind(),start);
+    assert.equal(part.stage,'wake');
+    assert.ok(!fleet.cars.has(merc.car));
   } finally {
     player.setInCar(null);
     part.close();

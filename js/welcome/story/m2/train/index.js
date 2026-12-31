@@ -2,6 +2,7 @@ import { MOBILE } from '../../../../mobile.js';
 import { toWorld, toLocal, DOOR_OPEN } from '../../../../traindeck.js';
 import { fare } from '../../../../tickets.js';
 import { distance } from '../../../kuba/route.js';
+import { canInteract, phoneBusy } from '../../../activity.js';
 import { board, entrance, departure, doors, nearest, onPlatform, passage, DESTINATION, ORIGIN } from './station.js';
 import { connection, entitlement, here, open } from './connection.js';
 import { pair } from './kuba.js';
@@ -38,7 +39,7 @@ export function mount(ctx,mission,kuba) {
     }
   }
   function use() {
-    if (disposed || ended || !ctx.active || ctx.phone?.isOpen || !walking() || express.skipping) return false;
+    if (disposed || ended || !canInteract(ctx) || !walking() || express.skipping) return false;
     if (trains.riding) return trains.riding === trip.train && trains.seatAction !== 'busy' && !!trains.use();
     if (!hall || entitlement(ctx,express.train) || !ctx.ticketScreen) return false;
     ctx.showPhone(ctx.ticketScreen);
@@ -46,7 +47,7 @@ export function mount(ctx,mission,kuba) {
   }
   function skip() {
     const t = trains.riding;
-    if (!ctx.active || disposed || ended || express.skipping || !t || t !== trip.train || t.halted) return;
+    if (!canInteract(ctx) || disposed || ended || express.skipping || !t || t !== trip.train || t.halted) return;
     if (!trip.talked) { trip.fast = true; return; }
     trip.fast = false;
     express.skip(express.fade).catch(() => {
@@ -163,7 +164,7 @@ export function mount(ctx,mission,kuba) {
   function update(dt) {
     if (disposed || ended) return;
     service.update(dt);
-    if (!ctx.active || ctx.phone?.isOpen || player.boarding || player.exiting) {
+    if (!ctx.active || phoneBusy(ctx) || player.boarding || player.exiting) {
       if (seat && trip.train && trains.riding === trip.train) kuba?.ride(dt,seat);
       return;
     }

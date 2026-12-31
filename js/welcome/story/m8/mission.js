@@ -316,7 +316,7 @@ export function run(ctx,mission,set,tilesReady) {
   return {
     update(dt) {
       if (!dead && !ended && (stage==='ready' || stage==='tail') && ctx.wanted?.stars?.()>0)
-        return fail('Mise selhala · Policie tě prozradila při sledování kamionu.');
+        return fail('Policie tě prozradila při sledování kamionu.');
       if (!active()) return;
       age+=dt;
       elapsed+=dt;

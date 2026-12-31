@@ -11,6 +11,7 @@ import { celebrationSound, clapPeriod, reaction, SPEAK, PASS } from './organizer
 import { kc } from '../prices.js';
 
 const ease=T.MathUtils.smoothstep;
+const STOP=1.72, EXIT=SPEAK-.28;
 const heading=-.83;
 const c=Math.cos(heading), s=Math.sin(heading);
 
@@ -125,8 +126,11 @@ export function ceremony({scene,world,playerCar,rivalCar,result,reduced,caption}
     if (gate) gate.visible=previous[0];
     if (crowd) crowd.visible=previous[1];
     for (const {car,mesh,visible,position,quaternion,seated,shown,driver,empty} of cars) {
-      if (empty) setDriver(car,driver);
-      if (seated) seated.visible=shown;
+      // A death can detach the real driver while the stand-in is on screen.
+      if (!seated || car.seats?.[0]?.mesh===seated) {
+        if (empty) setDriver(car,driver);
+        if (seated) seated.visible=shown;
+      }
       mesh.visible=visible;
       mesh.position.copy(position);
       mesh.quaternion.copy(quaternion);
@@ -135,25 +139,29 @@ export function ceremony({scene,world,playerCar,rivalCar,result,reduced,caption}
   function positionCars() {
     // Animate only the render transforms after lockFinish. The intersection,
     // rule result, driver, positions used by physics and save stay untouched.
-    const roll=1-(1-Math.min(1,time/1.72))**2;
+    const roll=1-(1-Math.min(1,time/STOP))**2;
     for (const item of cars) {
       const {mesh,car,parked,seated}=item;
       const ours=car===playerCar;
-      if (time>=SPEAK-.28) {
-        // Match cut after the spectator insert. Both drivers are now outside.
+      if (time>=STOP) {
+        // Park during the spectator insert. Keep the driver seated until
+        // the cut to the handover, including on a slow frame or a skip.
         // Leave the actual BMW offscreen if it never reached this street.
         mesh.visible=ours || distance(car.x,car.z)<32;
         if (!mesh.visible) continue;
-        if (!item.empty) {
+        if (!item.placed) {
           place(parked,ours ? .21 : 2.85,ours ? .72 : 1.24);
           parked.y-=.012;
           root.localToWorld(parked);
+          item.placed=true;
+        }
+        mesh.position.copy(parked);
+        mesh.rotation.set(0,heading,0);
+        if (time>=EXIT && !item.empty) {
           setDriver(car,null);
           item.empty=true;
         }
-        if (seated) seated.visible=false;
-        mesh.position.copy(parked);
-        mesh.rotation.set(0,heading,0);
+        if (item.empty && seated) seated.visible=false;
       } else {
         const travel=ours ? 7.25 : 4.65;
         const x=car.x-Math.sin(car.heading)*travel*roll;
@@ -165,7 +173,7 @@ export function ceremony({scene,world,playerCar,rivalCar,result,reduced,caption}
   }
   function stage() {
     const lips=sound.step(time);
-    mark.visible=time>=SPEAK-.28;
+    mark.visible=time>=EXIT;
     if (gate) gate.visible=!mark.visible;
     if (crowd) crowd.visible=false;
     positionCars();
@@ -195,12 +203,12 @@ export function ceremony({scene,world,playerCar,rivalCar,result,reduced,caption}
       const u=ease(t,0,1.62)*move;
       eye.set(2.62+u,1.07+.45*u,-3.3-2.8*narrow);
       aim.set(focus.x*.82,1.07+.24*u,focus.z-.18);
-    } else if (t<SPEAK-.28) {
-      const u=ease(t,1.53,SPEAK-.28)*move;
+    } else if (t<EXIT) {
+      const u=ease(t,1.53,EXIT)*move;
       eye.set(-1.9+.55*narrow,1.11+.18*u,1.06+u);
       aim.set(-3.48,1.32,3.54+.62*u);
     } else if (t<SPEAK+2.25 || !result.stake) {
-      const u=ease(t,SPEAK-.28,SPEAK+2.25)*move;
+      const u=ease(t,EXIT,SPEAK+2.25)*move;
       eye.set(-2.41-.19*narrow,meeting.eye-.12,-.09-.25*u);
       aim.set(-1.91,meeting.eye-.159,-1.34);
     } else if (t<PASS+.87) {

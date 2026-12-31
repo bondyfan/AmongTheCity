@@ -1,7 +1,8 @@
 import { directions, distance } from '../kuba/route.js';
-import { policeFailure, watchPolice } from '../police-rule.js';
+import { watchPolice } from '../police-rule.js';
+import { missionStart, returnToStart } from '../mission-return.js';
 import { missionCredit, missionPassed } from '../../mission-passed.js';
-import { toast } from '../../toasts.js';
+import { clearFailure, missionFailed } from '../../mission-failed.js';
 import { chapter, memories, progress } from './chapters.js';
 
 // Do not fetch a scene, spawn its cast or start a clock on race completion.
@@ -24,7 +25,7 @@ function objective(n) {
 }
 
 function canBegin({ player, game, trains, vitals }, start) {
-  if (player.bike || game.heli || game.jet || trains?.riding || player.vault ||
+  if (player.bike || game.heli || game.jet || trains?.riding || player.transitRide || player.vault ||
       player.doorAnim || vitals?.down?.() || (player.inCar && !game.car)) return false;
   const car = game.car;
   return (!car || (!car.airborne && !car.air && Math.hypot(car.speed, car._lat ?? 0) < 1.5)) &&
@@ -33,6 +34,7 @@ function canBegin({ player, game, trains, vitals }, start) {
 
 export function createStory(ctx, loaders = files) {
   const nav = directions(ctx);
+  const retiring = new Map();
   let current = null, disposed = false;
   const loader = n => loaders[n === 'garage' ? './m7/return.js' : './m' + n + '/index.js'];
   function unlocked(n) {
@@ -45,16 +47,26 @@ export function createStory(ctx, loaders = files) {
     return Number.isInteger(n) && n >= 4 && n <= Math.min(9, through + 1);
   }
 
+  // Only manual cancellation while moving needs a delayed exit.
+  function collectCars() {
+    const { player, game } = ctx;
+    for (const [car, remove] of retiring) {
+      if (!disposed && !car.sinking && (game.car === car || player.inCar === car ||
+          player.exiting?.veh === car || player.boarding?.veh === car || player.doorAnim?.veh === car)) continue;
+      retiring.delete(car);
+      remove(ctx, car);
+    }
+  }
+
   function release() {
     const run = current;
     if (!run) return;
     current = null;
-    run.police?.dispose();
-    run.line?.stop();
-    run.display('');
-    nav.clear();
-    try { run.scene?.dispose?.(); }
-    catch (err) { console.warn('[welcome] dispose', run.n, err); }
+    for (const cleanup of [() => run.police?.dispose(), () => run.line?.stop(),
+      () => run.display(''), () => nav.clear(), () => run.scene?.dispose?.()]) {
+      try { cleanup(); }
+      catch (err) { console.warn('[welcome] dispose', run.n, err); }
+    }
   }
 
   // The canonical ending and the wallet share one welcome checkpoint.
@@ -64,11 +76,19 @@ export function createStory(ctx, loaders = files) {
     const { n, result } = run;
     let amount = 0;
     release();
-    if (result.failure) {
-      toast(result.failure, { sub:'Zkus to znovu přes Mobil · Kampaně.', ms:6800 });
-      return;
-    }
     const next = ctx.state.next;
+    if (result.failure) {
+      // The train writes a mid-mission save. Undo only this attempt's
+      // transfer, preserving a previously resumed leg or completed replay.
+      if (run.transfer) {
+        for (const key of ['transfer','trainReturn']) {
+          if (run.transfer[key] === undefined) delete next[key];
+          else next[key] = run.transfer[key];
+        }
+      }
+      if (returnToStart(ctx,run.origin) && !ctx.save()) ctx.hint('Návrat se nepodařilo uložit.');
+      return missionFailed(n, result.failure);
+    }
     const replay = n === 2 ? next.transfer === 'done' :
       n === 'garage' ? !!next.returned : progress(ctx.state).through >= n;
     if (n === 2) {
@@ -94,6 +114,15 @@ export function createStory(ctx, loaders = files) {
   function controls(run) {
     const live = () => current === run && !run.result;
     return {
+      deferCar(car, remove) {
+        if (disposed || !run.cancelled) return false;
+        const exiting = ctx.player.exiting?.veh === car;
+        if (!exiting && ctx.game.car !== car && ctx.player.inCar !== car) return false;
+        if (!exiting && !car.air && !car.airborne &&
+            Math.hypot(car.speed, car._lat ?? 0) < .45) return false;
+        retiring.set(car, remove);
+        return true;
+      },
       hint(text) {
         if (!live() || run.hint === text) return;
         run.hint = text;
@@ -136,7 +165,7 @@ export function createStory(ctx, loaders = files) {
         run.result = { ending:run.n === 9 ? ending : null };
       },
       fail(reason) {
-        if (live()) run.result = { failure:reason || 'Mise se nezdařila.' };
+        if (live()) run.result = { failure:reason || 'Misi se nepodařilo dokončit.' };
       },
     };
   }
@@ -144,14 +173,19 @@ export function createStory(ctx, loaders = files) {
   async function select(n) {
     if (current || !unlocked(n) || !loader(n)) return false;
     ctx.phone.close();
+    clearFailure();
     const run = current = { n, display:objective(n), marker:null };
     if (n === 2) {
       run.police = watchPolice(ctx.wanted, () => {
-        release();
-        policeFailure(n);
+        // A star on the completion frame takes precedence over a payout.
+        run.result = { failure:'Hledá tě policie.' };
+        settle(run);
       });
       if (run.police.check()) return false;
     }
+    // The approach can fail before the mission loads. Until the scene
+    // actually starts, use the place where the player chose the mission.
+    run.origin = missionStart(ctx);
     run.api = controls(run);
     run.api.hint('Načítám · ' + title(n));
     try {
@@ -178,11 +212,20 @@ export function createStory(ctx, loaders = files) {
   function step(method, dt) {
     const run = current;
     if (!run) return false;
-    if (!unlocked(run.n)) { release(); return false; }
-    if (run.police?.check() || !run.module) return false;
+    if (run.police?.check()) return false;
+    if (!unlocked(run.n)) run.api.fail('Tahle část příběhu už není dostupná.');
+    else if (ctx.vitals?.down?.()) run.api.fail('Kvůli zranění nemůžeš pokračovat.');
+    else if (ctx.player.held != null) run.api.fail('Zadržela tě policie.');
+    if (run.result) { settle(run); return false; }
+    if (!run.module) return false;
     let used = false;
     try {
       if (!run.scene && method === 'update' && ctx.active && canBegin(ctx, run.start)) {
+        run.origin = missionStart(ctx);
+        if (run.n === 2) {
+          const {transfer,trainReturn} = ctx.state.next;
+          run.transfer = {transfer,trainReturn};
+        }
         run.api.target(null);
         run.api.hint('');
         run.scene = run.module.mount(ctx, run.api);
@@ -243,6 +286,8 @@ export function createStory(ctx, loaders = files) {
         if (!run || current !== run) return;
         ctx.phone.close();
         if (run.police?.check()) return;
+        if (run.result) return settle(run);
+        run.cancelled = true;
         release();
         ctx.hint('Misi můžeš spustit znovu přes Kampaně.');
       },
@@ -252,11 +297,14 @@ export function createStory(ctx, loaders = files) {
   return {
     get active() { return !!current; },
     get marker() { return current?.marker ?? null; },
-    update: dt => step('update', dt),
+    update(dt) {
+      if (retiring.size) collectCars();
+      return step('update', dt);
+    },
     afterCamera: dt => step('afterCamera', dt),
     use: () => step('use'),
     select,
     card,
-    dispose() { disposed = true; release(); },
+    dispose() { disposed = true; release(); collectCars(); clearFailure(); },
   };
 }

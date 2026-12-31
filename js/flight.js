@@ -66,8 +66,22 @@ export function createFlight(o) {
   const hud = flightHud(), sound = flightSound(), deck = cruiseDeck(scene);
   const pa = flightAnnouncer();
   const steps = homeAirport === LKPD ? terminalSteps() : null;
-  let apron = null;
-  const sezWay = homeAirport !== LKPD ? sezPassage(player, world, hud, homeAirport, () => map?.setWaypoint?.(null)) : null;
+  let apron = null, pin = null, exiting = false;
+  // WorldMap replaces the object on every selection, even at the same spot.
+  // A cancellation, another destination or a followed player takes priority.
+  const ownsPin = () => pin && pin === map.waypoint && !map.followUid;
+  function clearPin() {
+    if (ownsPin()) map.setWaypoint(null);
+    pin = null;
+    exiting = false;
+  }
+  function pointTo(target) {
+    if (!target || !map?.setWaypoint || map.followUid) return;
+    if (pin && pin.x === target.x && pin.z === target.z) return;
+    map.setWaypoint(target.x, target.z);
+    pin = map.waypoint;
+  }
+  const sezWay = homeAirport !== LKPD ? sezPassage(player, world, hud, homeAirport, clearPin) : null;
   const plane = makeAirliner(), stairs = makeAirstairs();
   const passengerPoint = new Vector3();
   plane.group.name = 'Let • dopravní letadlo OK-ATC';
@@ -101,6 +115,8 @@ export function createFlight(o) {
       said.clear();
       board.reset();
       security.reset();
+      clearPin();
+      pointTo(security.target(player.pos, trip));
       const departure = Object.assign(Object.create(homeAirport), { outbound:r.outbound });
       seq = flightSequence(departure, ground, seq.m);
     } });
@@ -303,6 +319,7 @@ export function createFlight(o) {
     security.update(dt,at,o.sky?.nightK??0,trip);
     if (trip.state === 'boarding' && cabin.aboard()) {
       trip = advance(trip, 'aboard').trip;
+      clearPin();
       say('Palubní průvodčí', lines.welcome(trip), 7);
       // Existing cabin audio explicitly mentions Dubai and a ten-hour trip.
       if (route.via) pa.say('welcome-' + route.dest, { where: 'cabin' });
@@ -357,7 +374,8 @@ export function createFlight(o) {
     if (!o.coop?.() && arrTod != null) setSoloTime(arrTod);
     overrideTod(null);
     arrTod = null;
-    map?.setWaypoint?.(null);
+    clearPin();
+    exiting = !!sezWay;
   }
 
   function refresh() {
@@ -385,14 +403,17 @@ export function createFlight(o) {
         : sezWay?.airside && Math.hypot(at.x - sezWay.airside.x, at.z - sezWay.airside.z) < 120 ? 'apron' : null;
     const g = security.guide(trip) ?? lines.guide(trip, seq.phase, zone, route ?? routesFrom(homeId)[0], homeId);
     hud.guide(...g);
-    // the waypoint: the counter, the lanes, the gate, then the aircraft
-    let target = security.target(at, trip) ?? steps?.target(trip, trip.gate);
-    if (!target && trip.state === 'boarding') target = apron ? nextOnApron(apron,at,true) : stairsFoot();
-    // at Prague and Mahé after a flight in: the terminal's door is the way out
-    if (apron && trip.state === 'done' && zone === 'apron') target = nextOnApron(apron,at,false);
-    // (aboard, and until he is off the aircraft, the cabin is the way; after that the door is again)
-    if (cabin.aboard() || (reached(trip, 'aboard') && trip.state !== 'done')) target = null;
-    if (steps?.inside(at.x, at.z) || reached(trip, 'ticket') || target) map?.setWaypoint?.(target ? target.x : null, target?.z);
+    // Streaming an airport near a road must never start a route to check-in.
+    // Only a ticket starts guidance, with a separate walk out after landing.
+    if (pin && !ownsPin()) return clearPin();
+    if (exiting) {
+      // The airside door may still be streaming when the passenger gets off.
+      if ((!pin && map?.waypoint) || map?.followUid || (apron && zone !== 'apron')) clearPin();
+      else if (apron) pointTo(nextOnApron(apron, at, false));
+    } else if (pin) {
+      if (trip.state === 'boarding') pointTo(apron ? nextOnApron(apron, at, true) : stairsFoot());
+      else pointTo(security.target(at, trip) ?? steps?.target(trip, trip.gate));
+    }
   }
   function stairsFoot() {
     const m = seq.m, c = Math.cos(m.heading), s = Math.sin(m.heading);
@@ -484,7 +505,7 @@ export function createFlight(o) {
       scene.remove(plane.group);
       plane.dispose();
       stairs.dispose();
-      map?.setWaypoint?.(null);
+      clearPin();
     },
   };
 }

@@ -10,7 +10,8 @@ const { chromium }=await import(process.env.PLAYWRIGHT_MODULE || 'playwright-cor
 const errors=[];
 const checkpoints=!!process.env.CHECKPOINTS;
 const wanted=process.argv.includes('--wanted');
-assert.ok(!(checkpoints && wanted));
+const fatal=process.argv.includes('--fatal');
+assert.ok([checkpoints,wanted,fatal].filter(Boolean).length<=1);
 // This optional test fixture skips the open road. It changes only the
 // truck's distance in the disposable browser, never the state machine.
 const seek={
@@ -81,6 +82,7 @@ try {
     __atc.career.welcomeReady(),180000);
   assert.ok(await api(),'Active WebGPU required');
   console.log('WebGPU active');
+  const origin=await page.evaluate(()=>({x:__atc.player.pos.x,z:__atc.player.pos.z}));
   await press('p');
   await button('Kampaně').click();
   await button('Spustit misi 4').click();
@@ -121,14 +123,40 @@ try {
     await park(HALL,'gate');
     await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('Sleduj červené'));
     await shot('m4-hall');
-  } else if (wanted) {
+  } else if (wanted || fatal) {
     assert.ok(await api());
-    const stars=await page.evaluate(()=>{
-      __atc.wanted.add(25,'rychlost');
-      return __atc.wanted.stars();
-    });
-    assert.equal(stars,1);
-    await page.locator('.atc-toast').filter({hasText:/Mise selhala.*[Pp]olicie/}).first().waitFor({state:'visible'});
+    // Move the real driver and van away from Lidl before the failure. No E
+    // press, braking or other player input may be needed for the return.
+    const distance=await page.evaluate(({origin,fatal})=>{
+      const {player,game,wanted,vitals,world}=__atc;
+      const car=window.testVan=game.car;
+      const x=3363.6,z=-1343,y=world.surfaceY(x,z).y;
+      Object.assign(car,{x,y,z,speed:5});
+      car.mesh.position.set(x,y,z);
+      Object.assign(player.pos,{x,z});
+      if (fatal) vitals.damage(250,'havárie');
+      else wanted.add(25,'rychlost');
+      return Math.hypot(x-origin.x,z-origin.z);
+    },{origin,fatal});
+    assert.ok(distance>40);
+    await page.locator('.kb-failure[role=alert]').filter({hasText:fatal?/Mise selhala · Kvůli zranění/:
+      /Mise selhala · Policie vás odhalila/}).waitFor();
+    await wait(()=>__atc.career.welcomeReady());
+    if (fatal) await page.waitForTimeout(4600); // the ordinary hospital timer must be gone
+    assert.ok(await api());
+    const back=await page.evaluate(({x,z})=>{
+      const {player,game,parked,vehicles,scene,vitals}=__atc;
+      const saved=JSON.parse(localStorage.getItem('atc-save-free')).pos;
+      return {
+        gap:Math.hypot(player.pos.x-x,player.pos.z-z), savedGap:Math.hypot(saved.x-x,saved.z-z),
+        onFoot:!game.car && !player.inCar && !player.exiting && !player.boarding && !player.doorAnim,
+        alive:!vitals.down() && !player.ragdoll && vitals.hp()>0,
+        removed:!testVan.seats.some(Boolean) && !vehicles.cars.has(testVan) && !parked.includes(testVan) &&
+          !testVan.mesh.parent && !scene.getObjectByName('Odtah') && !document.querySelector('.kb-objective'),
+      };
+    },origin);
+    console.log('Return to Lidl', {distance,...back});
+    assert.ok(back.onFoot && back.alive && back.removed && back.gap<.5 && back.savedGap<.5);
   } else {
     await press('p');
     await button('Kampaně').click();
@@ -147,7 +175,7 @@ try {
   });
   assert.deepEqual(result,{money:5782,won:true,through:checkpoints?4:3,van:false,truck:false,onFoot:true});
   assert.deepEqual(errors,[]);
-  console.log('M4 phone, boarding, headlights, engine',checkpoints?'patrol and warehouse':wanted?'one-star failure':'cancellation',result);
+  console.log('M4 phone, boarding, headlights, engine',checkpoints?'patrol and warehouse':wanted?'one-star failure':fatal?'fatal crash':'cancellation',result);
 } catch(error) {
   console.error(errors.slice(-4));
   if (page && !page.isClosed() && await api().catch(()=>false)) console.error(await page.evaluate(()=>({

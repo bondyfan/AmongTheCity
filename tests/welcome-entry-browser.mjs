@@ -147,11 +147,9 @@ try {
   assert.ok(Math.hypot(status.start.x-25,status.start.z+122)<2);
   if (loaded.has('/js/welcome/discovery/index.js')) assert.ok((await saved()).welcome.discovery.seen);
   await page.keyboard.press('m');
-  await page.waitForFunction(()=>document.body.dataset.panelOpen);
+  await page.waitForFunction(()=>__atc.worldMap.open && document.body.dataset.panelOpen);
   const elapsed = () => page.evaluate(()=>__atc.career.welcome().elapsed);
-  const paused = await elapsed();
-  await page.waitForTimeout(700);
-  assert.equal(paused,await elapsed());
+  await page.waitForFunction(t=>__atc.worldMap.open && __atc.career.welcome().elapsed>t,await elapsed());
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>!__atc.worldMap.open);
   await page.keyboard.press('p');

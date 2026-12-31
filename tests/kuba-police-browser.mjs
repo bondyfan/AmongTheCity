@@ -63,35 +63,41 @@ async function fail(leg) {
   }
   const before = await page.evaluate(()=>{
     const money = __atc.wallet.money();
+    const {x,z}=__atc.player.pos;
+    __atc.player.pos.x+=18;
     __atc.wanted.add(18);
-    return money;
+    return {money,x,z};
   });
   const alert = page.locator('.kb-failure[role=alert]');
   await alert.waitFor({timeout:3000});
   await gpu();
-  const result = await alert.evaluate(el=>{
+  const result = await alert.evaluate((el,{x,z})=>{
     const {phase,kuba,next} = __atc.career.kubaCampaign();
     const b = el.getBoundingClientRect();
     return {text:el.innerText,stars:__atc.wanted.stars(),money:__atc.wallet.money(),phase,
+      gap:Math.hypot(__atc.player.pos.x-x,__atc.player.pos.z-z),
+      onFoot:!__atc.player.inCar && !__atc.game.car && !__atc.player.boarding,
       outcome:kuba.outcome,paid:!!kuba.paid,transfer:next.transfer,phone:__atc.phone.isOpen,
       fits:b.left>=0 && b.top>=0 && b.right<=innerWidth && b.bottom<=innerHeight,
       passive:getComputedStyle(el).pointerEvents==='none',
       abovePhone:!__atc.phone.isOpen || Number(getComputedStyle(el).zIndex)>
         Number(getComputedStyle(document.querySelector('.atc-phone-back')).zIndex),
       cars:__atc.parked.filter(c=>c.story && (c.kind==='rx7' || c.kind==='silvia')).length};
-  });
+  },before);
   console.log(leg,result);
   assert.match(result.text,/Mise selhala.*policie/);
   assert.match(result.text,leg==='ride'?/Mise 1.*Zpráv/:/Mise 2.*Kampaně/);
   assert.ok(result.fits && result.passive && result.abovePhone);
   assert.equal(result.stars,1);
-  assert.equal(result.money,before);
+  assert.equal(result.money,before.money);
+  assert.ok(result.gap<.5 && result.onFoot);
   assert.equal(result.phone,leg==='train');
   assert.equal(result.phase,leg==='ride'?'explore':'station');
   assert.equal(result.outcome,leg==='ride'?'missed':'delivered');
   assert.equal(result.paid,leg!=='ride');
   assert.equal(result.transfer,leg==='ride'?undefined:leg);
   assert.equal(result.cars,0);
+  await wait(()=>__atc.career.welcomeReady());
   assert.equal(await page.locator('.kb-trip,.kb-objective,.kb-subtitle').count(),0);
   await page.evaluate(()=>__atc.wanted.clear());
   await start(leg,true);

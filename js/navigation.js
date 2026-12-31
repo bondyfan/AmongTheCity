@@ -923,7 +923,7 @@ export class Navigation {
   // Compute a fresh route from (x,z) to the standing destination. Public so a
   // caller can force one (e.g. the moment the map's waypoint moves) without
   // waiting for the rate limiter; update() is the normal path.
-  reroute(x, z, heading) {
+  reroute(x, z, heading, keepComplete = false) {
     const retry = this._since >= PARTIAL_RETRY;
     this._since = 0;
     this._changed = false;
@@ -957,6 +957,9 @@ export class Navigation {
       else tiles.request(x, z, dest, retry);
     }
     this.stats.ms = now() - t0;
+    // A tile swap or an isolated driveway can temporarily leave no usable
+    // start. Keep guiding along the known roads until a replacement connects.
+    if (keepComplete && (!built?.complete || built.pts.length < 2)) return false;
     this.coarseFrom = -1;
     if (!built || built.pts.length < 2) {
       this.route = this.routeOff = this.remainingM = this.etaS = this.nextTurn = null;
@@ -1028,16 +1031,23 @@ export class Navigation {
   // Called every frame. Cheap unless something actually changed: tracking is a
   // windowed scan of a handful of segments, and a search only happens when the
   // driver has genuinely left the line (or a partial route deserves a retry).
-  update(dt, x, z, car) {
+  update(dt, x, z, car, fixedRoute = false) {
     this._since += dt;
     if (!this.destination) return;
     if (this.route) this._track(x, z, false);
-    if (!this._changed && this._since < REROUTE_DT) return;
+    // Once a fixed course is complete, streaming nearby streets need not
+    // change it. Still replan after a missed turn, at most once a second.
+    const keepComplete = fixedRoute && !!this.route && !this.partial;
+    // Passing beside the gate can exhaust the line within the normal
+    // deviation threshold. Only the race decides when the driver is done.
+    const offCourse = this.offRoute > OFF_ROUTE || (keepComplete && this.remainingM === 0);
+    if (keepComplete && !offCourse) return;
+    if ((fixedRoute || !this._changed) && this._since < REROUTE_DT) return;
     const moved = Math.hypot(x - this._fromX, z - this._fromZ) > 5;
     const need = this._changed || (!this.route && (moved || this._since >= PARTIAL_RETRY)) ||
-      (this.offRoute > OFF_ROUTE && moved) ||
+      (offCourse && (moved || (keepComplete && this._since >= PARTIAL_RETRY))) ||
       (this.partial && this._since >= this._retryIn);
-    if (need) this.reroute(x, z, car?.speed > 3 ? car.heading : undefined);
+    if (need) this.reroute(x, z, car?.speed > 3 ? car.heading : undefined, keepComplete);
   }
 
   // nearest point on route segments [from, to) — results land in fields, not in

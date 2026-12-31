@@ -1,13 +1,15 @@
 import { updateBlink } from '../../../../semitrailer.js';
 import { distance, STATION, toStation } from '../../../kuba/route.js';
 import { course } from './road.js';
-import { parking, rejoin, traffic } from './traffic.js';
+import { held, parking, rejoin, traffic } from './traffic.js';
+import { recovery } from './recovery.js';
 
 const approach=(a,b,d)=>a+Math.max(-d,Math.min(d,b-a));
 const still=car=>!car.air && !car._pivot && Math.hypot(car.speed,car._lat??0)<.24;
 
 export function convoy(ctx,mission,voice,lead,car,action) {
   const road=course(lead), flow=traffic(ctx,lead,car,road);
+  const avoid=recovery(ctx,lead,car,road,flow);
   // Share the same indicator lenses and clock as traffic. Keep the actual
   // player's drivetrain, steering and ignition under manual control.
   const lamps={mesh:car.mesh,ai:true,blink:0};
@@ -15,9 +17,10 @@ export function convoy(ctx,mission,voice,lead,car,action) {
   let lost=false, warned=false, quiet=0, offer=0, invited=false, blink=0, passed=false;
   let arrival, checkBays=0, parked=false, hold=0, called=false;
   function place(dt,d,teleport) {
-    const p=road.at(s);
+    const p=(avoid.path ?? road).at(s);
     const delta=lead.heading-p.h;
-    lead.steer=approach(lead.steer,Math.atan2(Math.sin(delta),Math.cos(delta))*2.5/Math.max(.4,d),2*dt);
+    const angle=Math.atan2(Math.sin(delta),Math.cos(delta));
+    lead.steer=approach(lead.steer,d ? Math.atan(2.5*angle/d) : 0,2*dt);
     lead.heading=p.h;
     lead.x=p.x;
     lead.z=p.z;
@@ -26,8 +29,7 @@ export function convoy(ctx,mission,voice,lead,car,action) {
     lead.mesh.position.set(p.x,lead.y,p.z);
     lead.mesh.rotation.y=p.h;
     const turn=road.turns.find(t=>t.s>s-3 && t.s<s+Math.max(v*2.5,12));
-    lead.blink=turn?.side ?? 0;
-    if (s<23) lead.blink=1;
+    lead.blink=avoid.blink(s) ?? (s<23 ? 1 : turn?.side ?? 0);
   }
   function steer(dt) {
     locate-=dt;
@@ -38,13 +40,14 @@ export function convoy(ctx,mission,voice,lead,car,action) {
       if (join!=null) {
         s=join;
         jam=0;
+        avoid.reset();
         v=Math.min(road.at(s).speed,Math.max(0,car.speed));
         place(dt,0,true);
       }
     }
     gap=s-projection.s;
     away=projection.away;
-    flow.scan(dt,s);
+    flow.scan(dt,s,avoid.path);
     if (road.length-s<100 && (checkBays-=dt)<=0 && !parked) {
       checkBays=.25;
       arrival=parking(ctx,road,lead,car,s);
@@ -53,10 +56,13 @@ export function convoy(ctx,mission,voice,lead,car,action) {
     const pace=offer>0 && gap>0 ? 53/3.6 : Infinity;
     const room=Math.min(left,Math.max(0,115-gap),flow.room,away>55?0:Infinity);
     const catchUp=1-Math.max(0,Math.min(.8,(gap-45)/85));
-    const target=Math.min(flow.limit,road.at(s).speed*catchUp,pace,Math.sqrt(Math.max(0,7*room)));
-    v=approach(v,target,(target<v?5.8:3.2)*dt);
-    const d=Math.min(left,flow.room,Math.max(0,v*dt));
-    if (d<.0001) v=0;
+    let d=avoid.step(dt,s,v,away<=55 && gap<100);
+    if (d==null) {
+      const target=Math.min(flow.limit,road.at(s).speed*catchUp,pace,avoid.limit,Math.sqrt(Math.max(0,7*room)));
+      v=approach(v,target,(target<v?5.8:3.2)*dt);
+      d=Math.min(left,flow.room,Math.max(0,v*dt)/(avoid.path?.at(s).scale ?? 1));
+      if (d<.0001) v=0;
+    } else v=d && dt>0 ? d/dt : 0;
     s+=d;
     flow.travel(d);
     place(dt,d,false);
@@ -64,7 +70,8 @@ export function convoy(ctx,mission,voice,lead,car,action) {
       parked=true;
       v=lead.speed=lead.blink=0;
     }
-    jam=!parked && v<.4 && flow.limit<.5 && !flow.red && flow.blocker!==car ? jam+dt:0;
+    jam=!parked && !avoid.active && Math.abs(v)<.4 && flow.limit<.5 && !flow.red &&
+      flow.blocker!==car && !held(flow.blocker) ? jam+dt:0;
   }
   function signal(side,duration) {
     lamps.blink=side;
@@ -96,6 +103,7 @@ export function convoy(ctx,mission,voice,lead,car,action) {
       invited=true;
       offer=14;
     }
+    if (avoid.active) offer=0;
     if (offer>0) {
       offer=Math.max(0,offer-dt);
       if (gap< -12 && !passed) {
@@ -111,7 +119,8 @@ export function convoy(ctx,mission,voice,lead,car,action) {
     }
     if (behind) return 'Kuba čeká · vrať se na trasu podle GPS';
     if (flow.red && gap>0 && gap<65) return 'Červená · zastav za Kubou';
-    if (jam>6) return 'Kuba uvízl v koloně · až bude volno, pokračuj podle GPS';
+    if (avoid.active) return avoid.path ? 'Kuba objíždí překážku · drž odstup' : 'Nech Kubovi místo na manévr';
+    if (jam>6) return 'Kuba čeká na volno · nech mu místo na couvání';
     if (danger) return 'Zvolni na '+limit+' km/h · hlídky sledují rychlost i semafory';
     if (flow.police) return 'Pozor na hlídku · sleduj rychlost a semafory';
     if (offer>0 && !passed) {

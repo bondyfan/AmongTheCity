@@ -125,6 +125,37 @@ try {
   });
   console.log('Departure',firstTurn);
   assert.equal(firstTurn.driver,'Kuba');
+  // Use the loaded street and actual car dimensions for a reproducible queue.
+  // Simulate isolated actors so no artificial obstacle leaks into the live trip.
+  await gpu();
+  const detour=await page.evaluate(async()=>{
+    const {convoy}=await import('/js/welcome/story/m2/drive/convoy.js');
+    const {world}=trip.ctx;
+    function at(model,s) {
+      const {x,z,h}=road.at(s);
+      return {x,z,y:world.surfaceY(x,z).y,heading:h,speed:0,steer:0,len:model.len,wid:model.wid,
+        mesh:{visible:true,position:{set(){}},rotation:{}}};
+    }
+    const lead=at(trip.lead,0), car=at(trip.car,0), stopped=at(trip.car,230);
+    const ctx={world,vehicles:{cars:new Set([car,lead,stopped])},traffic:{people:[],patrols:new Set()}};
+    const run=convoy(ctx,{target(){},hint(){}},{say(){}},lead,car,'E');
+    let s=0,back=0,side=0,failure;
+    for (let frame=0;frame<1400 && s<265;frame++) {
+      const p=road.at(Math.max(0,Math.min(s-24,195)));
+      const behind=Math.max(0,24-s);
+      Object.assign(car,{x:p.x+behind*Math.sin(p.h),z:p.z+behind*Math.cos(p.h),heading:p.h});
+      failure=run.step(.05);
+      if (failure) break;
+      const q=road.project(lead);
+      if (lead.speed<0) back+=s-q.s;
+      side=Math.max(side,Math.abs(q.side));
+      s=q.s;
+    }
+    run.dispose();
+    return {s,back,side,failure};
+  });
+  console.log('Jaselská recovery',detour);
+  assert.ok(!detour.failure && detour.s>=265 && detour.back>1 && detour.side>2.2);
   await page.evaluate(p=>{
     const {car,ctx}=trip;
     Object.assign(car,{x:p.x,z:p.z,heading:-1.55,y:ctx.world.surfaceY(p.x,p.z).y,

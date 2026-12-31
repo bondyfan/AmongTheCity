@@ -1,5 +1,6 @@
 import { storyRecording } from '../../../audio.js';
 import { parkMotion } from '../../../carcontrol.js';
+import { releaseCar } from '../car-release.js';
 import { hullContains } from '../../../carhull.js';
 import { tilesReady } from '../../../startplace.js';
 import { passenger } from '../../kuba/passenger.js';
@@ -64,10 +65,7 @@ export function mount(ctx, mission) {
     releaseTime?.();
     kuba?.dispose();
     sticker?.();
-    if (car) {
-      if (player.boarding?.veh===car) player.cancelBoarding();
-      storyCars.removeCar(car);
-    }
+    releaseCar(ctx,mission,car);
   }
   function park(at) {
     // A held service brake must not become reverse on the next physics step.

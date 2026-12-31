@@ -20,8 +20,9 @@ export function clearReveal() {
 export function veil() {
   pending?.remove();
   const layer=document.createElement('div');
-  layer.className='db-lens';
-  layer.setAttribute('aria-hidden','true');
+  layer.className='db-lens db-race-kicker';
+  layer.setAttribute('role','status');
+  layer.textContent='Návrat do města';
   document.body.append(layer);
   // Ownership passes across dispose to the first frame back in town. Even a
   // stopped frame loop or a navigation rejected by the browser must uncover it.
@@ -66,7 +67,7 @@ export function beginCityReveal({scene,world,game,camera,player}) {
   }
   const expiry=setTimeout(dispose,15000);
   function key(e) {
-    if (e.key!=='Escape' || !ready) return;
+    if (e.key!=='Escape') return;
     e.preventDefault();
     e.stopImmediatePropagation();
     dispose();
@@ -80,8 +81,13 @@ export function beginCityReveal({scene,world,game,camera,player}) {
       if (!ready) {
         const {x,z}=FINISH;
         if ((waited+=dt)>9) return dispose();
-        if (!seen || document.getElementById('enter-overlay') ||
-            !tilesReady(world.city,x,z,28) || world.terrain?.ready?.(x,z)===false) return;
+        if (!seen || document.getElementById('enter-overlay')) return;
+        // A city frame has already been presented. Only the optional camera
+        // move needs the surrounding tiles, so allow skipping the wait too.
+        if (!tilesReady(world.city,x,z,28) || world.terrain?.ready?.(x,z)===false) {
+          skip.hidden=false;
+          return;
+        }
         ready=true;
         skip.hidden=reduced;
       }

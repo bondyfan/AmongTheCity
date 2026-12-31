@@ -47,8 +47,10 @@ body:has(.db-ceremony,.db-receipt,.db-lens,.db-skip) :is(#hud,#atc-gear,#atc-net
 .db-return-error {font:600 14px/1.35 system-ui; color:#ffb6a8}
 .db-receipt .db-btn:disabled {cursor:default}
 .db-lens {
-  position:fixed; inset:0; z-index:10000; pointer-events:none; opacity:0;
-  background:radial-gradient(ellipse at 62% 35%,#fff8df,#c0e0e9 55%,#7ea6bd);
+  /* Below the boot progress, skip control and any graphics error. */
+  position:fixed; inset:0; z-index:34; pointer-events:none; opacity:0;
+  --accent:#ffad67; color:#fffaf3; justify-content:center;
+  font:750 clamp(14px,2.1vmin,22px)/1.4 system-ui,sans-serif;
 }
 @media (max-height:480px) {
   .db-receipt .atc-pn-head {padding:5px 12px}
