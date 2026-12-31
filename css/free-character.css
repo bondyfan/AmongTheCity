@@ -50,6 +50,10 @@
   max-width:92%; width:max-content; overflow-wrap:anywhere; padding:5px 14px; border-radius:8px;
   background:#0d141ec9; font-size:16px; }
 .fp-caption:empty,.fp-warning:empty { display:none; }
+.fp-stage:has(canvas[data-framing="body"]) .fp-caption {
+  inset:10px 10px auto auto; transform:none; max-width:32%; padding:5px 9px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
 .fp .fp-warning { font-size:14px; color:#ffc397; }
 .fp-empty { font-size:23px; margin:18px 0 10px; }
 .fp-name { display:block; font-size:14px; font-weight:650; margin:16px 0 8px; }

@@ -124,7 +124,7 @@ export function creatorFields(box, initial, stage, changed, controls) {
       const title = name(a);
       const active = a === selected && !current.preset && (premium || code()===encodeLook({body:a.id}));
       const locked=!premium && !free.includes(a);
-      const b = option('','face'+a.id,active,() => locked ? details(b) : select(a,true),'atc-cr-opt');
+      const b = option('','face'+a.id,active,() => locked ? details(b) : select(a),'atc-cr-opt');
       if (locked) {
         b.classList.add('atc-cr-locked');
         b.setAttribute('aria-haspopup','dialog');
@@ -132,7 +132,7 @@ export function creatorFields(box, initial, stage, changed, controls) {
       b.setAttribute('aria-label',title+(locked ? ', zamčeno, Premium' : ''));
       b.append(el('span','',a.sex==='m' ? String(men.indexOf(a)+1) : title));
       grid.append(b);
-      stage.thumb(b,a.id,'face');
+      stage.thumb(b,a.id,'body');
     }
     if (items.length <= 10) return items.forEach(add);
     // Limit portrait work to the visible choices. Browsing does not replace
@@ -155,11 +155,11 @@ export function creatorFields(box, initial, stage, changed, controls) {
     pager.append(prev,status,next);
     turn(0);
   }
-  function select(a,zoom,variant) {
+  function select(a,variant) {
     // A Free tile always means the unedited person, even if a saved custom
     // appearance or an abandoned preview shares the same underlying rig.
     if (!premium) drafts.delete(a.id);
-    paint(describeLook(encodeLook({body:a.id,preset:variant})),zoom);
+    paint(describeLook(encodeLook({body:a.id,preset:variant})));
   }
   function lockedPreview() {
     return !premium && step===0 && browse==='f' && current.sex!=='f' && paid.find(a=>a.sex==='f');
@@ -176,8 +176,8 @@ export function creatorFields(box, initial, stage, changed, controls) {
       const button=option(sexName(s),'sex'+s,tab===s,()=>{
         if (s===sex || (!premium && s==='f')) {
           browse=s;
-          render(false);
-        } else select(first,false);
+          render();
+        } else select(first);
       });
       if (s==='f' && !premium) {
         button.classList.add('atc-cr-women');
@@ -192,18 +192,18 @@ export function creatorFields(box, initial, stage, changed, controls) {
     detail.append(el('strong','',locked ? name(locked) : title),el('span','',
       [(locked ? locked.ageYears : draft().face.age)+' let',builds[shown.build] && builds[shown.build]+' postava'].filter(Boolean).join(' · ')));
     if (premium && frank && tab==='m') {
-      const b=option('Frank','frank',current.preset==='frank',()=>select(frank,true,'frank'),'atc-cr-frank');
+      const b=option('Frank','frank',current.preset==='frank',()=>select(frank,'frank'),'atc-cr-frank');
       const icon=el('span');
       b.prepend(icon);
       detail.append(b);
-      stage.thumb(icon,frank.id,'face','frank');
+      stage.thumb(icon,frank.id,'body','frank');
     }
     box.append(detail);
     gallery(paid.filter(a => a.sex === tab),body);
     if (saved) {
       const keep = option('Uložený vzhled','saved',code()===saved,() => {
         drafts.delete(previous.preset ?? previous.body.id);
-        paint(previous,false);
+        paint(previous);
       },'atc-cr-saved');
       box.append(keep);
     }
@@ -238,11 +238,11 @@ export function creatorFields(box, initial, stage, changed, controls) {
     if (step===0 && next!==0) original=code();
     skip=withoutEdits;
     step=next;
-    render(step===1 && !skip);
+    render();
     scroll.scrollTop=0;
     box.querySelector('.atc-cr-step').focus({preventScroll:true});
   }
-  function render(zoom) {
+  function render() {
     editing?.dispose?.();
     box.replaceChildren();
     box.dataset.step=step;
@@ -274,17 +274,17 @@ export function creatorFields(box, initial, stage, changed, controls) {
     }
     sync();
     const locked=lockedPreview();
-    changed(locked ? encodeLook({body:locked.id}) : code(),zoom);
+    changed(locked ? encodeLook({body:locked.id}) : code(),step===1);
   }
-  function paint(next,zoom) {
+  function paint(next) {
     const focus = box.contains(document.activeElement) && document.activeElement.dataset.field;
     browse=null;
     current=next;
     if (!drafts.has(draftKey())) drafts.set(draftKey(),{...shapeDraft(next),cut:next.cut});
-    render(zoom);
+    render();
     if (focus) box.querySelector('[data-field="'+focus+'"]')?.focus({preventScroll:true});
   }
-  paint(current,false);
+  paint(current);
   const unsubscribe = onPremiumChange(next => {
     if (disposed) return;
     if (next.active===premium) return;
@@ -300,11 +300,11 @@ export function creatorFields(box, initial, stage, changed, controls) {
       original=target;
       step=0;
       skip=false;
-      paint(describeLook(target),false);
+      paint(describeLook(target));
       scroll.scrollTop=0;
     } else if (step===0) {
       const first=browse==='f' && current.sex!=='f' && paid.find(a=>a.sex==='f');
-      if (first) select(first,false); else paint(current,false);
+      if (first) select(first); else paint(current);
     }
     else sync();
   });

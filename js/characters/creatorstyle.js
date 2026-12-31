@@ -47,7 +47,7 @@ export const CREATOR_CSS = `
   display:flex; align-items:center; gap:8px; padding:2px 12px 2px 3px; border-radius:10px;
   background:#253044; border:1px solid #ffffff36; color:#fff; cursor:pointer; font:600 14px system-ui; }
 :is(.fp,#atc-creator) button.atc-cr-frank[aria-pressed=true] { border-color:#ffae72; color:#ffc496; background:#ff984b20; }
-button.atc-cr-frank span { width:36px; height:40px; background:center/cover #4b6176; border-radius:7px; }
+button.atc-cr-frank span { width:36px; height:40px; background:center/contain no-repeat #4b6176; border-radius:7px; }
 .atc-cr-detail span, .atc-cr-note { font-size:13px; line-height:1.45; color:#c2cedb; }
 .atc-cr-faces { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:7px; padding:2px 2px 6px; }
 .atc-cr-faces.atc-cr-four { grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
@@ -84,9 +84,9 @@ button.atc-cr-frank span { width:36px; height:40px; background:center/cover #4b6
   background:#ffffff0d; color:inherit; border-radius:12px; font:22px/1 system-ui; cursor:pointer;
 }
 :is(.fp,#atc-creator) .atc-cr-pager button:hover { background:#ffffff24; }
-:is(.fp,#atc-creator) .atc-cr-faces button.atc-cr-opt { background-color:#28374b; background-position:center;
-  background-repeat:no-repeat; background-size:cover;
-  aspect-ratio: 5 / 6; width:100%; min-width:0; }
+:is(.fp,#atc-creator) .atc-cr-faces button.atc-cr-opt { background-color:#334459; background-position:center top;
+  background-repeat:no-repeat; background-size:auto calc(100% - 18px);
+  aspect-ratio: 5 / 7; width:100%; min-width:0; }
 .fp .fp-fields:has(.atc-cr-faces) .fp-field { min-height:46px; }
 .fp .fp-fields:has(.atc-cr-faces) .atc-cr-detail { margin:5px 0 8px; }
 .fp .fp-fields .atc-cr-note { margin:3px 0 0; }
@@ -135,8 +135,9 @@ button.atc-cr-frank span { width:36px; height:40px; background:center/cover #4b6
 :is(.fp,#atc-creator) .atc-face-list button { width:88px; padding:4px; font-size:12px; }
 .atc-cr-list,.fp-scroll { scrollbar-width:thin; scrollbar-color:#a6b0bd66 transparent; overscroll-behavior:contain; }
 @media (max-height:520px) { .atc-face-nav { position:static; } .atc-face-group { scroll-margin-top:8px; } }
-.atc-cr-opt span { position:absolute; inset:auto 0 0; background:linear-gradient(transparent,#070913e6 50%);
-  font:600 11px/1.2 system-ui,sans-serif; text-align:center; padding:13px 0 5px; color:#fff; }
+.atc-cr-opt span { position:absolute; inset:auto 0 0; background:#0b1528b8;
+  font:650 11px/18px system-ui,sans-serif; text-align:center; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.atc-cr-opt[aria-pressed=true] span { color:#ffcb98; background:#392419; }
 .atc-cr-opt { appearance: none; position: relative; padding: 0; cursor: pointer; overflow: hidden;
   border-radius: 12px; border: 2px solid rgba(255,255,255,0.12); background: #1b1e38 center / cover no-repeat;
   transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease; }
@@ -144,8 +145,8 @@ button.atc-cr-frank span { width:36px; height:40px; background:center/cover #4b6
 .atc-age output { font-size:17px; }
 .atc-cr-locked { filter:grayscale(1); }
 .atc-cr-locked::before { content:''; position:absolute; inset:0; background:#0b152749; }
-.atc-cr-locked::after { content:''; position:absolute; top:5px; right:5px; width:23px; height:23px;
-  border-radius:50%; background:#151922df center/15px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 9V6a4 4 0 018 0v3' fill='none' stroke='white' stroke-width='2'/%3E%3Crect x='3' y='8' width='14' height='10' rx='2' fill='white'/%3E%3C/svg%3E"); }
+.atc-cr-locked::after { content:''; position:absolute; top:3px; right:3px; width:17px; height:17px;
+  border-radius:50%; background:#151922df center/11px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 9V6a4 4 0 018 0v3' fill='none' stroke='white' stroke-width='2'/%3E%3Crect x='3' y='8' width='14' height='10' rx='2' fill='white'/%3E%3C/svg%3E"); }
 .atc-cr-opt:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.35); }
 .atc-cr-opt[aria-pressed="true"] { border-color: #ffb067; box-shadow: 0 0 0 3px rgba(255,170,90,0.28); }
 .atc-cr-opt:focus-visible { outline: 2px solid #ffc27a; outline-offset: 2px; }

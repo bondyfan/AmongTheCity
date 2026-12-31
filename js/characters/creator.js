@@ -136,7 +136,10 @@ export async function showCreator({ code = loadMyLook(), modal = false, commit =
       stage.setLook(next);
       focus(closeup);
     }, {go,back,saved,source,cancel:modal ? () => close(null) : null,
-      onStep:step => { detail=step===2 ? 'torso' : 'face'; },
+      onStep:step => {
+        view.hidden=step===0;
+        detail=step===2 ? 'torso' : 'face';
+      },
       finish:choice => {
         if (!isCurrent()) return close(null);
         if (allowedChoice(choice,saved,hasPremium())) close((commit ? commitLook : creatorLook)(choice) || null);

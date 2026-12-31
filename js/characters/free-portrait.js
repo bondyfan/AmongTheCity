@@ -193,10 +193,14 @@ export async function freePortrait(canvas, signal, failed, picker=false) {
     const portrait = closeup && target===main && actor.avatar.meta?.hg;
     const frank = portrait && actor.preset==='frank';
     const crest = portrait && actor.cut==='crest';
-    const y = closeup ? height-(crest ? .08 : frank ? .095 : portrait ? .129 : .14) : torso ? height*.675 : 1;
+    // Fit each figure to its tile. Keep a common scale on the main stage
+    // so height changes remain visible and shoes clear the rotation hint.
+    const tileFigure = target!==main && !closeup;
+    const centre = tileFigure ? height*.5 : picker ? .94 : 1;
+    const y = closeup ? height-(crest ? .08 : frank ? .095 : portrait ? .129 : .14) : torso ? height*.675 : centre;
     camera.aspect = w/h;
     camera.fov = crest ? 21 : portrait ? 17 : 28;
-    const distance = frank ? 1.17 : portrait ? 1.27 : closeup ? .93 : torso ? height*1.53 : 4.55;
+    const distance = frank ? 1.17 : portrait ? 1.27 : closeup ? .93 : torso ? height*1.53 : tileFigure ? height*2.28 : 4.55;
     camera.position.set(0,y+(frank ? -.11 : .04), -distance * Math.max(1,.54/camera.aspect));
     camera.lookAt(0,y,0);
     camera.updateMatrixWorld();
@@ -246,6 +250,7 @@ export async function freePortrait(canvas, signal, failed, picker=false) {
     pass.end();
     device.queue.submit([encoder.finish()]);
     canvas.dataset.api = 'webgpu';
+    canvas.dataset.framing = closeup ? 'face' : torso ? 'torso' : 'body';
     canvas.dataset.body = actor.avatar.id;
     canvas.dataset.outfit = clothes ? actor.avatar.sex==='f' ? 'denim-shorts' : 'denim-jeans' : '';
     canvas.dataset.height = String(Math.round(height*100));

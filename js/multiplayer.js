@@ -12,7 +12,7 @@ import { sanitizeName } from './nickname.js';
 import { loading } from './loading/screen.js';
 import { validLook } from './characters/appearance.js';
 import { allowedChoice, sameIdentity, starterLook } from './premium/creator/model.js';
-import { hasPremium } from './premium/access.js';
+import { adminPremiumEnabled, hasPremium, onPremiumChange, setAdminPremium } from './premium/access.js';
 import { REGIONS, regionKey } from './regions.js';
 import { placeOf } from './startplace.js';
 
@@ -120,6 +120,25 @@ export async function openAccount() {
   }
 }
 
+function bindAdminPremium(page, owner) {
+  const toggle = el('button', 'mp-premium');
+  toggle.type = 'button';
+  toggle.setAttribute('role','switch');
+  toggle.setAttribute('aria-label','Premium účet');
+  const status = el('span');
+  toggle.append(el('strong','','Premium účet'),status);
+  function sync() {
+    const enabled = adminPremiumEnabled(owner);
+    if (enabled === null) return toggle.remove();
+    toggle.setAttribute('aria-checked',String(enabled));
+    status.textContent = enabled ? 'Zapnuto' : 'Vypnuto';
+    if (!toggle.parentNode) page.querySelector('.mp-profile')?.after(toggle);
+  }
+  toggle.onclick = () => setAdminPremium(owner,toggle.getAttribute('aria-checked') !== 'true');
+  sync();
+  return onPremiumChange(sync);
+}
+
 async function lobby(accountOnly = false) {
   for (;;) {
     const choice = await lobbyPage(accountOnly);
@@ -178,11 +197,12 @@ async function editAccountLook({ character, owner, name, keep, accountOnly }) {
 
 function lobbyPage(accountOnly) {
   return new Promise(resolve => {
-    let result = null, character = null, positions, status, unbindFriends;
+    let result = null, character = null, positions, status, unbindFriends, unbindPremium;
     const title = accountOnly ? 'Herní účet' : 'Multiplayer';
     const p = makePanel({ title, onClose() {
       window.removeEventListener('focus', restoreFocus);
       unbindFriends?.();
+      unbindPremium?.();
       p.root.remove();
       resolve(result);
     } });
@@ -210,6 +230,7 @@ function lobbyPage(accountOnly) {
     function display() {
       if (!p.isOpen) return;
       unbindFriends?.();
+      unbindPremium?.();
       page.replaceChildren();
       note.textContent = '';
       if (!account()) {
@@ -256,6 +277,7 @@ function lobbyPage(accountOnly) {
       const edit = () => done({ action:'edit', character, owner });
       const remove = () => done({ action:'removeCharacter', character, owner });
       if (accountOnly) {
+        unbindPremium = bindAdminPremium(page,owner);
         page.append(link(character ? 'Upravit postavu pro multiplayer' : 'Vytvořit postavu pro multiplayer', edit));
         if (character) page.append(link('Smazat postavu pro multiplayer', remove));
         page.append(el('p', '', 'Kampaň a volná hra se ukládají zvlášť. Jako host máš v tomto prohlížeči vlastní postup.'));

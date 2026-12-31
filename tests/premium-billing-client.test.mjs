@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PRICES, hasPremium, premiumStatus, onPremiumChange, bindPremiumAccount, bindProfilePremium,
-  refreshPremium, startCheckout, openBillingPortal,
+  refreshPremium, startCheckout, openBillingPortal, adminPremiumEnabled, setAdminPremium,
 } from '../js/premium/access.js';
 import { request, account, restoreAccount } from '../js/account.js';
 import { fixture, uid, other, subscription } from './premium-billing-fixture.mjs';
@@ -78,6 +78,47 @@ test('only a fresh verified owner profile grants complimentary Premium, without 
   t.mock.method(Date,'now',()=>state.expiresAt+1);
   assert.equal(hasPremium(),false);
   await bindProfilePremium(cached);
+  assert.equal(hasPremium(),false);
+});
+
+test('only a verified admin can switch, without extending access or affecting other profiles', async t => {
+  const owner = {uid,devModeMs:3600000};
+  let profile = owner;
+  t.mock.method(globalThis,'fetch',async path=>{
+    assert.ok(['/account/profile','/account/logout'].includes(path));
+    return Response.json(path==='/account/profile' ? profile : {});
+  });
+  t.after(()=>request('logout'));
+  const changes = [];
+  t.after(onPremiumChange(next=>changes.push(next.active)));
+  assert.equal(adminPremiumEnabled(uid),null);
+  assert.equal(setAdminPremium(uid,true),false);
+  await request('profile');
+  const expiresAt = premiumStatus().expiresAt;
+  assert.equal(adminPremiumEnabled(uid),true);
+  assert.equal(setAdminPremium(other,false),false);
+  assert.equal(setAdminPremium(uid,false),true);
+  assert.deepEqual(premiumStatus(),{active:false,ready:true,checkoutAvailable:false,plan:null,expiresAt:null});
+  assert.equal(await startCheckout('monthly'),false);
+  assert.equal(await openBillingPortal(),false);
+  assert.equal(setAdminPremium(uid,true),true);
+  assert.equal(premiumStatus().expiresAt,expiresAt);
+  assert.equal(setAdminPremium(uid,false),true);
+  await request('profile');
+  assert.equal(adminPremiumEnabled(uid),false);
+  assert.deepEqual(changes.slice(-4),[true,false,true,false]);
+  profile = {uid:other};
+  await request('profile');
+  assert.equal(adminPremiumEnabled(uid),null);
+  assert.equal(setAdminPremium(uid,true),false);
+  assert.equal(setAdminPremium(other,true),false);
+  assert.equal(hasPremium(),false);
+  profile=owner;
+  await request('profile');
+  assert.equal(setAdminPremium(uid,false),true);
+  t.mock.method(Date,'now',()=>expiresAt+60000);
+  assert.equal(setAdminPremium(uid,true),false);
+  assert.equal(adminPremiumEnabled(uid),null);
   assert.equal(hasPremium(),false);
 });
 

@@ -119,8 +119,14 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
       await page.screenshot({path:join(CAPTURE_DIR,name+'.jpg'),quality:86});
     }
   }
+  async function framing(mode){
+    await page.waitForFunction(([selector,expected])=>document.querySelector(selector)?.dataset.framing===expected,[canvas,mode]);
+    assert.equal(await page.locator('.atc-cr-view:visible,.fp-view:visible').count(),mode==='body'?0:1);
+  }
   async function steps(woman=false){
+    await framing('body');
     await click('Další');
+    await framing('face');
     const eye=page.locator('[data-face="13"]');
     await eye.waitFor();
     assert.equal(await page.locator('[data-face]').count(),50);
@@ -173,7 +179,15 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   assert.deepEqual(ids.slice(0,8),FREE_PRESETS);
   assert.equal(await page.locator('.atc-cr-locked').count(),2);
   await loaded();
+  await click('Muž 4');
+  await framing('body');
   await layout('men');
+  await click('Další');
+  await framing('face');
+  await layout('men-face');
+  await click('Zpět');
+  await framing('body');
+  assert.equal(await button('Muž 4').getAttribute('aria-pressed'),'true');
   await page.locator('canvas[data-outfit=denim-jeans]').waitFor();
   const chosen=await code();
   await click('Žena');
@@ -229,6 +243,7 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   await view(390,844);
   await button('Muž 1').tap();
   await loaded();
+  await framing('body');
   await layout('free-mobile');
   const sexHeights=await page.locator('.fp-field [data-field^=sex]').evaluateAll(nodes=>nodes.map(b=>b.offsetHeight));
   assert.deepEqual(sexHeights,[40,40]);
@@ -238,6 +253,8 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   await layout('free-mobile-locked');
   await click('Muž');
   await click('Další');
+  await framing('face');
+  await layout('free-mobile-face');
   const eyes=page.locator('[data-face="13"]');
   await eyes.waitFor();
   assert.equal(await page.locator('.atc-cr-access:visible').count(),0);
@@ -347,12 +364,11 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   await click('Kamila');
   await loaded();
   await page.locator('canvas[data-outfit=denim-shorts]').waitFor();
+  await framing('body');
   await layout('women');
-  await click('Celá postava');
-  await layout('women-body');
   await click('Tara');
   await page.locator('canvas[data-body=hg_tara][data-outfit=denim-shorts]').waitFor();
-  if (await button('Celá postava').isVisible()) await click('Celá postava');
+  await framing('body');
   await layout('dress-to-shorts');
   await click('Kamila');
   await steps(true);

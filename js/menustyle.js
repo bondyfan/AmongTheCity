@@ -170,6 +170,22 @@ body:has(#atc-menu:not(.atc-menu-out)) #atc-gear { top: 13px; right: 16px; }
 .atc-lobby p, .mp-place { margin: 0 0 6px; font-size: 15px; color:#ded9e3; line-height:1.5; }
 .atc-lobby .mp-profile { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; }
 .atc-lobby .mp-profile strong { font-size:18px; }
+.atc-lobby .mp-premium {
+  display:flex; align-items:center; gap:10px; padding:12px 14px; cursor:pointer;
+  background:#ffffff08; border:1px solid #ffffff30; border-radius:14px; color:inherit; font:inherit;
+  text-align:left; font-size:15px; line-height:1.3;
+}
+.mp-premium span { margin-left:auto; font-size:13px; color:#d5d6e5; }
+.mp-premium::after {
+  content:''; flex:none; width:42px; height:24px; border-radius:20px;
+  background:radial-gradient(circle at 12px 50%,#fff 8.5px,transparent 9.5px) #66697c;
+}
+.atc-lobby .mp-premium[aria-checked=true] { border-color:#8ce2de88; background:#81dedb14; }
+.mp-premium[aria-checked=true] span { color:#9deee4; }
+.mp-premium[aria-checked=true]::after {
+  background:radial-gradient(circle at 30px 50%,#103334 8.5px,transparent 9.5px) #90e9db;
+}
+.mp-premium:focus-visible { outline:2px solid #ffbd86; outline-offset:3px; }
 .atc-lobby .mp-link { background:none; font:inherit; font-size:13px; color:#d5d6e5; border:none; padding:5px 0; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
 .atc-lobby .mp-world { display:grid; gap:7px; text-align:left; padding:16px; color:inherit; cursor:pointer; border-radius:15px; font:inherit; font-size:14px; line-height:1.45; }
 .atc-lobby .mp-world.relaxed { background:#17363d; border:1px solid #599792; }

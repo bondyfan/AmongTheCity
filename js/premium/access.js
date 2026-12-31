@@ -5,12 +5,12 @@ import { takeOwnerAccess } from '../account-profile.js';
 export const PRICES = Object.freeze({ monthly: 99 });
 const empty = ready => ({ active: false, ready, checkoutAvailable: false, plan: null, expiresAt: null });
 let state = Object.freeze(empty(false)), uid = null, version = 0, pending, action;
-let timer, deadline = 0;
+let timer, deadline = 0, admin = null;
 const listeners = new Set();
 
-function publish(next) {
+function publish(next, force = false) {
   const previous = state;
-  if (next.portalAvailable === previous.portalAvailable &&
+  if (!force && next.portalAvailable === previous.portalAvailable &&
       Object.keys(next).every(key => next[key] === previous[key])) return;
   state = Object.freeze(next);
   for (const fn of [...listeners]) {
@@ -20,7 +20,8 @@ function publish(next) {
 
 export function premiumStatus() {
   // Background tabs can suspend timers past the end of a paid period.
-  if (state.active && (Date.now() >= state.expiresAt || performance.now() >= deadline)) {
+  if ((admin || state.active) && (Date.now() >= (admin ?? state).expiresAt || performance.now() >= deadline)) {
+    admin = null;
     publish(empty(false));
     void refreshPremium();
   }
@@ -97,11 +98,34 @@ function reset(next, ready) {
   clearTimeout(timer);
   uid = next;
   pending = action = null;
-  publish(empty(ready));
+  const wasAdmin = !!admin;
+  admin = null;
+  publish(empty(ready),wasAdmin);
 }
 
 // An unverified account must not look like a confirmed free membership.
 export function invalidatePremiumAccount() { reset(null, false); }
+
+// This tab can opt out of an existing grant, never create or renew one.
+const freeKey = id => 'atc-admin-free-' + id;
+export function adminPremiumEnabled(id) {
+  const status = premiumStatus();
+  return admin && admin.uid === id ? status.active : null;
+}
+
+function displayAdmin(enabled, force = false) {
+  publish(enabled ? { ...empty(true), active:true, plan:'admin', expiresAt:admin.expiresAt } : empty(true), force);
+}
+
+export function setAdminPremium(id, enabled) {
+  if (typeof enabled !== 'boolean' || adminPremiumEnabled(id) === null) return false;
+  try {
+    if (enabled) sessionStorage.removeItem(freeKey(id));
+    else sessionStorage.setItem(freeKey(id),'1');
+  } catch { /* The switch still works without storage until reload. */ }
+  displayAdmin(enabled);
+  return true;
+}
 
 // /account/profile sets devModeMs only for the server's verified owner email.
 // Keep this independent of Stripe and the user-toggleable developer UI.
@@ -115,10 +139,16 @@ export function bindProfilePremium(profile) {
   version++;
   clearTimeout(timer);
   uid = pending = action = null;
+  const same = admin?.uid === profile.uid;
+  let enabled = same ? state.active : true;
+  if (!same) {
+    try { enabled = sessionStorage.getItem(freeKey(profile.uid)) !== '1'; } catch {}
+  }
+  admin = { uid:profile.uid, expiresAt:Date.now()+ms };
   deadline = performance.now() + ms;
   timer = setTimeout(premiumStatus, ms);
   timer.unref?.();
-  publish({ ...empty(true), active:true, plan:'admin', expiresAt:Date.now() + ms });
+  displayAdmin(enabled,!same);
   return Promise.resolve(state);
 }
 

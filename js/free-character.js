@@ -230,6 +230,7 @@ export function chooseFreeCharacter() {
         heading('Moje postavy');
         ({profiles,blocked}=freeProfiles());
         p=profiles.find(row=>row.id===p?.id) ?? profiles[0];
+        view.hidden=!p;
         selected=p;
         refreshRoster=() => {
           if (!active() || !contents.isConnected || contents.querySelector('input[type=text]')) return;
@@ -333,6 +334,7 @@ export function chooseFreeCharacter() {
 
       function begin(value='',draft,warning='') {
         heading('Nová postava');
+        view.hidden=true;
         caption.textContent='';
         worn=0;
         const premium=hasPremium();
@@ -376,6 +378,7 @@ export function chooseFreeCharacter() {
         editor=creatorFields(fields,look,portrait,preview,{compact:true,go,back,source:'creator/free',
           cancel:() => begin(name,code),
           onStep(step) {
+            view.hidden=step===0;
             detail=step===2 ? 'torso' : 'face';
             rule.hidden=step!==2;
             copy.hidden=step!==0 || !allowedChoice(fromAccount,null,hasPremium());
