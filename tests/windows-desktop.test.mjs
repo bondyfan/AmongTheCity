@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { nativeURL, SlowFrames, windowsMode } from '../js/windows-desktop.js';
+import { isChrome } from '../js/windows-gpu-help.js';
+import { SlowFrames, windowsMode } from '../js/windows-desktop.js';
 import { shipPublicFile } from '../scripts/lib/publish-data.mjs';
 
-test('Windows desktop browsers get the offer, mobile and other platforms do not', () => {
+test('Windows desktop browsers get GPU help, mobile and other platforms do not', () => {
   const host = { navigator: { platform:'Win32' } };
   assert.equal(windowsMode(host, false), 'browser');
   assert.equal(windowsMode(host, true), null);
@@ -16,6 +17,16 @@ test('Windows desktop browsers get the offer, mobile and other platforms do not'
     assert.equal(windowsMode({navigator:{platform}}, false), null);
   }
   assert.equal(windowsMode({navigator:{userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}}, false), 'browser');
+});
+
+test('only Chrome gets the Chrome flag, other Windows browsers get system instructions', () => {
+  const agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36';
+  const hints = brand => ({userAgent:agent, userAgentData:{brands:[{brand:'Chromium'}, {brand}]}});
+  assert.ok(isChrome(hints('Google Chrome')));
+  assert.ok(isChrome({userAgent:agent}));
+  for (const brand of ['Microsoft Edge','Opera','Brave']) assert.ok(!isChrome(hints(brand)));
+  for (const suffix of [' Edg/150', ' OPR/119', ' Vivaldi/7']) assert.ok(!isChrome({userAgent:agent+suffix}));
+  assert.ok(!isChrome({userAgent:'Mozilla/5.0 Firefox/140'}));
 });
 
 test('existing web launcher sessions retain their marker on navigation and work without storage', () => {
@@ -55,9 +66,9 @@ test('inactive play, a long gap, backwards times or a fast second reset pressure
     for (let i=1; i<=50; i++) assert.ok(!meter.sample(start+i*100)?.low);
   }
 });
-test('all Windows links and old tabs receive the same native release, never the web launcher', () => {
+test('the website hides Windows downloads but continues to serve login and the update manifest', () => {
   const legacy = 'downloads/AmongTheCity.exe';
-  assert.match(nativeURL, /^https:\/\/github\.com\/bondyfan\/AmongTheCity\/releases\/download\/[^/]+\/AmongTheCity-Native\.exe$/);
+  assert.equal(shipPublicFile('downloads/AmongTheCity-Native.exe'),false);
   assert.equal(shipPublicFile(legacy),false);
   assert.ok(shipPublicFile('_redirects'));
   for (const resource of ['windows-release.json','windows-login.html','windows-login.js']) {
@@ -65,11 +76,11 @@ test('all Windows links and old tabs receive the same native release, never the 
   }
   const receipt = JSON.parse(readFileSync(new URL('../public/windows-release.json',import.meta.url),'utf8'));
   assert.match(receipt.tag,/^native-test-\d{8}-r\d+$/);
-  assert.ok(nativeURL.endsWith('/'+receipt.tag+'/AmongTheCity-Native.exe'));
   assert.ok(Number.isSafeInteger(receipt.build) && receipt.build > 0);
   assert.ok(receipt.bytes > 1024 && receipt.bytes < 64*1024*1024);
   assert.ok(receipt.dataBytes > receipt.bytes);
   for (const hash of [receipt.sha256,receipt.dataSha256]) assert.match(hash,/^[a-f0-9]{64}$/);
   const rules = readFileSync(new URL('../public/_redirects',import.meta.url),'utf8').trim().split(/\r?\n/);
-  assert.ok(rules.includes('/'+legacy+' '+nativeURL+' 302'));
+  assert.ok(rules.includes('/'+legacy+' / 302'));
+  assert.ok(rules.every(rule => !/releases\/download|\s\S*\.exe\s/i.test(rule)));
 });

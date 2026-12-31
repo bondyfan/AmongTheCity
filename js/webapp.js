@@ -1,5 +1,5 @@
 import { el, makePanel } from './panel.js';
-import { windows, nativeDownload } from './windows-desktop.js';
+import { windows } from './windows-desktop.js';
 import { MOBILE } from './mobile.js';
 import { needsLandscape } from './mobile-screen.js';
 
@@ -143,7 +143,6 @@ function instructions({ toolbar = false } = {}) {
 }
 
 function installControl() {
-  if (windows) return nativeDownload('Nainstalovat', 'atc-install');
   const install = control('atc-install', 'M5 10H3v11h18V10h-2M12 15V3m-4 4 4-4 4 4', 'Přidat na plochu');
   install.hidden = true;
   install.onclick = async () => {
@@ -161,7 +160,8 @@ function installControl() {
 
 export function appMenuActions() {
   const row = el('div', 'atc-app-actions');
-  row.append(installControl(), fullscreenControl());
+  if (!windows) row.append(installControl());
+  row.append(fullscreenControl());
   queueMicrotask(refresh);
   return row;
 }

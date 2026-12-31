@@ -59,7 +59,7 @@ export class GameDisplay {
     if (this.api === api && this.adapter === adapter) return;
     this.api = api;
     this.adapter = adapter;
-    if (windows === 'desktop') {
+    if (windows) {
       for (const label of document.querySelectorAll('.atc-win-adapter'))
         label.textContent = api === 'webgpu' ? 'WebGPU · ' + adapter : 'WebGPU není aktivní';
     }
@@ -83,7 +83,7 @@ export class GameDisplay {
   // The average rate is frame count divided by elapsed time. Averaging
   // individual rates overstates it on alternating slow and fast frames.
   frame(stamp, show, sampling = true) {
-    this.monitor?.(sampling && this.api === 'webgpu' ? stamp : null);
+    this.monitor?.(sampling && this.api === 'webgpu' ? stamp : null, this.adapter);
     const el = this.meter;
     if (this.auto?.sample(sampling ? stamp : null) === 'ratio') {
       this.applyScale(this.auto.ratio);

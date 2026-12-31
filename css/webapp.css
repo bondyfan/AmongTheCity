@@ -2,7 +2,7 @@
   position: absolute; z-index: 3; display: flex; gap: 7px;
   top: calc(13px + env(safe-area-inset-top)); right: calc(62px + env(safe-area-inset-right));
 }
-.atc-app-actions :is(button,a.atc-install), .atc-set-head .atc-fullscreen, #hud > .atc-fullscreen {
+.atc-app-actions button, .atc-set-head .atc-fullscreen, #hud > .atc-fullscreen {
   font: 600 13px/1.2 system-ui,sans-serif; display: inline-flex; gap: 8px; align-items: center;
   justify-content: center; padding: 0 12px; min-height: 38px; min-width: 38px; border-radius: 11px;
   color: #fff3e1; background: #101525bd; border: 1px solid #ffffff35; cursor: pointer;
@@ -11,9 +11,7 @@
 .atc-app-actions [hidden] { display: none; }
 .atc-install svg, .atc-fullscreen svg { width: 18px; height: 18px; color: #ffd098; }
 .atc-fullscreen[aria-pressed="true"] svg { color: #83eed9; }
-.atc-app-actions a.atc-install { text-decoration: none; }
-.atc-app-actions a.atc-install:focus-visible { outline: 2px solid white; outline-offset: 3px; }
-.atc-app-actions :is(button,a.atc-install):hover, .atc-set-head .atc-fullscreen:hover { background: #27314c; }
+.atc-app-actions button:hover, .atc-set-head .atc-fullscreen:hover { background: #27314c; }
 .atc-set-head .atc-fullscreen { margin-left: auto; }
 .atc-set-head .atc-fullscreen:not([hidden]) + .atc-set-close { margin-left: 10px; }
 .atc-install-steps { padding-left: 1.4em; margin: 0; line-height: 1.45; }
@@ -78,10 +76,9 @@ html.mobile body:has(#atc-menu:not(.atc-menu-out)) #atc-gear {
   .mobile #atc-menu .atc-menu-chip { display: none; }
 }
 
-/* The Windows download stays separate from the two game modes. */
+/* Windows GPU help in graphics settings and the low frame rate dialog. */
 .atc-win-entry {
-  display: grid; gap: 3px; justify-items: start; text-align: left;
-  font: 600 14px/1.35 system-ui, sans-serif; color: #ffdbc1;
+  text-align: left; font: 600 14px/1.4 system-ui, sans-serif; color: #ffdbc1;
 }
 #atc-menu .atc-win-entry {
   width: var(--column, min(480px, 100%)); margin-top: clamp(12px, 2.8dvh, 30px);
@@ -90,17 +87,42 @@ html.mobile body:has(#atc-menu:not(.atc-menu-out)) #atc-gear {
   grid-column: 1 / -1; padding: 10px 12px; border-radius: 9px;
   background: #101725; border: 1px solid #ffffff14;
 }
-.atc-win-entry small { font-size: 12px; font-weight: 500; color: #c1cad6; overflow-wrap: anywhere; }
-#atc-set .atc-win-download:not(:hover) { color: #cff36b; }
-.atc-win-download {
-  color: #ffb47c; font: 750 15px/1.3 system-ui, sans-serif;
-  display: inline-flex; align-items: center; gap: 8px; padding: 4px 0;
-  text-decoration: none; cursor: pointer; touch-action: manipulation;
+.atc-win-adapter:not(:empty) {
+  display: block; font-size: 12px; font-weight: 500; color: #c1cad6;
+  overflow-wrap: anywhere; margin-top: 4px;
 }
-.atc-win-download svg { width: 18px; height: 18px; flex: none; }
-.atc-win-download:hover { color: white; }
-.atc-win-download:focus-visible, .atc-win-low button:focus-visible {
-  outline: 2px solid white; outline-offset: 3px; border-radius: 5px;
+.atc-win-entry > summary, .atc-gpu-guide summary {
+  color: #ffbf78; cursor: pointer; font-weight: 650;
+}
+.atc-win-entry > summary:hover, .atc-gpu-guide summary:hover { color: #ffdfba; }
+.atc-win-entry[open] > summary { margin-bottom: 12px; }
+.atc-gpu-guide {
+  font: 500 14px/1.5 system-ui, sans-serif; color: #e8ecf4;
+  user-select: text; -webkit-user-select: text;
+}
+.atc-gpu-guide ol { padding-left: 1.5em; margin: 0; }
+.atc-gpu-guide li { padding-left: 4px; }
+.atc-gpu-guide li + li, .atc-gpu-guide details ol { margin-top: 10px; }
+.atc-gpu-guide li::marker { font-weight: 800; color: #ffbf78; }
+.atc-gpu-guide p { color: #bbc8dd; font-size: 13px; margin: 12px 0; }
+.atc-gpu-guide .atc-gpu-check {
+  border-top: 1px solid #ffffff21; padding-top: 12px; margin-bottom: 0;
+}
+.atc-gpu-address {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 9px; padding: 7px; background: #090e16; border-radius: 9px;
+}
+.atc-gpu-address code {
+  padding: 0 4px; flex: 1 1 auto; font-size: 13px;
+  user-select: all; -webkit-user-select: all; overflow-wrap: anywhere;
+}
+.atc-gpu-address button, .atc-win-help {
+  font: 700 14px/1.3 system-ui, sans-serif; border-radius: 7px; cursor: pointer; border: 0;
+}
+.atc-gpu-address button { padding: 9px 12px; color: #141414; background: #ff984f; }
+.atc-gpu-address button:hover { background: #ffb078; }
+.atc-gpu-address button:focus-visible, .atc-win-low button:focus-visible {
+  outline: 2px solid white; outline-offset: 3px;
 }
 .atc-win-low {
   position: absolute; z-index: 3; right: 14px; top: 158px;
@@ -114,33 +136,32 @@ html.mobile body:has(#atc-menu:not(.atc-menu-out)) #atc-gear {
 .atc-win-head { display: flex; align-items: center; gap: 10px; padding-right: 20px; }
 .atc-win-head strong { font-size: 18px; font-weight: 800; color: #ff8587; letter-spacing: -.025em; }
 .atc-win-head b { font-size: 12px; line-height: 1; background: #8e212b; color: #fff; padding: 5px 8px; border-radius: 6px; }
-.atc-win-low button {
+.atc-win-close {
   position: absolute; top: 7px; right: 6px; background: transparent; color: #fff;
   border: 0; border-radius: 7px; font: 24px/1 system-ui; width: 36px; height: 36px; cursor: pointer;
 }
-.atc-win-low button:hover { background: #ffffff17; }
+.atc-win-close:hover { background: #ffffff17; }
 .atc-win-low p { margin: 8px 0 13px; }
-.atc-win-low .atc-win-download {
-  display: flex; justify-content: center; padding: 10px; border-radius: 7px;
-  color: white; background: #c82434; font-size: 14px;
+.atc-win-help { width: 100%; padding: 10px; color: white; background: #c82434; }
+.atc-win-help:hover { background: #e22a3d; }
+.atc-win-low small:last-child:not(:empty) {
+  display: block; text-align: center; margin-top: 8px; color: #dcc8ca; font-size: 12px;
 }
-.atc-win-low .atc-win-download:hover { background: #e22a3d; }
-.atc-win-low small { display: block; text-align: center; margin-top: 8px; color: #dcc8ca; font-size: 11px; }
 @media (max-height: 590px) {
   #hud .atc-win-low, #hud:has(#wanted:not(.hidden)) .atc-win-low {
     top: 10px; right: 50%; transform: translateX(50%);
   }
 }
 
-/* Keep new objectives and other notifications below the download while it is visible. */
-.atc-win-low { anchor-name: --atc-win-offer; }
+/* Keep new objectives and other notifications below the GPU tip while it is visible. */
+.atc-win-low { anchor-name: --atc-win-tip; }
 #hud:not(.hidden):has(> .atc-win-low) ~ #toasts {
-  top: 366px;
-  top: calc(anchor(--atc-win-offer bottom, 354px) + 12px);
+  top: 445px;
+  top: calc(anchor(--atc-win-tip bottom, 433px) + 12px);
 }
 @media (max-height: 590px) {
   #hud:not(.hidden):has(> .atc-win-low) ~ #toasts {
-    top: 202px;
-    top: calc(anchor(--atc-win-offer bottom, 190px) + 12px);
+    top: 251px;
+    top: calc(anchor(--atc-win-tip bottom, 239px) + 12px);
   }
 }

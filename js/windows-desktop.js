@@ -1,10 +1,9 @@
 import { nativeDisplay } from './render-host.js';
 import { MOBILE } from './mobile.js';
 import { el } from './panel.js';
+import { gpuGuide, isChrome, openGpuGuide } from './windows-gpu-help.js';
 
-export const nativeURL = 'https://github.com/bondyfan/AmongTheCity/releases/download/native-test-20261228-r4/AmongTheCity-Native.exe';
-const seenKey = 'atc-win-native-offer';
-const scope = 'Výběr postavy, ukládání a multiplayer';
+const seenKey = 'atc-win-gpu-help';
 const appKey = 'atc-win-app';
 
 export function windowsMode(host, mobile) {
@@ -22,45 +21,32 @@ export function windowsMode(host, mobile) {
 }
 
 export const windows = typeof document === 'undefined' || nativeDisplay ? null : windowsMode(globalThis, MOBILE);
-let offered = false;
+// The old app-mode launcher already requests the faster GPU on startup.
+const chrome = windows === 'browser' && isChrome(navigator);
+let notified = false;
 function remember() {
-  offered = true;
+  notified = true;
   try { sessionStorage.setItem(seenKey, '1'); } catch { /* private browsing */ }
 }
 
-export function nativeDownload(label, cls = 'atc-win-download') {
-  const a = el('a', cls);
-  a.href = nativeURL;
-  a.download = 'AmongTheCity-Native.exe';
-  a.rel = 'noreferrer';
-  a.setAttribute('aria-label', label);
-  a.title = 'Instalátor hry pro Windows x64 · ' + scope;
-  a.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>';
-  a.append(el('span', '', label));
-  a.addEventListener('click', remember);
-  return a;
+export function launcherEntry() {
+  const row = el('div', 'atc-win-entry');
+  row.append(el('strong', '', 'Webová hra ve spouštěči pro Windows'),
+    el('small', 'atc-win-adapter', 'Výkonnější grafika má přednost'));
+  return row;
 }
 
-export function desktopEntry({settings = false} = {}) {
-  const row = el('div', 'atc-win-entry');
-  if (windows === 'desktop') {
-    row.append(el('strong', '', 'Webová hra ve spouštěči pro Windows'));
-    const gpu = el('small', '', 'Výkonnější grafika má přednost');
-    gpu.className = 'atc-win-adapter';
-    row.append(gpu);
-  }
-  const link = nativeDownload('Stáhnout pro Windows');
-  if (settings) link.classList.add('atc-win-native');
-  row.append(link,
-    el('small', '', 'Nativní hra · ' + scope));
-  if (settings) {
-    row.append(el('small', '', 'Windows x64 · Hra upřednostní RTX. F8 změří FPS za 30 sekund, F9 zkopíruje výsledek.'));
-  }
+export function gpuHelpEntry() {
+  const row = el('details', 'atc-win-entry');
+  const title = chrome ? 'Jak zapnout výkonnější grafiku v Chromu' : 'Jak zapnout výkonnější grafiku ve Windows';
+  const summary = el('summary', '', title);
+  summary.append(el('small', 'atc-win-adapter'));
+  row.append(summary, gpuGuide(chrome));
   return row;
 }
 
 // Non-overlapping windows of active play. A single stall or a background tab
-// cannot trigger the offer. Count slow frames even below the HUD meter's floor.
+// cannot trigger the notice. Count slow frames even below the HUD meter's floor.
 export class SlowFrames {
   last = null;
   slow = 0;
@@ -85,29 +71,38 @@ export class SlowFrames {
   }
 }
 
-function showNotice(fps) {
+function showNotice(fps, adapter) {
   const card = el('aside', 'atc-win-low panel');
   card.setAttribute('aria-label', 'Nízký výkon hry');
   const head = el('div', 'atc-win-head');
   head.setAttribute('role', 'status');
   head.append(el('strong', '', 'Máš málo FPS!'), el('b', '', fps + ' FPS'));
-  const close = el('button', '', '×');
+  const close = el('button', 'atc-win-close', '×');
   close.type = 'button';
   close.setAttribute('aria-label', 'Zavřít upozornění');
-  const link = nativeDownload('Stáhnout pro Windows');
+  const help = el('button', 'atc-win-help', chrome ? 'Ukázat postup pro Chrome' : 'Ukázat postup pro Windows');
+  help.type = 'button';
+  help.setAttribute('aria-haspopup', 'dialog');
   const hint = el('small');
-  card.append(head, close, el('p', '', 'Nainstaluj si hru pro Windows. Pokud máš RTX, hra jí dá přednost.'), link, hint);
+  card.append(head, close);
+  if (adapter) card.append(el('small', 'atc-win-adapter', 'WebGPU · ' + adapter));
+  card.append(el('p', '', chrome
+    ? 'Máš RTX nebo jinou samostatnou kartu? V Chromu zkus zapnout Force High Performance GPU.'
+    : 'Máš dvě grafické karty? Ve Windows zkus pro svůj prohlížeč nastavit vysoký výkon.'), help, hint);
   const controller = new AbortController();
   const options = { capture:true, signal:controller.signal };
   function updateHint() {
-    hint.textContent = document.pointerLockElement ? 'Esc uvolní kurzor' : scope;
+    hint.textContent = document.pointerLockElement ? 'Esc uvolní kurzor' : '';
   }
   function dismiss() {
     controller.abort();
     card.remove();
   }
   close.onclick = dismiss;
-  link.addEventListener('click', () => setTimeout(dismiss, 0));
+  help.onclick = () => {
+    dismiss();
+    openGpuGuide(chrome);
+  };
   document.addEventListener('pointerlockchange', updateHint, options);
   document.addEventListener('visibilitychange', dismiss, options);
   window.addEventListener('keydown', e => {
@@ -137,12 +132,12 @@ function showNotice(fps) {
 }
 
 export function desktopMonitor() {
-  if (!windows || offered) return;
+  if (!windows || notified) return;
   try { if (sessionStorage.getItem(seenKey)) return; } catch { /* private browsing */ }
   const meter = new SlowFrames();
   let notice, recovered = 0, shownAt;
-  return stamp => {
-    if (offered && !notice?.card.isConnected) return;
+  return (stamp, adapter) => {
+    if (notified && !notice?.card.isConnected) return;
     if (document.body.dataset.panelOpen || document.hidden) stamp = null;
     if (notice && (!Number.isFinite(stamp) || stamp - shownAt > 18000)) {
       if (!Number.isFinite(stamp) || !notice.card.matches(':hover, :focus-within')) notice.dismiss();
@@ -152,7 +147,7 @@ export function desktopMonitor() {
     if (!result) return;
     if (!notice && result.low) {
       remember();
-      notice = showNotice(result.fps);
+      notice = showNotice(result.fps, adapter);
       shownAt = stamp;
     } else if (notice) {
       recovered = result.fps >= 30 ? recovered + 1 : 0;

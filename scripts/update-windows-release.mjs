@@ -1,5 +1,4 @@
-// Stage the tested public installer, the legacy redirect and the update
-// notification together. The release tag must already be public.
+// Update already installed copies only. Never publish download links here.
 import {execFileSync} from 'node:child_process';
 import {readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {strict as assert} from 'node:assert';
@@ -24,14 +23,5 @@ if(existsSync(target)){
   const current=JSON.parse(read(target));
   assert(receipt.build>current.build||current.tag===tag&&current.sha256===receipt.sha256,'Refusing a rollback');
 }
-const label='https://github.com/'+repo+'/releases/download/'+tag+'/AmongTheCity-Native.exe';
-const paths=['js/windows-desktop.js','public/_redirects'].map(file);
-const changes=paths.map(path=>{
-  const before=read(path);
-  const updated=before.replace(/native-test-\d{8}-r\d+\/AmongTheCity-Native.exe/,tag+'/AmongTheCity-Native.exe');
-  assert(updated.includes(label));
-  return updated;
-});
-paths.forEach((path,i)=>writeFileSync(path,changes[i]));
 writeFileSync(target,JSON.stringify(receipt,null,2)+'\n');
-console.log(label,receipt);
+console.log(receipt);
