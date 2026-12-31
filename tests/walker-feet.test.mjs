@@ -5,7 +5,8 @@ import { readFile } from 'node:fs/promises';
 
 register(new URL('./three-alias.mjs', import.meta.url));
 const T = await import('three');
-const { PLAYER_SCALE } = await import('../js/config.js');
+const { PLAYER_SCALE, WALK } = await import('../js/config.js');
+const { bodySpec } = await import('../js/characters/civilian-body.js');
 const { addClipSource, clearPeople, setRoles } = await import('../js/characters/avatars.js');
 const { readClipFile } = await import('../js/characters/rawclips.js');
 const { loadHG } = await import('../js/characters/hg.js');
@@ -22,11 +23,13 @@ addClipSource(readClipFile(new Uint8Array(await read(bank.clipFile)).buffer));
 setRoles(bank.roles, bank.clips);
 after(clearPeople);
 
-async function actor(t, id, seed) {
+async function actor(t, id, seed, player = false) {
   t.mock.method(globalThis, 'fetch', async file => new Response(await read(file)));
   const e = models.find(m => m.id === id);
   const av = await loadHG('', e, new T.Texture(), false);
-  const c = makeHuman(av, { archetype: e.sex + '30', seed, street: true }, { near: true });
+  const c = player
+    ? makeHuman(av, bodySpec({ uid: 'hero' }, av, true), { near: true, seed, unit: WALK.jog })
+    : makeHuman(av, { archetype: e.sex + '30', seed, street: true }, { near: true });
   c.group.scale.setScalar(PLAYER_SCALE);
   t.after(() => { c.group.removeFromParent(); c.dispose(); });
   av.selectDetail(1, av.geometry);
@@ -106,6 +109,51 @@ for (const [id, seed, speed] of [
     }
   }
   assert.ok(samples.every(n => n > frames * .36));
+});
+
+for (const id of ['hg_marek', 'hg_kamila']) test(id + ' keeps both shoes facing forward at player walk speed', async t => {
+  const c = await actor(t, id, .37, true), mesh = c.parts.cluster;
+  const { state, avatar } = c;
+  assert.equal(state.posture, null);
+  assert.equal(state.style, 0);
+  const shoes = [-1, 1].map(s => shoe(avatar, s));
+  const read = i => readVertex(avatar.nearGeometry.attributes, mesh.skeleton.boneMatrices, i, new T.Vector3());
+  const center = ([i, j]) => read(i).lerp(read(j), .5);
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera();
+  const world = { interiors: { models: new Map() }, antiStrike: { floor: () => 0 } };
+  globalThis.__atc = { scene, world, player: { mesh: c.group, grounded: true }, settings: {} };
+  t.after(() => { delete globalThis.__atc; });
+  scene.add(c.group);
+  camera.position.set(0, 1, -3);
+  camera.updateMatrixWorld(true);
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const sampled = [0, 0];
+  for (let frame = 0; frame < 90; frame++) {
+    now += 1000 / 60;
+    const distance = frame * WALK.walk / 60;
+    c.group.position.z = -distance;
+    c.walk(distance * 1.6, WALK.walk / WALK.jog, 0, WALK.walk);
+    c.group.updateMatrixWorld(true);
+    mesh.onBeforeRender({ info: { render: { frame } } }, scene, camera);
+    if (frame < 30) continue;
+    assert.equal(mesh.geometry, avatar.nearGeometry);
+    for (const [i, f] of shoes.entries()) {
+      // At the player's quicker pace the heel lifts earlier than on a street walker.
+      const phase = (state.phase + .5 * i) % 1;
+      if (phase < .09 || phase > .32) continue;
+      const axis = center(f.toe).sub(center(f.heel));
+      const yaw = Math.atan2((i ? 1 : -1) * axis.x, -axis.z);
+      assert.ok(yaw > 0 && yaw < .21, 'player shoe yaw ' + yaw);
+      sampled[i]++;
+    }
+  }
+  assert.ok(sampled.every(n => n > 4));
+  for (const [speed, run, reverse, weight] of [[WALK.walk, 0, true, 0], [WALK.jog, 0, false, 0],
+    [WALK.sprint, 1, false, 0], [WALK.walk, 0, false, 1]]) {
+    c.walk(0, speed / WALK.jog, run, speed, reverse);
+    assert.equal(state.gait.footWeight, weight);
+  }
 });
 
 test('street foot locks release on the bus deck for the player and other passengers', async t => {

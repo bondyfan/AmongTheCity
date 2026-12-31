@@ -1,5 +1,6 @@
 import { pickGait } from './animset.js';
 import { mix32 } from './cast.js';
+import { WALK } from '../config.js';
 
 // Use a slightly different point on the *recorded* gait curve. The pelvis,
 // shoulders and arm swing then change with the stride that the feet take.
@@ -53,8 +54,11 @@ export function advanceCycle(st, gaits, walkT, velocity, size, scale, runK, back
   const g = pickGait(gaits, Math.max(speed, runK > .5 ? 3.2 : 0), size, st.gait);
   // A short walker can already sample a jog at the normal street pace
   // (up to 1.57 / .9 model m/s). Fade on travel speed, not the clip name.
-  if (st.posture?.feet) {
-    const u = backwards || runK > .5 ? 0 : Math.min(1, Math.max(0, (2.4 - v) / .65));
+  if (st.posture?.feet || st.playerFeet) {
+    // The player's walk limit is in world m/s. Even the normal W pace
+    // exceeds the pedestrian fade limit in model space.
+    const fade = st.playerFeet ? 1 - (v * scale - WALK.walk) / .65 : (2.4 - v) / .65;
+    const u = backwards || runK > .5 ? 0 : Math.min(1, Math.max(0, fade));
     g.footWeight = u * u * (3 - 2 * u);
   }
   // Below the slowest recording, slow its cadence. The pose still spans

@@ -186,8 +186,12 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const capped = winter && partGeometry(mixed ? head : av, mixed ? 'cappedHead' : 'capped');
   const walkSeed = look.seed ?? (seed * 0x100000000);
   const posture = calm ? null : walkerPosture(av, look, walkSeed);
+  // Players share the HG shoe correction, without adopting a pedestrian's
+  // stance or stride. Scripted passengers can also have a uid.
+  const playerFeet = !calm && look.uid != null && !look.archetype && !look.role && av.walkFeet
+    ? { rig: av.rig, feet: av.walkFeet } : null;
   const st = { calm, kind: 'idle', posture, phase: posture?.start ?? seed, lastT: NaN, v: 0, sitK: 1, moveK: 0, far: false, frame: -1, t: 0, seed: (seed * 1e6) | 0,
-    gait: {}, poseV: 0,
+    gait: {}, poseV: 0, playerFeet,
     style: look.uid == null && look.archetype && !look.role ? walkStyle(walkSeed, look.archetype, posture) : 0,
     act: null, actOn: false, fistW: 0, fistAt: 0 };
   // a one-off recording by role, looked up once per role for this body

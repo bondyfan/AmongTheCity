@@ -160,6 +160,10 @@ export function sampleWalk(st, S, hip, otherHip) {
   }
   if (posture) poseWalker(posture.layout, S.A, S.W, st.steering,
     sampleTurns(posture, phase, st.poseV), posture.feet, g.footWeight);
+  else if (st.playerFeet && g.footWeight) {
+    worldOf(st.playerFeet.rig, S.A, S.W);
+    alignWalkFeet(st.playerFeet.feet, g.footWeight, S.A, S.W);
+  }
 }
 
 // Ease back to the cheap rows beyond the outer LOD boundary. The original
