@@ -2,6 +2,7 @@
 // Find a lane once per slide. After that only its connected exits are eligible.
 import { nearestLane, projectEdge } from './roadlaw.js';
 import { laneSide } from './regions.js';
+import { SITE, WIDTH } from './test-drive/course.js';
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const angle = (ax, az, bx, bz) => Math.atan2(ax * bz - az * bx, ax * bx + az * bz);
@@ -27,7 +28,21 @@ function takesTurn(e, out) {
     Math.abs(angle(e.ldx, e.ldz, out.fdx, out.fdz)) > .45;
 }
 
-function ahead(e, s, intent) {
+// The closed circuit has one racing line and no traffic edges. Its normals
+// point right in lap order. Lock travel direction on entry, even mid-slide.
+function coursePoint(course, s, direction, out) {
+  course.point(s, 0, out);
+  const scale = direction / Math.hypot(out.nx, out.nz);
+  out.dx = out.nz * scale;
+  out.dz = -out.nx * scale;
+  out.x += SITE.x;
+  out.z += SITE.z;
+  out.offset = 0;
+}
+
+function ahead(r, distance, intent) {
+  if (r.course) return coursePoint(r.course, r.s + r.direction * distance, r.direction, aim);
+  let e = r.e, s = r.s + distance;
   // Bound the walk even on a roundabout split into very short ways.
   for (let i = 0; i < 6 && s > e.len; i++) {
     const out = exit(e, intent);
@@ -57,7 +72,7 @@ export function clearRoadDrift(car) {
 export function roadDrift(car, traffic, world, steer, gas, brake, dt) {
   const d = car._drift;
   let r = car._driftRoad;
-  if (!traffic?.edgesNear || brake || car.impactV > 0 || car.air || car.sinking ||
+  if (brake || car.impactV > 0 || car.air || car.sinking ||
       car.flats?.count || car.offroad > .25 || car.speed <= 0 || gas < .22 ||
       (!d?.side && !r?.unwind)) return clearRoadDrift(car);
 
@@ -65,27 +80,52 @@ export function roadDrift(car, traffic, world, steer, gas, brake, dt) {
   const v = Math.hypot(speed, lat);
   const beta = -Math.atan2(lat, speed);
   const fx = -Math.sin(heading + beta), fz = -Math.cos(heading + beta);
-  if (!r || (d?.side && d.side !== r.side)) {
+  const course = world.circuit?.covers(x, z) ? world.circuit.course : null;
+  if (r && r.course !== course || !course && !traffic?.edgesNear) return clearRoadDrift(car);
+  const entering = !r || (d?.side && d.side !== r.side);
+  if (entering) {
     if (d.roadTried === d.side) return clearRoadDrift(car);
     d.roadTried = d.side;
-    const lane = nearestLane(traffic.edgesNear.bind(traffic), x, z, fx, fz, {}, car.y, world.terrain);
-    if (!lane?.aligned || lane.d > lane.e.road.w * .5) return clearRoadDrift(car);
-    projectEdge(lane.e, x, z, here);
-    r = car._driftRoad = { e: lane.e, s: lane.s, side: d.side, x, z,
+  }
+  let e = r?.e, direction = r?.direction;
+  if (course) {
+    course.project(x - SITE.x, z - SITE.z, here);
+    if (here.distance > WIDTH) return clearRoadDrift(car);
+    coursePoint(course, here.s, 1, here);
+    if (entering) {
+      const dot = fx * here.dx + fz * here.dz;
+      if (Math.abs(dot) < .35) return clearRoadDrift(car);
+      direction = Math.sign(dot);
+    }
+    here.dx *= direction;
+    here.dz *= direction;
+  } else {
+    if (entering) {
+      const lane = nearestLane(traffic.edgesNear.bind(traffic), x, z, fx, fz, {}, car.y, world.terrain);
+      if (!lane?.aligned || lane.d > lane.e.road.w * .5) return clearRoadDrift(car);
+      e = lane.e;
+    }
+    if (!e.a.out.includes(e)) return clearRoadDrift(car);
+    projectEdge(e, x, z, here);
+  }
+  if (entering) {
+    r = car._driftRoad = { e, course, direction, s: here.s, side: d.side, x, z,
       dx: here.dx, dz: here.dz, fx, fz, intent: .65, counter: 0, turn: 0,
       travel: 0, slide: 0, weight: 0, boost: 0, carry: 0, straight: 0, unwind: false };
   }
   const step = Math.hypot(x - r.x, z - r.z);
-  if (!r.e.a.out.includes(r.e) || step > 4) return clearRoadDrift(car);
+  if (step > 4) return clearRoadDrift(car);
   r.x = x; r.z = z;
   r.counter = steer * r.side < -.4 ? r.counter + dt : 0;
   if (r.counter > .32) return clearRoadDrift(car);
   if (r.unwind && Math.abs(steer) > .35) r.manual = true;
   r.intent = !r.unwind && steer * r.side > .45 ? .65 : Math.max(0, r.intent - dt);
   let intent = r.intent > 0 ? r.side : 0;
-  projectEdge(r.e, x, z, here);
   let progress = here.s - r.s;
-  if (r.e.len - here.s < 8) {
+  if (course) {
+    // Signed metres across the start line in either direction.
+    progress = direction * (progress - course.length * Math.round(progress / course.length));
+  } else if (r.e.len - here.s < 8) {
     const out = exit(r.e, intent);
     if (out && projectEdge(out, x, z, next).d < here.d && next.s > 0 &&
         next.d <= out.road.w * .5 && fx * next.dx + fz * next.dz > .15) {
@@ -96,13 +136,13 @@ export function roadDrift(car, traffic, world, steer, gas, brake, dt) {
     }
   }
   const along = fx * here.dx + fz * here.dz;
-  if (here.d > r.e.road.w * .5 || along < .15 || progress < -.5) return clearRoadDrift(car);
+  if ((!course && here.d > r.e.road.w * .5) || along < .15 || progress < -.5) return clearRoadDrift(car);
   r.s = here.s;
   const look = clamp(v * .56 + 1, 7, 15);
-  ahead(r.e, r.s + look + 4, intent);
+  ahead(r, look + 4, intent);
   const bend = r.side * angle(here.dx, here.dz, aim.dx, aim.dz);
   if (bend > .11) r.active = true;
-  if (intent && bend > .45 && r.e.len - r.s < look + 4) r.intent = .65;
+  if (!course && intent && bend > .45 && r.e.len - r.s < look + 4) r.intent = .65;
   if (!r.active) {
     r.dx = here.dx; r.dz = here.dz; r.fx = fx; r.fz = fz;
     return;
@@ -142,7 +182,7 @@ export function roadDrift(car, traffic, world, steer, gas, brake, dt) {
   const sharp = clamp((bend - .85) * 2, 0, 1);
   if (sharp && inside) r.tight = true;
   const reach = r.tight && !sharp ? Math.max(4.5, look * .42) : look + (inside ? 3.6 * sharp : 0);
-  ahead(r.e, r.s + reach, intent);
+  ahead(r, reach, intent);
   // Ease toward the traffic lane as the exit comes into line. Aiming for
   // the centreline through the exit would put the tyres on refuge islands.
   const across = clamp(fx * aim.dx + fz * aim.dz, 0, 1);

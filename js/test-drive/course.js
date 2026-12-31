@@ -97,7 +97,7 @@ export function makeCourse() {
       nodes.push(prev={x,z,nx,nz,s:length});
     }
   }
-  function point(s,offset=0) {
+  function point(s,offset=0,out={}) {
     s=(s%length+length)%length;
     let a=0,b=nodes.length-1;
     while(b-a>1) {
@@ -107,7 +107,10 @@ export function makeCourse() {
     }
     const p=nodes[a],q=nodes[b],t=(s-p.s)/p.len;
     const nx=p.nx+t*(q.nx-p.nx),nz=p.nz+t*(q.nz-p.nz);
-    return {x:p.x+t*p.dx+nx*offset,z:p.z+t*p.dz+nz*offset,nx,nz,s};
+    out.x=p.x+t*p.dx+nx*offset;
+    out.z=p.z+t*p.dz+nz*offset;
+    out.nx=nx; out.nz=nz; out.s=s;
+    return out;
   }
   function project(x,z,out={}) {
     let best=Infinity;

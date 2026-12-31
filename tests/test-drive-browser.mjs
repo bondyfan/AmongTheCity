@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
+import { checkTrialDrift } from './test-drive-drift-browser.mjs';
 
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const out=process.env.ATC_TEST_DRIVE_FRAMES;
 const abroad=process.argv.includes('--liege');
+const drift=process.argv.includes('--drift');
 const preset=process.argv.includes('--ultra')?'ultra':'medium';
 const photos=process.argv.includes('--cuzk');
 const seller=abroad?{to:'be-liege',x:-2334,z:-138624.7}:{to:'cz',x:1172,z:-2861.7};
@@ -193,6 +195,7 @@ try {
     return !hint || !hint.width || hint.top>hud.bottom || hint.left>hud.right;
   }));
   await shot('start');
+  if(drift)await checkTrialDrift(page,'silvia',check,shot);
   await page.keyboard.press('m');
   await wait(()=>__atc.worldMap.open);
   await shot('map');
@@ -296,6 +299,16 @@ try {
     await move(home);
     assert.ok(await page.evaluate(()=>!__atc.world.circuit && !__atc.scene.getObjectByName('Brno • asfalt')));
     console.log('Ordinary visit and eviction verified');
+  }
+  if(drift) {
+    await begin('rx7');
+    await checkTrialDrift(page,'rx7',check,shot);
+    await page.keyboard.press('e');
+    if(abroad)await cross(seller.to);
+    await wait(()=>!document.querySelector('.td-transfer') && !__atc.game.car && !__atc.player.inCar &&
+      __atc.player.grounded && !__atc.world._streamHold,null,90000);
+    await check();
+    assert.ok(await page.evaluate(p=>Math.hypot(__atc.player.pos.x-p.x,__atc.player.pos.z-p.z)<2,original.originPoint));
   }
   await begin('roadster');
   if(out) {

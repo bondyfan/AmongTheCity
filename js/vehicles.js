@@ -2186,10 +2186,11 @@ export function driveStep(car, ctl, dt, world, others) {
   const foot = ctl.freeBrake ?? serviceBrake(car, pedal, hb, ctl.both);
   const driftCar = car.kind === 'silvia' || car.kind === 'rx7';
   const assist = driftCar && !tracked && !car.ai && !car.proxy && ctl.freeBrake == null;
-  if (!assist && (car._drift || car._pullTime || car._burnHeld)) {
+  if (!assist && (car._drift || car._pullTime || car._burnHeld || car._burnGrace)) {
     resetDrift(car);
     car._pullTime = 0;
     car._burnHeld = false;
+    car._burnGrace = 0;
   }
   if (driftCar && !car._drift) car.driftPower = 0;
   const hold = assist && driftInput(car, lever, pedal, steer, dt, weatherGrip(climate));
@@ -2202,8 +2203,9 @@ export function driveStep(car, ctl, dt, world, others) {
   // Cut power only. Even a wreck, a dry tank or an unwired car can stop.
   const gas = foot || (hb && !hold) || car.hotwire || car.damage >= 1 || car.ignition === 'off' || car.ignition === 'cranking' ? 0
     : ctl.throttle ? ctl.throttle(car, pedal) : pedal;
-  if (car._driftRoad || (assist && car._drift?.side && ctl.traffic)) {
-    roadDrift(car, assist && ctl.traffic, world, steer, gas, lever || foot, dt);
+  if (car._driftRoad || (assist && car._drift?.side && (ctl.traffic || world.circuit))) {
+    if (assist) roadDrift(car, ctl.traffic, world, steer, gas, lever || foot, dt);
+    else clearRoadDrift(car);
   }
   car.impactV = 0; car.impactCos = 0; car.impactWith = null;
   // ---- …and the collisions on theirs ----

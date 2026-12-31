@@ -26,6 +26,7 @@ export function parkMotion(car) {
   if (car._driftRoad) clearRoadDrift(car);
   car._pullTime = 0;
   car._burnHeld = false;
+  car._burnGrace = 0;
   car.speed = car._lat = car.yaw = car.vGround = car._vy = 0;
   car.steer = car.driveLoad = car._serviceBrake = car._aLat = car._aLong = 0;
   car.slipF = car.slipR = car.slip01 = car._slipPrev = 0;

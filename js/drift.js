@@ -14,14 +14,23 @@ export function driftInput(car, lever, pedal, steer, dt, grip) {
   const combo = lever && pedal >= .55;
   const fresh = combo && !car._burnHeld;
   car._burnHeld = combo;
+  // Two keys pressed together can land on adjacent frames. Remember a
+  // throttle start from rest on dry pavement for the few centimetres the
+  // handbrake needs to stop it. A moving car never arms this window.
+  const speed = Math.hypot(car.speed, car._lat ?? 0);
+  const still = Math.abs(car.yaw ?? 0) < .05 && speed < .035;
+  if (pedal < .55 || grip < 1 || car._ride?.loose || car.offroad > .05 ||
+      car.air || car.flats?.count || car.impactV > 0 || car._drift || speed > .8) {
+    car._burnGrace = 0;
+  } else if (!lever && still) car._burnGrace = .2;
+  else car._burnGrace = Math.max(0, (car._burnGrace || 0) - dt);
   car._pullTime = Math.max(0, (car._pullTime || 0) - dt);
   if (lever) {
     if (!car._drift && car.speed > 10 - 16 * (1 - grip) && Math.abs(steer) > .27) {
       car._pullTime = .22;
       car._pullSide = Math.sign(steer);
     }
-    return combo && (fresh || car._drift?.burn) && Math.abs(car.yaw ?? 0) < .05
-      && Math.hypot(car.speed, car._lat ?? 0) < .035;
+    return combo && still && (fresh || car._drift?.burn || car._burnGrace > 0);
   }
   return false;
 }
