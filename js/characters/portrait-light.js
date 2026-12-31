@@ -1,3 +1,4 @@
+import { denimShader, hemBandShader } from '../webgpu/denim.js';
 import { portraitGarmentShader } from '../webgpu/garments.js';
 
 // Both passes use the same deformation and atlas, including the cutouts in
@@ -21,6 +22,8 @@ struct Item { glow:vec4f }
 struct Lighting { eye:vec4f, ambient:vec4f, bounce:vec4f }
 var<private> frame:Lighting;
 ${portraitGarmentShader}
+${hemBandShader}
+${denimShader}
 struct Portrait {
   @builtin(position) clip:vec4f,
   @location(0) normal:vec3f,
@@ -158,12 +161,27 @@ fn folds(uv:vec2f) -> f32 {
   var base = tex.rgb*v.color;
   if (view.glow.w < 0.) { base = garmentColour(v.bind,Item(view.glow),base); }
   if (uniformBody) {
-    // The borrower's atlas has other clothes in these cells. Keep the
-    // wearer's skin tone, then light plain cotton with the woven folds.
+    // The wearer's atlas has other clothes in these cells. Only the
+    // trousers and shorts use indigo, leaving cotton and trainers separate.
     let swatch = view.tile.xy + vec2f(522./2048.,416./1024.)*view.tile.zw;
     let skin = textureSampleLevel(picture,linearSampler,swatch,0.).rgb;
-    let cotton = select(vec3f(.78,.80,.83),vec3f(.92,.925,.93),v.bind.w > -.5);
-    let fabric = select(cotton,vec3f(.58,.61,.65),v.bind.w < -1.5);
+    var fabric = select(vec3f(.92,.925,.93),vec3f(.58,.61,.65),v.bind.w < -1.5);
+    if (abs(v.bind.w+1.)<.5) {
+      // Work in a standard bind pose so pockets and stitches stay attached
+      // while rotating or changing the height and weight of the wearer.
+      let scale = .92/view.age.z;
+      let p = v.bind.xyz*scale;
+      let aa = max(.0001,.55*max(length(dx),length(dy))*scale);
+      let rise = p.y-select(.073,.632,view.age.y>1.5);
+      let indigo = vec3f(.038,.104,.213);
+      // A fixed width would draw a loop across a wide thigh or calf.
+      // Keep the side seam on the outer face of each leg.
+      let width = select(.266,.246,view.age.y>1.5);
+      fabric = summerDenim(p,vec4f(.92,1.45,width,0.),indigo,0.,rise,1.008,aa,.75);
+      let side = smoothstep(.115,.17,abs(p.x));
+      let stitch = hemBand(p.z-.02,.0015,aa)*side;
+      fabric = mix(fabric,vec3f(.56,.35,.15),stitch*(.32+.12*sin(660.*p.y)));
+    }
     base = select(fabric,skin,isSkin)*v.color;
   }
   var rgb = base*lit + (.008*pow(spec,12.)*shadow+.021*edge)*v.color;

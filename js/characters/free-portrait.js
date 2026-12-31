@@ -132,7 +132,8 @@ export async function freePortrait(canvas, signal, failed, picker=false) {
     direction.toArray(uniforms,64);
     uniforms[67] = light.right / 512;
     uniforms[68] = g.userData.ageDelta || 0;
-    uniforms[69] = body ? 1 : 0;
+    uniforms[69] = body ? (av.sex==='f' ? 2 : 1) : 0;
+    uniforms[70] = body ? av.rig.dims.hipY : 0;
     let pose = mesh.skeleton?.boneMatrices ?? rigid;
     const garment = m.userData.garment;
     uniforms[43] = 0;
@@ -246,7 +247,7 @@ export async function freePortrait(canvas, signal, failed, picker=false) {
     device.queue.submit([encoder.finish()]);
     canvas.dataset.api = 'webgpu';
     canvas.dataset.body = actor.avatar.id;
-    canvas.dataset.outfit = clothes ? actor.avatar.sex==='f' ? 'white-shorts' : 'white-pants' : '';
+    canvas.dataset.outfit = clothes ? actor.avatar.sex==='f' ? 'denim-shorts' : 'denim-jeans' : '';
     canvas.dataset.height = String(Math.round(height*100));
     canvas.dataset.preset = actor.preset ?? '';
     canvas.dataset.shaped = String(rows[0].shaped);

@@ -167,7 +167,7 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   assert.equal(await page.locator('.atc-cr-locked').count(),2);
   await loaded();
   await layout('men');
-  await page.locator('canvas[data-outfit=white-pants]').waitFor();
+  await page.locator('canvas[data-outfit=denim-jeans]').waitFor();
   const chosen=await code();
   await click('Žena');
   await page.getByText('Pro výběr ženy potřebuješ Premium.').waitFor();
@@ -339,12 +339,12 @@ test('WebGPU creator from free play, account and multiplayer', {skip:ATC_CREATOR
   assert.equal(allWomen.size,60);
   await click('Kamila');
   await loaded();
-  await page.locator('canvas[data-outfit=white-shorts]').waitFor();
+  await page.locator('canvas[data-outfit=denim-shorts]').waitFor();
   await layout('women');
   await click('Celá postava');
   await layout('women-body');
   await click('Tara');
-  await page.locator('canvas[data-body=hg_tara][data-outfit=white-shorts]').waitFor();
+  await page.locator('canvas[data-body=hg_tara][data-outfit=denim-shorts]').waitFor();
   if (await button('Celá postava').isVisible()) await click('Celá postava');
   await layout('dress-to-shorts');
   await click('Kamila');

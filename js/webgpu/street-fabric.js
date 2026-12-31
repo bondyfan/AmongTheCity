@@ -1,3 +1,4 @@
+import { hemBandShader } from './denim.js';
 import { winterFabric } from './street-winter.js';
 import { summerFabric } from './street-summer.js';
 
@@ -101,9 +102,7 @@ fn streetPoint(v:Vertex, fit:vec4f, cut:vec4f, tie:f32, style:f32) -> vec3f {
   return q;
 }
 
-fn hemBand(d:f32, w:f32, aa:f32) -> f32 {
-  return 1.-smoothstep(w-aa,w+aa,abs(d));
-}
+${hemBandShader}
 fn repeatHem(x:f32, pitch:f32) -> f32 {
   return (fract(x/pitch+.5)-.5)*pitch;
 }
