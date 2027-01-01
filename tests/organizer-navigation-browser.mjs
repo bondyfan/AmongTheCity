@@ -43,7 +43,7 @@ try {
     }));
     localStorage.setItem('atc-settings',JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',v:2}));
   }, STATION_HOST);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').click({timeout:80000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:90000});
   const profile=page.locator('.fp-profile[aria-label="Zkušební jezdec"]');

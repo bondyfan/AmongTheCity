@@ -42,7 +42,10 @@ export function challengeId(text, location) {
   const value = text.trim();
   if (validId(value)) return value;
   const base = location.origin + location.pathname + '#vyzva/';
+  // Invitations copied before the landing page still use the site root.
+  const legacy = location.origin + '/#vyzva/';
   const id = value.startsWith(base) ? value.slice(base.length) :
+    location.pathname === '/hra' && value.startsWith(legacy) ? value.slice(legacy.length) :
     value.startsWith('#vyzva/') ? value.slice(7) : null;
   return validId(id) ? id : null;
 }

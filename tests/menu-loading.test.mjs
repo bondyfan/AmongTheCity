@@ -31,7 +31,7 @@ test('only presenting the game completes the bar and a new attempt starts fresh'
 });
 
 test('the first paint has the Czech map but no game artwork or made-up percentage', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../hra.html', import.meta.url), 'utf8');
   const splash = html.split('<div class="menu-splash">')[1].split('<div class="loading-art"')[0];
   assert.match(splash, /<h1[^>]*Among The City[\s\S]*<img[^>]*cesko\.svg/);
   assert.doesNotMatch(splash, /progressbar|%/);

@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Among The City</title>
+  <script>
+    // Keep the finish light across navigation, before the menu can paint.
+    try {
+      const age = Date.now() - Number(sessionStorage.getItem('atc-dubina-reveal'));
+      if (history.state?.welcomeRace && !location.hash && age >= 0 && age < 120000)
+        document.documentElement.classList.add('db-returning');
+    } catch {}
+  </script>
+  <link rel="preload" as="image" href="/assets/menu/cesko.svg" crossorigin="anonymous">
+  <link rel="preload" as="image" href="/assets/menu/trida-miru.jpg" fetchpriority="high">
+  <script src="/viewport.js"></script>
+  <meta name="theme-color" content="#0a0c1a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AmongTheCity">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/city-180.png">
+  <link rel="icon" type="image/svg+xml" href="/icons/city.svg">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="js/race/style.css">
+  <link rel="stylesheet" href="css/showroom.css">
+  <link rel="stylesheet" href="css/radio.css">
+  <link rel="stylesheet" href="css/loading.css">
+  <link rel="stylesheet" href="css/foot-arms.css">
+  <link rel="stylesheet" href="css/dealer.css">
+  <link rel="stylesheet" href="css/coco.css">
+  <link rel="stylesheet" href="css/anti-strike-hall.css">
+  <link rel="stylesheet" href="css/anti-strike-match.css">
+  <link rel="stylesheet" href="css/prism.css">
+  <link rel="stylesheet" href="css/room-aid.css">
+  <link rel="stylesheet" href="css/touch.css">
+  <link rel="stylesheet" href="css/car-damage.css">
+  <link rel="stylesheet" href="css/compact-hud.css">
+  <link rel="stylesheet" href="css/webapp.css">
+  <link rel="stylesheet" href="css/menu-film.css">
+  <link rel="stylesheet" href="css/free-character.css">
+  <link rel="stylesheet" href="css/mobile-screen.css">
+  <script type="importmap">
+    { "imports": { "three": "./libs/three.module.js" } }
+  </script>
+</head>
+<body>
+  <dialog id="atc-rotate" closedby="none" aria-labelledby="rotate-title" aria-describedby="rotate-help">
+    <div>
+      <div class="rotate-logo">AMONG <span>THE CITY</span></div>
+      <svg viewBox="0 0 202 154" fill="none" aria-hidden="true">
+        <g stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M37 54A67 67 0 0 1 124 14m-9-10 10 11-14 5M165 100a67 67 0 0 1-87 40m9 10-10-11 14-5"/>
+          <rect x="28" y="39" width="146" height="76" rx="14" fill="#101620" stroke="#fff9ee"/>
+          <path d="M39 71v12" stroke="#fff9ee"/>
+        </g>
+        <circle cx="130" cy="71" r="20" fill="currentColor"/>
+        <path d="M48 99V79h10V67h12v17h8V65h4l5-16 5 16h4v11h10v13h9V79h11V68h12v14h9V73h9v26Z" fill="#293448"/>
+        <path stroke="#ffcd9b" stroke-width="3" stroke-dasharray="3 4" d="M60 73h9m13 0h10m-10 7h10m28 6h32M53 91h19"/>
+      </svg>
+      <h2 id="rotate-title">Otoč zařízení na šířku</h2>
+      <p id="rotate-help">Hra pokračuje po otočení doleva nebo doprava. Pokud se obraz neotočí, vypni zámek orientace.</p>
+    </div>
+  </dialog>
+  <div id="game"></div>
+
+  <!-- The menu splash is available before any JS. Game artwork loads on selection. -->
+  <div id="enter-overlay">
+    <audio id="loading-music" src="/assets/loading/prvni-svetlo.mp3" preload="none" loop></audio>
+    <div class="menu-splash">
+      <div class="load-scene" aria-hidden="true"></div>
+      <h1 class="load-title" aria-label="Among The City">AMONG<span>THE CITY</span></h1>
+      <div class="load-country" aria-hidden="true">
+        <img class="load-map" src="/assets/menu/cesko.svg" crossorigin="anonymous" alt="" width="800" height="456">
+        <span class="load-glint"></span>
+      </div>
+      <div class="menu-status" role="status">Načítám menu</div>
+      <a class="menu-retry" href="/hra">Obnovit menu</a>
+    </div>
+    <div class="loading-art" aria-hidden="true"></div>
+    <div class="loading-footer" hidden>
+      <div class="loading-wordmark">Among The City<span class="load-place"></span></div>
+      <div class="load-body">
+        <div class="load-status">
+          <span id="enter-label" role="status">Načítám hru</span>
+          <strong id="load-percent" aria-hidden="true"></strong>
+        </div>
+        <div class="load-chart" role="progressbar" aria-label="Načítání hry" aria-describedby="enter-label"
+          aria-valuemin="0" aria-valuemax="100"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div id="location-name">PARDUBICE HLAVNÍ NÁDRAŽÍ</div>
+    <div id="fps-meter" class="hidden"></div>
+    <!-- where you are: settlement on top, street under it (nav.js fills these) -->
+    <div id="place-hud" class="hidden"><span class="pl-town"></span><span class="pl-street"></span></div>
+    <!-- Top-right stack: the time, what you are worth, what you have left.
+         #tod-clock is the SAME element it always was — same id, main.js:1832
+         still writes its textContent — it has only stopped being an island of
+         its own. Money and the bars hang under it so the corner your eye
+         already goes to for the clock answers all three questions at once. -->
+    <div id="status-hud">
+      <div id="tod-clock" title="Time of day"></div>
+      <!-- .mn-val carries the balance; .mn-tick is the ± that floats out to
+           the LEFT of it (see style.css — under it is where the bars are).
+           Writing text into an empty .mn-tick is what starts its animation. -->
+      <div id="money"><span class="mn-val"></span><span class="mn-tick"></span></div>
+      <!-- Two bars, never a number: the one you read under fire you read in
+           peripheral vision. Armour starts empty on purpose and statusbar.js
+           takes it away with the global .hidden once it knows there is none —
+           an empty secondary track reads as a rule under the health bar, so
+           the one frame before that first update() costs nothing. -->
+      <div id="vitals">
+        <div class="vt-bar vt-hp"><i></i></div>
+        <div class="vt-bar vt-ar"><i></i></div>
+        <!-- Hunger (vitals.energy). The thinnest of the three on purpose: it
+             changes over minutes, not seconds, and only matters at its end. -->
+        <div class="vt-bar vt-en" title="Sytost"><i></i></div>
+      </div>
+      <!-- Hledanost. FIVE slots, always five, always in the DOM: the row is the
+           same 91px wide at nula hvězd and at pět, so lighting one can never
+           shove the bars above it sideways. main.js needs three verbs and no
+           others — .hidden on this div, .on / .off on each star, .hunted on
+           this div when a unit has actual eyes on you. Everything else (the
+           new star's flare, the throb while you are being watched) arms itself
+           off those class changes, exactly the way .mn-tick above arms itself
+           off :empty. No per-frame writes, no inline styles. -->
+      <div id="wanted" class="hidden" title="Hledanost">
+        <span class="wt-star"></span>
+        <span class="wt-star"></span>
+        <span class="wt-star"></span>
+        <span class="wt-star"></span>
+        <span class="wt-star"></span>
+      </div>
+      <div id="vehicle-suspicion" class="hidden" role="progressbar" aria-label="Nápadnost kradeného vozu">
+        <span>Nápadnost</span><b></b>
+      </div>
+    </div>
+    <!-- #limit-sign: the limit of the road under the wheels (js/roadlaw.js), a
+         Czech B 20a disc left of the number. Only while you drive a car;
+         main.js toggles .hidden and writes the number, nothing else. -->
+    <div id="speedo" class="hidden"><span id="limit-sign" class="hidden" title="Nejvyšší povolená rychlost"><b></b></span><span id="speed-num">0</span><small id="speed-unit">km/h</small></div>
+    <div id="radio" class="hidden" role="group" aria-label="Internetové autorádio">
+      <button data-radio="power" aria-keyshortcuts="R">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M10 2v7M5.5 4.5a7.5 7.5 0 1 0 9 0"/>
+        </svg>
+      </button>
+      <button data-radio="prev" title="Předchozí stanice (,)" aria-label="Předchozí stanice">‹</button>
+      <span role="status"><strong></strong><small></small></span>
+      <button data-radio="next" title="Další stanice (.)" aria-label="Další stanice">›</button>
+      <button data-radio="down" title="Ztišit (-)" aria-label="Ztišit rádio">−</button>
+      <output aria-label="Hlasitost rádia"></output>
+      <button data-radio="up" title="Zesílit (+)" aria-label="Zesílit rádio">+</button>
+    </div>
+    <!-- the car you just got into, named over the speedo for 3 s. Never
+         display:none — main.js only adds/removes .show so the fade runs. -->
+    <div id="car-name"><span class="cn-name"></span><span class="cn-sub"></span></div>
+    <div id="action-hint" class="hidden"></div>
+    <div id="nav-hud" class="hidden"><span class="nv-eta"></span><span class="nv-dist"></span></div>
+    <div id="pod" class="hidden"></div>
+    <!-- Fuel gauge, one rail under the speedo: how fast you are going and how
+         much longer you can keep it up belong to the same glance. Starts
+         .hidden exactly like #speedo — statusbar.js's ctx is { car, onFoot },
+         so it is up only when you are actually sitting in something. It shares
+         its rail with #pod, which is helicopter-only, and statusbar's ctx has
+         no heli; if a flying machine ever grows a fuel gauge, one of the two
+         moves — they are 2px apart. -->
+    <div id="fuel" class="hidden">
+      <div class="fu-bar"><i></i></div><span class="fu-type"></span><span class="fu-range"></span>
+    </div>
+    <!-- Keep one model name under the fuel gauge throughout the drive. -->
+    <div id="car-model" class="hidden"></div>
+    <div id="car-damage" class="hidden" role="img" aria-label="Poškození vozu">
+      <svg viewBox="0 0 80 132" aria-hidden="true">
+        <path class="cd-shell" d="M12 19 Q13 7 24 5 Q40 1 56 5 Q67 7 68 19 L68 115 Q68 126 58 128 Q40 131 22 128 Q12 126 12 115Z"/>
+        <path data-part="nose" d="M18 10 Q22 5 40 5 T62 10 L54 15 H26Z"/>
+        <path data-part="hood" d="M18 21 L27 17 H53 L62 21 L63 39 Q40 32 17 39Z"/>
+        <rect x="25" y="18" width="30" height="19" rx="4" fill="#0c1521"/>
+        <path class="cd-engine" data-part="engine" d="M35 21 H45 M40 21 V24 M28 26 V32 M28 29 H31 M31 26 H35 L37 24 H45 L48 27 V32 L45 34 H36 L33 31 H31Z M48 29 L52 27 V33 L48 31"/>
+        <path data-part="tail" d="M17 110 Q40 116 63 110 L61 117 L51 125 Q40 127 29 125 L19 117Z"/>
+        <path data-part="left" d="M14 43 L20 54 V89 L14 100Z"/>
+        <path data-part="right" d="M66 43 L60 54 V89 L66 100Z"/>
+        <g class="cd-glass">
+          <path data-part="windshield" d="M17 42 Q40 35 63 42 L55 58 Q40 54 25 58Z"/>
+          <path data-part="rearGlass" d="M25 92 Q40 95 55 92 L63 107 Q40 113 17 107Z"/>
+          <path data-part="leftGlass" d="M22 56 L27 62 V88 L22 95Z"/>
+          <path data-part="rightGlass" d="M58 56 L53 62 V88 L58 95Z"/>
+        </g>
+        <path class="cd-mirrors" d="M11 45 L4 47 Q1 49 3 52 L11 50Z M69 45 L76 47 Q79 49 77 52 L69 50Z"/>
+        <g class="cd-wheels">
+          <rect data-part="fl" x="1" y="19" width="10" height="23" rx="3"/>
+          <rect data-part="fr" x="69" y="19" width="10" height="23" rx="3"/>
+          <rect data-part="rl" x="1" y="91" width="10" height="23" rx="3"/>
+          <rect data-part="rr" x="69" y="91" width="10" height="23" rx="3"/>
+        </g>
+        <g class="cd-lamps">
+          <path data-part="lampFL" d="M14 20 L16 11 L26 15 L23 18Z"/>
+          <path data-part="lampFR" d="M66 20 L64 11 L54 15 L57 18Z"/>
+          <path data-part="lampRL" d="M14 115 L25 120 V126 Q14 125 14 115Z"/>
+          <path data-part="lampRR" d="M66 115 L55 120 V126 Q66 125 66 115Z"/>
+          <rect data-part="stop" x="32" y="103" width="16" height="4" rx="2"/>
+        </g>
+        <g class="cd-alert">
+          <path d="M40 64 L51 84 H29Z"/>
+          <path d="M40 71 V77 M40 80 V81" stroke="#101822" stroke-width="2.8" stroke-linecap="round"/>
+        </g>
+      </svg>
+      <div class="cd-details" aria-hidden="true">
+        <strong></strong>
+        <span></span><span></span><span></span><small></small>
+      </div>
+    </div>
+    <div id="reticle" class="hidden"><span></span></div>
+    <!-- Introduction (js/tracker.js) -->
+    <div id="objective" class="hidden">
+      <div class="ob-head"><span class="ob-icon"></span><span class="ob-title"></span><span class="ob-pay"></span></div>
+      <div class="ob-where"></div>
+      <div class="ob-row"><span class="ob-dist"></span></div>
+      <div class="ob-keys"></div>
+    </div>
+    <canvas id="minimap" width="220" height="220"></canvas>
+    <button id="hud-help" type="button" aria-controls="controls-hint" aria-keyshortcuts="F1"
+            title="Ovládání a stav vozu (podrž F1)" aria-label="Ovládání a stav vozu">
+      <svg width="20" height="14" viewBox="0 0 20 14" stroke="currentColor" fill="none" stroke-width="1.5" aria-hidden="true">
+        <rect x="1" y="1" width="18" height="12" rx="2.5"/>
+        <path d="M4 4.5h12M4 7h12" stroke-dasharray="1.6 1.8"/>
+        <path d="M6 10h8"/>
+      </svg>F1
+    </button>
+    <div id="controls-hint">
+      <span class="on-foot">
+      <b>WASD</b> pohyb · <b>E</b> nastoupit/vystoupit · <b>Y</b> šatník · <b>G</b> přehled · <b>P</b> mobil ·
+      <b>B</b> auto · <b>I</b> taška · <b>L</b> jízdenky · <b>M</b> mapa · <b>C</b> změna pohledu · <b>H</b> klakson
+      </span>
+      <span class="at-wheel">
+        <b>WASD</b> řídit · <b>F</b> světla · podrž <b>F</b> při stání pro start nebo vypnutí motoru ·
+        podrž <b>U</b> u stojanu pro doplnění · <b>E</b> vystoupit · <b>M</b> mapa · <b>C</b> kamera · <b>H</b> klakson ·
+        <b>R</b> rádio · <b>,</b><b>.</b> stanice · <b>−</b><b>+</b> hlasitost
+      </span>
+      <span class="in-seat">
+        <b>E</b> vystoupit · <b>M</b> mapa · <b>C</b> kamera
+        <span class="seat-radio"> · <b>R</b> ztlumit nebo pustit rádio · <b>−</b><b>+</b> hlasitost</span>
+      </span>
+    </div>
+  </div>
+
+  <!-- Taking damage. A sibling of #hud rather than a child, because #hud is
+       switched off wholesale (.hidden) for the menu and the map, and the one
+       thing that must never be switched off with it is the reason you cannot
+       see. Full screen, click-through, driven from opacity alone. -->
+  <div id="redout"></div>
+
+  <div id="banner" class="hidden"></div>
+  <!-- Rewards and events (js/toasts.js). Outside #hud so a toast raised while
+       the map is open is still there when it closes. -->
+  <div id="toasts" aria-live="polite"></div>
+
+  <script type="module" src="js/preview.js"></script>
+</body>
+</html>

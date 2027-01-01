@@ -13,13 +13,11 @@ npm install
 npm run dev
 ```
 
-Na http://localhost:5180/ zvol **Kampaň** pro příběh nebo **Volná hra**
-pro hraní bez povinných misí. Po kliknutí na Volnou hru vyber v okně
-Pardubice, Prahu, Brno nebo Zlín. Ve výchozím nastavení je volná hra
-bez policie a plateb, zaparkovaná auta jsou odemčená. Zaškrtni
-**Realistická pravidla** pro běžné hlídky, zámky a ceny. Volba platí
-pro celé hraní včetně letů mezi regiony. V obou případech na tebe při
-startu a po oživení u nemocnice čeká odemčený modrý Volkswagen Golf IV.
+Na http://localhost:5180/ je prohlídka hry se snímky z WebGPU. **Hrát**
+otevře původní menu na [`/hra`](http://localhost:5180/hra). Odtud zvol
+**Hrát zdarma** nebo **Pokračovat** pro výběr postavy, případně **Multiplayer**.
+Při zkoušení samotné hry otevírej přímo `/hra`. Původní odkazy na
+závody, kampaň, multiplayer i regiony dál vedou rovnou do hry.
 
 Kampaň a multiplayer používají původní uloženou hru. Volná hra ukládá
 postup samostatně, například při potvrzení změny oblečení. Mapu otevře klávesa M.

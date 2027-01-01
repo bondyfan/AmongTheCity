@@ -99,7 +99,7 @@ try {
     if (u.startsWith(url+'account/')) return route.fulfill({json:{}});
     return u.startsWith(url) && ['GET','HEAD'].includes(route.request().method()) ? route.continue() : route.abort();
   });
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:90000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:90000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:70000});
   await wait(()=>document.getElementById('atc-api-info')?.textContent==='');
   assert.equal(await saved(),null);

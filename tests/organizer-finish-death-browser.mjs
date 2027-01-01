@@ -41,7 +41,7 @@ try {
       welcome:{v:1,phase:'station',revision:'fixture',kuba:{outcome:'delivered',paid:true},next:{}}}));
     localStorage.setItem('atc-settings',JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',volume:.3,v:2}));
   },STATION_HOST);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').click({timeout:60000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:80000});
   const profile=page.locator('.fp-profile[aria-label="Zkušební jezdec"]');

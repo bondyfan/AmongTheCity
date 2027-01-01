@@ -37,7 +37,7 @@ try {
     const { markReveal }=await import('/js/race/organizer-reveal.js');
     const { freeSlot }=await import('/js/free-slots.js');
     const { welcomeState }=await import('/js/savegame.js');
-    history.replaceState({},'','/');
+    history.replaceState({},'','/hra');
     const freeId='f'.repeat(32), freeOwner=freeSlot(freeId);
     localStorage.setItem(freeOwner,JSON.stringify({v:3,money:2891,savedAt:10,played:147,look:'1-m06-m06',
       freeCharacter:{name:'Zkušební jezdec',realistic:true},pos:{...station,h:0},

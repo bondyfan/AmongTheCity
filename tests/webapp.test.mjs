@@ -6,13 +6,13 @@ import { runInNewContext } from 'node:vm';
 const asset = path => readFile(new URL('../public/' + path, import.meta.url));
 
 test('home screen launcher opens the game in fullscreen or standalone, with phone and maskable icons', async () => {
-  const page = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const page = await readFile(new URL('../hra.html', import.meta.url), 'utf8');
   assert.match(page, /rel="manifest" href="\/manifest.webmanifest"/);
   assert.match(page, /apple-mobile-web-app-capable" content="yes"/);
   assert.match(page, /user-scalable=no, viewport-fit=cover/);
   assert.match(page, /src="\/viewport.js"/);
   const manifest = JSON.parse(await asset('manifest.webmanifest'));
-  assert.equal(manifest.start_url, '/');
+  assert.equal(manifest.start_url, '/hra');
   assert.equal(manifest.display, 'fullscreen');
   assert.ok(manifest.display_override.includes('standalone'));
   assert.ok(manifest.icons.some(i => i.purpose === 'maskable'));
@@ -63,6 +63,7 @@ test('network loss offers a retry for the game without intercepting streams, dat
     return response;
   };
   assert.match(await (await request('/?from=home')).text(), /Zkusit znovu/);
+  assert.match(await (await request('/hra?region=mahe')).text(), /Zkusit znovu/);
   assert.equal(request('/', 'cors'), undefined);
   assert.equal(request('/atc-release.json'), undefined);
   assert.equal(request('https://radio.example.test/'), undefined);

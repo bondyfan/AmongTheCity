@@ -5,7 +5,7 @@ import { rnd } from './typologycells.js';
 
 export const ROAD_FINISH = {
   new: 1, used: 2, patched: 3, worn: 4, trench: 5,
-  granite: 6, oldGranite: 7, paving: 8,
+  granite: 6, oldGranite: 7, paving: 8, charles: 9,
 };
 const express = /^(motorway|trunk)(_link)?$/;
 const arterial = /^(primary|secondary|tertiary)(_link)?$/;
@@ -39,7 +39,11 @@ function asphaltAge(f, x, z, historic) {
 const inside = p => inPrague(p[0], p[1]);
 
 export function pragueStreet(f, surface, layers, region) {
-  if (region !== 'cz' || f._runway || f.br || f.rb || !f.p?.length) return null;
+  if (region !== 'cz' || f._runway || f.rb || !f.p?.length) return null;
+  // Only the three surveyed bridge ways carry the stone drainage courses.
+  // The short street past the tower has the same name but no parapets.
+  if (f.br) return f.n === 'Karlův most' && surface === layers.cobble && inside(f.p[0])
+    ? { finish: ROAD_FINISH.charles, phase: 0 } : null;
   if (!f.d && f.t !== 'pedestrian') return null;
   // An inbound way can be owned by the neighbouring town. Only the
   // chords fully inside the city get the extra coordinates below.

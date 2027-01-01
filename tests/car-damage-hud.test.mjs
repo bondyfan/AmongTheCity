@@ -13,7 +13,7 @@ const { crushImpact } = await import('../js/crumple.js');
 const { damageCar, traceCar } = await import('../js/shot-car.js');
 const { straighten } = await import('../js/garage.js');
 const { strikeVehicle } = await import('../js/wildlife/road.js');
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../hra.html', import.meta.url), 'utf8');
 const svg = html.split('id="car-damage"')[1].split('</svg>')[0];
 
 function fixture(t) {

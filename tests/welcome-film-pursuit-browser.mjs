@@ -76,7 +76,7 @@ try {
       destroy.call(this);
     };
   },PRESET);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   assert.ok(await page.evaluate(async()=>!!await navigator.gpu?.requestAdapter({powerPreference:'high-performance'})),
     'No WebGPU adapter available, stop before entering the game');
   await page.locator('.atc-welcome:enabled').click({timeout:90000});

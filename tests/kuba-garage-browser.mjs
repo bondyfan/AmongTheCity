@@ -56,7 +56,7 @@ try {
       welcome:{v:1,revision:'seven',phase:'life',kuba:{outcome:'delivered',paid:true},
         next:{won:true,completed:true,transfer:'done',story:{through:6}}}}));
   },{...city.garage,z:city.door.z-1.6});
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:110000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:110000});
   await page.locator('.atc-welcome:enabled').click({timeout:110000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:65000});
   const profile = page.getByRole('button',{name:'Test garáže',exact:true});

@@ -57,7 +57,7 @@ try {
     localStorage.setItem('atc-settings',JSON.stringify({preset:'low',graphicsApi:'webgpu',mouseLook:false,
       season:'summer',weather:'clear',volume:.5,v:2}));
   },FINISH);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.keyboard.press('Shift');
   await page.waitForFunction(()=>window.__atc?.game.mode==='play' && __atc.graphicsApi==='webgpu' &&
     !document.getElementById('enter-overlay'),null,{timeout:180000});

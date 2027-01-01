@@ -129,7 +129,7 @@ ${streetFinish}
 ${patchesGPU}
 struct Street { base:vec3f, normal:vec3f, rough:f32, water:f32, gutter:f32 }
 fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f, ortho:bool, across:f32,
-          item:Item, fw:vec2f, photoTurf:f32, crest:vec2f) -> Street {
+          item:Item, fw:vec2f, photoTurf:f32, crest:vec2f, deck:Ground) -> Street {
   let d=length(p);
   let horizontal=abs(n.y)>.55;
   let world=p+frame.eye.xyz;
@@ -139,7 +139,9 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
   // A separate meadow normal map made every change of slope a straight seam.
   let woodland=!ortho && layer==2 && horizontal && frame.wood.z!=0.;
   let turfBed=woodland || (!ortho && layer<2 && horizontal);
-  let textureLayer=select(layer,0,turfBed);
+  // Use only fine mineral grain under Charles Bridge's own courses.
+  // The generic cobble maps contain a second set of joints.
+  let textureLayer=select(select(layer,0,turfBed),6,deck.rough>0.);
   let scale=frame.scales[textureLayer/4][textureLayer%4];
   let pattern=textureSampleGrad(paving,groundSampler,st/scale,textureLayer,dx/scale,dy/scale).rgb;
   let relief=textureSampleGrad(normals,groundSampler,st/scale,textureLayer,dx/scale,dy/scale);
@@ -169,6 +171,11 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
     base=mix(tint,base*(.85+.28*noise(w*.82)),detail*.84*contrast);
     bump*=contrast;
     rough=mix(.85,rough,contrast);
+  } else if (deck.rough>0.) {
+    let blend=1.-smoothstep(42.,82.,d);
+    base=mix(tint,deck.base*(1.+detail*(pattern.g-.4)),blend);
+    bump=(deck.normal.xz+.48*bump)*blend;
+    rough=mix(.82,deck.rough,blend);
   } else if ((layer==9 || zone>.001) && frame.shift.w>.001 && d<74.) {
     let a=graniteUV(dx);
     let b=graniteUV(dy);

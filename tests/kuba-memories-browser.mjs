@@ -122,7 +122,7 @@ try {
     await reload(()=>button('Začít').click());
     await ready(part);
   }
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   await page.locator('.atc-welcome:enabled').click({timeout:80000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:80000});
   await button('Pokračovat, kde jsem skončil').click();

@@ -33,7 +33,7 @@ try {
 // DEALER_MODES=1 runs the story and relaxed-world controls in isolation.
 async function otherModes() {
   await p.addInitScript(()=>localStorage.setItem('atc-look','1-m06-m06'));
-  await p.goto(server.resolvedUrls.local[0],{waitUntil:'domcontentloaded'});
+  await p.goto(server.resolvedUrls.local[0] + 'hra',{waitUntil:'domcontentloaded'});
   await p.locator('.atc-mode.primary').click();
   await p.waitForFunction(()=>window.__atc?.game?.mode==='play' && !!__atc.journey,null,{timeout:150000});
   await p.keyboard.press('p');
@@ -42,7 +42,7 @@ async function otherModes() {
   assert.ok(await p.evaluate(()=>__atc.journey && !__atc.phone.isOpen && !__atc.dealer.place));
   console.log('Story phone retained. P and L did not interrupt prologue.');
 
-  await p.goto(server.resolvedUrls.local[0],{waitUntil:'domcontentloaded'});
+  await p.goto(server.resolvedUrls.local[0] + 'hra',{waitUntil:'domcontentloaded'});
   await p.locator('.atc-mode.free').click();
   await p.getByRole('button',{name:'Praha',exact:true}).click();
   await p.waitForFunction(()=>window.__atc?.game?.mode==='play' && !!__atc.dealer,null,{timeout:150000});

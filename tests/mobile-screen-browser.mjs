@@ -282,6 +282,14 @@ try {
     }
   },CASE);
   await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.locator('#uvod button').first().waitFor();
+  assert.equal(await page.locator('#atc-rotate, #atc-menu').count(),0);
+  if (mobile) {
+    await page.locator('#uvod button').nth(1).tap();
+    await page.locator('#uvod img.shot[src$="miru.webp"]').waitFor();
+    await page.locator('header .play').tap();
+  } else await page.locator('header .play').click();
+  await page.waitForURL(url+'hra');
   if (mobile) {
     await page.locator('#atc-rotate[open]').waitFor();
     await page.keyboard.press('Escape');

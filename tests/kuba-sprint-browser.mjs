@@ -72,7 +72,7 @@ try {
       freeCharacter:{name:'Zkušební řidič',realistic:true},pos:{...pos,h:1.55},look:'1-m01-m01',
       welcome:{v:1,phase:'station',elapsed:220,kuba:{paid:true,outcome:'delivered'},next:{transfer:'train'}}}));
   },STATION_DROPOFF);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').click({timeout:80000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:150000});
   await page.getByRole('button',{name:'Pokračovat, kde jsem skončil',exact:true}).click();

@@ -47,7 +47,7 @@ test('pricing from menu and from a WebGPU character panel', { skip: ATC_PRICING_
       }
       return address.startsWith(url) && req.method() === 'GET' ? route.continue() : route.abort();
     });
-    await page.goto(url, {waitUntil:'domcontentloaded', timeout:65000});
+    await page.goto(url + 'hra', {waitUntil:'domcontentloaded', timeout:65000});
     const play = page.locator('.atc-welcome:enabled');
     const entry = page.locator('.atc-premium-entry');
     const dialog = page.locator('dialog.atc-premium');

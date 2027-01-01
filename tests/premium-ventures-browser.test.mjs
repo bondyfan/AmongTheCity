@@ -56,7 +56,7 @@ test('WebGPU city, Labe pier, actual phone, slow pickup and safe unloading after
       return ctx instanceof GPUCanvasContext && device instanceof GPUDevice && !device.adapterInfo.isFallbackAdapter;
     };
   });
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   try {
     await page.waitForFunction(()=>window.__atc?.game.mode==='play' && gpuOK(),null,{timeout:160000});
     console.log('Active graphics',await page.evaluate(()=>__atc.graphicsApi));

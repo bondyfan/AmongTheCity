@@ -146,7 +146,7 @@ function installCanvas(w,context){
 }
 
 export function installHost(context,width,height){
-  const {window:w}=new JSDOM(readFileSync(new URL('index.html',root),'utf8'),{url:origin,pretendToBeVisual:true});
+  const {window:w}=new JSDOM(readFileSync(new URL('hra.html',root),'utf8'),{url:origin,pretendToBeVisual:true});
   const errors=[];
   w.addEventListener('error',event=>errors.push(event.error??event.message));
   // Some game features use a Node abort signal for both an asset request

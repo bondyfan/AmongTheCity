@@ -42,7 +42,7 @@ try {
       return ctx instanceof GPUCanvasContext && device instanceof GPUDevice && device;
     };
   });
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__atc?.game.mode==='play' && !!activeGPU(),null,{timeout:160000});
   report.gpu=await page.evaluate(()=>{
     const {vendor,architecture,description}=activeGPU().adapterInfo;

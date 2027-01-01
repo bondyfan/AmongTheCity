@@ -97,7 +97,7 @@ try {
   },preset);
   await Promise.race([
     new Promise((_,reject)=>page.once('pageerror',reject)),
-    page.goto(url,{waitUntil:'domcontentloaded'}).then(()=>
+    page.goto(url + 'hra',{waitUntil:'domcontentloaded'}).then(()=>
       page.locator('.atc-welcome:enabled').click({timeout:135000})),
   ]);
   console.log('Free game');

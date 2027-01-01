@@ -27,7 +27,7 @@ async function shot(name, zoom=false) {
 }
 
 async function start(url) {
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   await page.locator('.atc-welcome:enabled').click({timeout:135000});
   await page.getByRole('button',{name:/^Pokračovat, kde jsem skončil/}).click({timeout:45000});
   console.log('Continuing local guest save');

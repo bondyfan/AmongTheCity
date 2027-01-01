@@ -134,7 +134,7 @@ try {
     };
     window.gpuFrames=0;
   });
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:120000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:120000});
   await page.locator('.atc-multi').click({timeout:110000});
   await page.locator('.mp-world.relaxed').click();
   await page.evaluate(async()=>{

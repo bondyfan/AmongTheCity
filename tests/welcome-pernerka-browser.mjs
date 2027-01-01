@@ -65,7 +65,7 @@ try {
     for (const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,
       JSON.stringify({preset:'high',graphicsApi:'webgpu',v:2,season:'summer',weather:'clear',volume:0,mouseLook:false}));
   });
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   const start = page.locator('.atc-welcome:enabled');
   await start.waitFor({timeout:90000});
   // Match the morning light of the reference film without changing the

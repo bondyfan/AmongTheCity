@@ -75,7 +75,7 @@ try {
    return node;
   };
  });
- await page.goto(url,{waitUntil:'domcontentloaded'});
+ await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
  await page.locator('.atc-mode.free').click();
  if(city)await page.locator('.atc-cities input').check();
  await page.getByRole('button',{name:'Pardubice',exact:true}).click();

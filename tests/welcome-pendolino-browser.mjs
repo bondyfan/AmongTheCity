@@ -82,7 +82,7 @@ try {
       window.frame = {t,canvas,eye:camera.position.toArray(),rot:camera.quaternion.toArray(),fov:camera.fov};
     };
   },times[0]);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:60000});
   await page.locator('.atc-welcome').click();
   const frames = [];

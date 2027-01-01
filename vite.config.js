@@ -15,7 +15,14 @@ export default defineConfig({
   server: { port: 5180 },
   // The bundle goes to dist/bundle/, NOT dist/assets/ — public/assets/sounds
   // is copied to dist/assets/ verbatim and the two must not share a folder.
-  build: { assetsDir: 'bundle', copyPublicDir: false },
+  build: {
+    assetsDir: 'bundle',
+    copyPublicDir: false,
+    rollupOptions: { input: {
+      landing: resolve(__dirname, 'index.html'),
+      game: resolve(__dirname, 'hra.html'),
+    } },
+  },
   plugins: [premiumBillingDev, accountRoutes, challengeRoutes, privateRoomsDev, {
     name: 'atc-release',
     apply: 'build',
@@ -39,7 +46,7 @@ export default defineConfig({
   // for code-splitting builds". Emit them as ES modules, as they are loaded.
   worker: { format: 'es' },
   // bare "three" resolves to the vendored module (same trick as AmongTheWoods) —
-  // the importmap in index.html covers the no-bundler case, this covers vite
+  // the importmap in hra.html covers the no-bundler case, this covers vite
   resolve: {
     alias: {
       three: resolve(__dirname, 'libs/three.module.js'),

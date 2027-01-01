@@ -50,7 +50,7 @@ try {
         !!canvas.getContext('webgpu')?.getConfiguration()?.device;
     };
   });
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   await page.locator('.atc-welcome:enabled').click();
   await wait(()=>gpu() && __atc.game.mode==='play' && !document.getElementById('enter-overlay'),null,240000);
   console.log('Active WebGPU device');

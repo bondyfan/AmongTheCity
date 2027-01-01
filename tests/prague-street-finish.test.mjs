@@ -86,6 +86,28 @@ function packedRoad(road) {
   return restored.children.find(m=>m.userData.streetEnd != null).geometry.attributes;
 }
 
+test('only the Charles Bridge deck carries the inset granite courses across the worker codec', () => {
+  const ways = streets('-21_-2').filter(r => r.br && r.n === 'Karlův most');
+  assert.equal(ways.length, 3);
+  for (const way of ways) {
+    assert.equal(classify(way).finish, F.charles);
+    assert.notEqual(classify({...way, br:0})?.finish, F.charles);
+    assert.equal(classify({...way, n:'Jiný most'}), null);
+    assert.equal(classify(way, 'mahe'), null);
+    const {surf,uv1} = packedRoad(way);
+    let slabs = 0;
+    for (let i=0; i<surf.count; i++) {
+      if (Math.floor((uv1.getY(i) % .5)*32) !== F.charles) continue;
+      assert.equal(surf.getX(i), SURF.cobble);
+      assert.ok(uv1.getX(i+1)>uv1.getX(i));
+      assert.ok(uv1.getY(i)<.5 && uv1.getY(i+2)>.5);
+      slabs++;
+      i+=5;
+    }
+    assert.ok(slabs > 0);
+  }
+});
+
 test('actual road mesh keeps paint, lane wear and continuous metre coordinates through the worker codec', () => {
   const road = way(-95508,-6225,'secondary');
   const {surf,uv,uv1} = packedRoad(road);

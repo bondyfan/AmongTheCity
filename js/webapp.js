@@ -107,7 +107,7 @@ function fullscreenHelp(button) {
   panel.body.append(el('p', '', hint));
   if (window !== window.top && !fullscreenElement()) {
     const link = el('a', 'atc-btn', 'Otevřít hru v nové kartě');
-    link.href = '/';
+    link.href = '/hra';
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     panel.body.append(link);

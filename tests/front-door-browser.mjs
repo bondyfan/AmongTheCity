@@ -45,7 +45,7 @@ try {
     localStorage.setItem('atc-save-free',JSON.stringify({v:3,money:2500,played:130,savedAt:10,
       freeCharacter:{name:'Průchod',realistic:true},pos:{x:92774,z:62109,h:1.67}}));
   },[preset,touch]);
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   const gpu=await page.evaluate(async()=>{
     const a=await navigator.gpu?.requestAdapter({powerPreference:'high-performance'});
     return a ? {vendor:a.info.vendor,arch:a.info.architecture,fallback:a.info.isFallbackAdapter} : null;

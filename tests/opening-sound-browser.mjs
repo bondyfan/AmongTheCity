@@ -41,7 +41,7 @@ try {
       return start.apply(this,arguments);
     };
   });
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').click({timeout:90000});
   await page.waitForSelector('.fp-go:enabled',{timeout:120000});
   await page.waitForFunction(()=>document.querySelector('.fp-stage canvas[data-api=webgpu]')?.getContext('webgpu')?.getConfiguration()?.device instanceof GPUDevice,null,{timeout:65000});

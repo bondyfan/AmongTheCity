@@ -66,7 +66,7 @@ try {
     return route.continue();
   });
   await page.addInitScript(()=>localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',v:2,volume:0,chatVoice:false})));
-  await page.goto(base+(modal?'dev/creator.html?modal=1':''),{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(base+(modal?'dev/creator.html?modal=1':'hra'),{waitUntil:'domcontentloaded',timeout:85000});
   if(release)assert.equal(await page.locator('meta[name=atc-release]').getAttribute('content'),release);
   if(!modal)await page.locator('.atc-welcome:enabled').click({timeout:115000});
   await page.locator(stage+'[data-api=webgpu]').waitFor({timeout:90000});

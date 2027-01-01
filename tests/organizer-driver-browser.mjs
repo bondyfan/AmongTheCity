@@ -50,7 +50,7 @@ try {
     localStorage.setItem('atc-settings',JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',
       season:'summer',weather:'clear',volume:.3,v:2}));
   },host);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await button('Hrát zdarma').click({timeout:80000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:90000});
   await button('Pokračovat, kde jsem skončil').click();

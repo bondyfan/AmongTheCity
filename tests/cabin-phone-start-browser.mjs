@@ -71,7 +71,7 @@ try {
     localStorage.setItem('atc-save-free',JSON.stringify({v:3,money:2500,played:130,savedAt:10,
       freeCharacter:{name:'Marek',realistic:true},look:'1-m06-m06',pos:{x:92774,z:62109,h:-1.9}}));
   });
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   if (release) assert.equal(await page.locator('meta[name=atc-release]').getAttribute('content'),release);
   await page.locator('.atc-welcome:enabled').click({timeout:135000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:160000});

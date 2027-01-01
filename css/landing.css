@@ -1,0 +1,313 @@
+@font-face {
+  font-family: Montserrat;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/assets/landing/montserrat-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-024F, U+1E00-1EFF;
+}
+@font-face {
+  font-family: Montserrat;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/assets/landing/montserrat-latin-wght-normal.woff2') format('woff2');
+}
+:root {
+  color-scheme: dark;
+  --accent: #ff9146;
+  --side: max(5.5vw, env(safe-area-inset-left), env(safe-area-inset-right));
+  --pad: max(4.5svh, env(safe-area-inset-bottom), 24px);
+  --nav: clamp(74px, 11svh, 118px);
+  background: #101117;
+  color: #fffbf6;
+  font: 550 16px/1.5 Montserrat, system-ui, sans-serif;
+  scroll-snap-type: y proximity;
+}
+* { box-sizing: border-box }
+body, h1, h2, p { margin: 0 }
+a { color: inherit; text-decoration: none }
+button { color: inherit; font: inherit; cursor: pointer; padding: 0; border: 0; background: none }
+a, button { -webkit-tap-highlight-color: transparent; touch-action: manipulation }
+:focus-visible { outline: 3px solid white; outline-offset: 6px }
+svg { display: block; width: 1em; height: 1em; flex: none }
+.symbols { position: absolute; width: 0; height: 0 }
+header, .rail, footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+header {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 3;
+  height: calc(var(--nav) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) var(--side) 0;
+  background: linear-gradient(180deg, #080a10ad, transparent);
+  transition: background-color .25s;
+}
+header.compact { background: linear-gradient(180deg, #090b11cf, #090b1159 62%, transparent) }
+.brand svg { width: clamp(87px, 7.8vw, 140px); height: auto }
+nav { display: flex; gap: clamp(22px, 3.4vw, 72px) }
+nav a {
+  font-size: clamp(13px, 1.05vw, 18px);
+  font-weight: 700;
+  letter-spacing: -.015em;
+  padding: 13px 0;
+  position: relative;
+  text-shadow: 0 1px 5px #090b1166;
+}
+nav a::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 5px;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transition: transform .18s;
+}
+nav a[aria-current]::after, nav a:hover::after { transform: scaleX(1) }
+.play {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: .55em;
+  min-height: 44px;
+  padding: .8em 2.2em;
+  font-size: clamp(15px, 1.15vw, 22px);
+  font-weight: 850;
+  color: #141419;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  isolation: isolate;
+}
+.play::before {
+  content: '';
+  z-index: -1;
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform: skew(-10deg);
+  border-radius: 4px;
+  transition: transform .2s, background-color .2s;
+}
+.play:hover::before { transform: skew(-10deg) scale(1.05); background: #ffab6c }
+.scene {
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  min-height: 100dvh;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: calc(var(--nav) + env(safe-area-inset-top)) var(--side) var(--pad);
+  overflow: clip;
+  background: #1b1d23;
+  touch-action: pan-y pinch-zoom;
+}
+.scene > picture { display: contents }
+.shot, .scene::before {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.shot { z-index: -2; object-fit: cover; object-position: var(--focus, 50%) 42% }
+.scene::before {
+  content: '';
+  z-index: -1;
+  background: linear-gradient(90deg, #080a10d9, #080a10a6 28%, transparent 68%),
+    linear-gradient(0deg, #090a10e6, transparent 40%, transparent 73%, #090a1040);
+}
+.hero { --focus: 78% }
+.hero .shot { object-position: var(--focus) 25% }
+.hero::before {
+  background: linear-gradient(90deg, #0b0c14b8, #100e1654 40%, transparent 68%),
+    linear-gradient(0deg, #090a10f5, #0a0a124a 28%, transparent 58%, transparent 80%, #14101c33);
+}
+.copy { margin-block: auto; padding: 5svh 0 }
+.kicker, .explore, footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 1em;
+  font-size: clamp(11px, .87vw, 16px);
+  font-weight: 750;
+  letter-spacing: .15em;
+  text-transform: uppercase;
+}
+.kicker { margin-bottom: clamp(21px, 3.3svh, 42px) }
+.kicker i { height: 2px; width: 3em; background: var(--accent) }
+.kicker svg { height: 1.18em; width: auto; border-radius: 2px }
+h1, h2 {
+  width: fit-content;
+  transform-origin: left bottom;
+  transform: skew(-9deg);
+  text-transform: uppercase;
+  font-weight: 900;
+  letter-spacing: -.025em;
+  line-height: .94;
+  font-size: clamp(52px, min(6.7vw, 11.6svh), 165px);
+}
+h1 { font-size: min(9vw, 16svh); line-height: .85; letter-spacing: -.028em }
+h1 span, h2 span { display: block; color: var(--accent) }
+h1 span { word-spacing: -.035em }
+@media (aspect-ratio > 1/1) {
+  #akce h2, #zivot h2 { font-size: min(5.85vw, 11svh, 150px) }
+}
+p {
+  margin-top: clamp(22px, 3.5svh, 52px);
+  max-width: 24em;
+  font-size: clamp(17px, 1.4vw, 26px);
+  line-height: 1.55;
+  text-wrap: pretty;
+  text-shadow: 0 2px 6px #0006;
+}
+.rail, footer { width: 100%; position: relative }
+.shots {
+  display: flex;
+  gap: clamp(10px, 1.1vw, 24px);
+  position: relative;
+  --thumb: clamp(97px, 9.5vw, 172px);
+  font-size: clamp(12px, .95vw, 18px);
+}
+.shots:empty { display: none }
+.shots button {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: var(--thumb);
+  align-items: flex-start;
+  font-weight: 700;
+  transition: color .2s;
+}
+.shots img {
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  border-radius: 5px;
+  opacity: .63;
+  outline: 1px solid #fff5;
+  outline-offset: -1px;
+  transition: opacity .2s, transform .2s;
+}
+.shots [aria-pressed=true] img {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.shots [aria-pressed=true], footer a:hover { color: var(--accent) }
+.shots output { position: absolute; bottom: calc(100% + 15px); text-shadow: 0 1px 4px #000 }
+.hero .shots { --thumb: clamp(78px, 7.2vw, 150px) }
+.explore {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  flex-direction: column;
+  gap: 4px;
+  letter-spacing: .18em;
+  font-size: clamp(10px, .74vw, 15px);
+  padding: 5px 14px;
+}
+.explore svg { width: 25px; height: 25px; color: var(--accent) }
+.place { display: flex; align-items: center; gap: 14px }
+.place svg { width: 1.55em; height: 1.55em; color: var(--accent) }
+.place strong { display: block; font-size: clamp(18px, 1.5vw, 32px); line-height: 1.3; letter-spacing: -.03em }
+.place span { font-size: clamp(12px, .95vw, 18px); color: #ede8e4 }
+#parta { --focus: 68% }
+#parta .explore { bottom: var(--pad) }
+@media (aspect-ratio > 1/1) {
+  #parta::before {
+    background: linear-gradient(90deg, #080a10de, #080a10a6 26%, transparent 52%),
+      linear-gradient(0deg, #090a10e6, transparent 39%, transparent 76%, #090a1040);
+  }
+  #parta p { max-width: min(24em, 32vw) }
+}
+/* Keep the fourth player's tag inside the frame on landscape tablets. */
+@media (1/1 < aspect-ratio < 1.55/1) {
+  #parta .shot { height: 64vw; mask-image: linear-gradient(black 74%, transparent) }
+}
+.finale { align-items: center; text-align: center }
+.finale::before { background: linear-gradient(#06080f24, #06080f80 52%, #06080fc2) }
+.finale h2 { transform-origin: center }
+.finale .play { margin-top: 6svh; font-size: clamp(19px, 1.6vw, 32px) }
+.finale p { font-size: clamp(13px, 1vw, 19px); margin: 20px auto 0 }
+footer a { font-size: clamp(10px, .75vw, 14px); letter-spacing: .09em }
+footer svg { transform: rotate(180deg); width: 1.6em; height: 1.6em }
+@media (hover: hover) {
+  .shots button:hover img { opacity: 1; transform: translateY(-4px) }
+  .explore:hover { color: var(--accent) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth }
+  .explore svg { animation: nudge 2s ease-in-out infinite }
+  @keyframes nudge { 50% { transform: translateY(4px) } }
+  @supports (animation-timeline: view()) {
+    .scene:not(.hero) .copy { animation: lift linear both; animation-timeline: view(); animation-range: entry 0% entry 75% }
+    @keyframes lift { from { opacity: 0; translate: 0 32px } }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important }
+  html { scroll-snap-type: none }
+}
+@media (max-width: 900px) {
+  nav { gap: 18px }
+  nav a { font-size: 12px }
+  .play { padding: .68em 1.65em }
+  .shots { --thumb: 14vw }
+  .hero .shots { --thumb: 7.5vw }
+}
+@media (max-width: 780px) {
+  nav { display: none }
+}
+@media (max-aspect-ratio: 1/1) {
+  :root { --side: 7vw; --nav: 86px; --pad: max(4svh, 28px, env(safe-area-inset-bottom)) }
+  .scene { justify-content: flex-end }
+  .scene::before, .hero::before {
+    background: linear-gradient(0deg, #080a10fa, #080a10c7 30%, #080a1080 49%, transparent 73%, #100e1926);
+  }
+  .scene:not(.finale) .shot { height: 78%; mask-image: linear-gradient(black 80%, transparent) }
+  .scene picture .shot { object-position: 50% 28% }
+  .hero picture .shot { object-position: 50% 12% }
+  .copy { margin: 0; padding: 4svh 0 6svh }
+  .kicker { font-size: clamp(9px, 2.3vw, 13px); margin-bottom: 20px }
+  h1 { font-size: 17vw }
+  h2 { font-size: 9.9vw }
+  .finale h2 { font-size: 8.5vw }
+  p { font-size: clamp(15px, 3.7vw, 21px); margin-top: 22px }
+  .rail { flex-wrap: wrap; row-gap: 22px }
+  .rail .place { order: 2; gap: 8px }
+  .place strong { font-size: 16px }
+  .place span { font-size: 12px }
+  .place svg { width: 20px; height: 20px }
+  .hero .explore { position: static; transform: none; order: 3; margin-left: auto; padding: 0; font-size: 9px }
+  .shots, .hero .shots { width: 100%; gap: 3vw; font-size: clamp(10px, 2.3vw, 14px) }
+  .shots button { flex: 1; align-items: center; min-width: 0 }
+  .shots img { aspect-ratio: 1.32 }
+  .hero .shots img { aspect-ratio: 1.68 }
+  #parta .copy { padding-bottom: 18svh }
+  .finale { justify-content: center }
+  .finale .copy { margin-block: auto }
+  footer a { font-size: 9px }
+}
+@media (max-height: 550px) and (orientation: landscape) {
+  :root { --nav: 56px; --pad: max(16px, env(safe-area-inset-bottom)) }
+  .brand svg { width: 75px }
+  .play { font-size: 13px; min-height: 35px }
+  .copy { padding: 12px 0 20px }
+  h1 { font-size: 14svh }
+  h2 { font-size: 10svh }
+  p { margin-top: 12px; font-size: 14px; max-width: 29em }
+  .kicker { margin-bottom: 11px; font-size: 9px }
+  .shots, .hero .shots { --thumb: 17svh; gap: 10px; font-size: 10px }
+  .shots button { gap: 5px }
+  .hero .shots { --thumb: min(7.5vw, 17svh) }
+  .place { gap: 6px }
+  .place span { font-size: 11px }
+  .place strong { font-size: 15px }
+  .explore { font-size: 9px; gap: 0 }
+}

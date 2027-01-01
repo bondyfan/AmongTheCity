@@ -195,7 +195,7 @@ try {
     localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',mouseLook:false,preset:'medium',
       season:'summer',weather:'clear',volume:0,chatVoice:false,v:2}));
   });
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').click({timeout:80000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:80000});
   await page.locator('.fp-go:enabled').first().click();

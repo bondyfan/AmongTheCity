@@ -34,7 +34,7 @@ try {
       season:'summer',weather:'clear',volume:0,v:2}));
     localStorage.setItem('atc-look','1-m06-m06');
   });
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').click({timeout:60000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:65000});
   await page.getByRole('button',{name:'Začít v Pardubicích',exact:true}).click();

@@ -217,7 +217,7 @@ try {
       if (scenario==='profile' || scenario==='selection') localStorage.setItem('synthetic-local:atc-save-free-welcome',JSON.stringify(welcome));
     }
   },{scenario,old,welcome});
-  await page.goto(base,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(base + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:90000});
   assert.equal(await button('Volná hra').count(),0);
   assert.equal(await button('Hrát zdarma').count(),1);

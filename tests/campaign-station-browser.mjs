@@ -83,7 +83,7 @@ try {
       freeCharacter:{name:'Zkušební řidič',realistic:true},pos:{...pos,h:1.55},look:'1-m01-m01',
       welcome:{v:1,phase:'station',elapsed:220,kuba:{paid:true,outcome:'delivered'},next:{transfer:'train'}}}));
   },start);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   if (release) assert.equal(await page.locator('meta[name=atc-release]').getAttribute('content'),release);
   await page.locator('.atc-welcome:enabled').click({timeout:80000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:100000});

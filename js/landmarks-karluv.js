@@ -109,6 +109,7 @@ function parapet(kit, ctx, a, b) {
   const D = st.map((s) => { const p = at(s, 0, 0); return deckAt(ctx, p[0], p[2], 191); });
   for (const e of [-1, 1]) {
     for (let i = 0; i + 1 < st.length; i++) {
+      const first = kit.s.uv1.length;
       const s0 = st[i], s1 = st[i + 1], d0 = D[i], d1 = D[i + 1];
       const [, , , , nx0, nz0] = axisAt((s0 + s1) / 2);
       const fx = nx0 * e, fz = nz0 * e;
@@ -125,6 +126,9 @@ function parapet(kit, ctx, a, b) {
       strip(W,PH-.19,W+.057,PH+.04,1,0);
       strip(W-PT,PH-.19,W-PT-.057,PH+.08,-1,0);
       strip(W+.057,PH+.04,W-PT-.057,PH+.08,0,1);
+      // The spare landmark channel tags the exposed sandstone. Keep the
+      // independent floodlight value and the waterline material intact.
+      for (let k=first+1; k<kit.s.uv1.length; k+=2) kit.s.uv1[k]=.6875;
       // the cornice: a course standing out 18 cm under the parapet
       kit.set(STONE_DK, K.stone);
       strip(W+.18,-.6,W+.18,-.25,1,0);
@@ -208,10 +212,18 @@ function lantern(kit, ctx, s) {
   for (const e of [-1, 1]) {
     const c = at(s, e * (W - PT / 2), 0), y = deck + PH + 0.08;
     kit.set(IRON, K.metal);
-    kit.lathe(c[0], c[2], [[0.16, y], [0.09, y + 0.44], [0.064, y + 2.53], [0.19, y + 2.7]], 4, .785);
+    kit.lathe(c[0], c[2], [[.19,y],[.145,y+.37],[.073,y+.48],[.055,y+2.55],[.213,y+2.7]], 4, .785);
+    // Four tapered panes, with the iron glazing bars in the pane shader.
+    // The local coordinates remain stable on both sides of each bend.
     kit.set(0xf3dcaa, K.metal);
-    kit.gl = 1;
-    kit.lathe(c[0], c[2], [[0.19, y + 2.7], [0.29, y + 3.3]], 4, .785);
+    kit.gl = .8125;
+    for (const [x,z] of [[1,0],[0,1],[-1,0],[0,-1]]) {
+      const point = (r,d,h) => [c[0]+x*r-z*d,y+h,c[2]+z*r+x*d];
+      const a=point(.142,-.142,2.7), b=point(.142,.142,2.7);
+      const q=point(.207,.207,3.3), t=point(.207,-.207,3.3);
+      kit.tri(a,b,q,x,0,z,[0,0],[1,0],[1,1]);
+      kit.tri(a,q,t,x,0,z,[0,0],[1,1],[0,1]);
+    }
     kit.set(IRON, K.metal);
     kit.lathe(c[0], c[2], [[0.34, y + 3.3], [0.078, y + 3.55], [0, y + 3.75]], 4, .785);
   }

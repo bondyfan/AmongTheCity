@@ -143,7 +143,7 @@ try {
       return device;
     };
   });
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   await page.locator('.atc-welcome:enabled').click({timeout:135000});
   await page.evaluate(async()=>{
     const clock=await import('/js/worldclock.js');

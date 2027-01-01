@@ -13,6 +13,7 @@ import { passageShader } from './passage.js';
 import { wetlandWGSL } from '../water/wetland-light.js';
 import { marshLight } from '../water/marsh-light.js';
 import { bankLight } from '../water/bank-light.js';
+import { bridgeVertex, bridgeMaterials, bridgeGlass } from './charles-bridge.js';
 import { giShader } from './gi-shader.js';
 import { interior } from './interior.js';
 import { IMP_COLS, IMP_ROWS, IMP_AO_MAX, IMP_WOOD1, IMP_LEAF0 } from '../treeshader.js';
@@ -164,6 +165,7 @@ struct Item {
 @group(2) @binding(2) var emission: texture_2d<f32>;
 ${ground}
 ${facade}
+${bridgeMaterials}
 ${pernerMaterials}
 ${interior}
 ${vegetation}
@@ -488,6 +490,7 @@ fn branch(uv:vec2f) -> f32 {
   }
   if (item.surface.w == 3.) {
     out.params.w=step(.28125,v.uv.x);
+    ${bridgeVertex}
     // Keep site selection fixed as the weather changes. Only the pigment
     // varies, leaving the ordinary street lighting and snow pass intact.
     if (v.position.w==7. && v.uv.y>=4./65535. && v.uv.y<=7./65535.) {
@@ -899,6 +902,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
       base=mix(base*(.82+.30*paneCell.y),trim,bar);
       paneWeight=1.-bar;
       rough=mix(.95,.58,bar);
+    ${bridgeGlass}
     } else if (style==13. && v.params.z>.12 && pernerYard(site)) {
       let slab=pernerStone(v.position,n,base,v.params.z,dx,dy);
       base=slab.base; n=slab.normal; rough=slab.rough;
@@ -958,7 +962,11 @@ fn shade(v:Varying, front:bool) -> vec4f {
     // Ultra street pairs contain linear surface data, not a UV decal.
     if (item.more.z<0. || item.glow.w== -3.) { base=v.tint.rgb; alpha=v.tint.a; }
     ${pernerStreet}
-    let s = street(layer,v.position,dx,dy,base,n,streetUV,false,v.params.w,item,pixel,0.,vec2f(0.));
+    var deck=Ground();
+    if (layer==9 && v.params.y>=1023. && distance<82.) {
+      deck=bridgeDeck(v.params.yz-vec2f(1024.,0.),auxX,auxY,dx,dy);
+    }
+    let s = street(layer,v.position,dx,dy,base,n,streetUV,false,v.params.w,item,pixel,0.,vec2f(0.),deck);
     if (pernerLane) { n=normalize(mix(n,s.normal,.13)); }
     else { n=s.normal; }
     base = s.base; rough = s.rough;
@@ -981,7 +989,6 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let crop=mix(vec3f(.104,.084,.034),vec3f(.24,.175,.064),dry);
       base=mix(mix(soil,crop,lot.g),base,photo);
     }
-    ${summitGround}
     let planted=groundCover(w,v.position,distance)*(1.-lot.g);
     let cover=max(planted,lot.r);
     if (cover>0.) { base=fieldColour(base,site,planted,lot.r,distance); }
@@ -995,13 +1002,14 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let lawn=max(turf,photo*smoothstep(.045,.19,green));
       let mineral=select(6,9,base.g>.16);
       let layer=select(select(mineral,3,lot.g>.5 && photo<.5),0,lawn>.5);
-      let s = street(layer,v.position,dx,dy,base,n,v.uv,true,.5,item,pixel,lawn,v.params.yz);
+      let s = street(layer,v.position,dx,dy,base,n,v.uv,true,.5,item,pixel,lawn,v.params.yz,Ground());
       base = mix(s.base,farGround,smoothstep(74.,112.,distance)); n = s.normal; rough = s.rough;
       ${meadowGround}
     } else {
       base=farGround;
       rough=.94;
     }
+    ${summitGround}
     base=cropBed(base,v.position,distance);
   }
   ${airframeFinish}

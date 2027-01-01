@@ -152,6 +152,9 @@ test('server does not trust body identity, foreign origins, forged data or unbou
 test('only same-game links and host invitations from the current room are accepted', () => {
   const url = challengeLink(testId, location);
   assert.equal(challengeId(url, location), testId);
+  const game = { origin, pathname:'/hra' };
+  assert.equal(challengeId(origin + '/#vyzva/' + testId, game), testId);
+  assert.equal(challengeId('https://example.org/#vyzva/' + testId, game), null);
   assert.equal(challengeId('#vyzva/' + testId, location), testId);
   for (const invalid of ['#dubina/' + testId, url + '?x', url.replace('localhost', 'example.org'), testId + '/'])
     assert.equal(challengeId(invalid, location), null);

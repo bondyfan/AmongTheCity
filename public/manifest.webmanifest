@@ -4,7 +4,7 @@
   "short_name": "AmongTheCity",
   "description": "Projdi se skutečnými ulicemi, nasedni do auta nebo objev příběh ve městě.",
   "lang": "cs",
-  "start_url": "/",
+  "start_url": "/hra",
   "scope": "/",
   "display": "fullscreen",
   "display_override": ["fullscreen", "standalone"],

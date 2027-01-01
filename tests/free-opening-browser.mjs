@@ -194,7 +194,7 @@ try {
       return result;
     };
   },{old,local,scenario});
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   await menu();
   const [station,prague] = START_PLACES;
   if (scenario==='audio') {

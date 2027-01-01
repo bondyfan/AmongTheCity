@@ -49,7 +49,7 @@ try {
         cars:train?.children.map(o=>o.name),cab:train?.children[0].position.toArray(),people});
     };
   },{preset:PRESET,graphicsApi:API});
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:60000});
   if (HOUR) await page.evaluate(async hour=>{
     const clock = await import('/js/worldclock.js');

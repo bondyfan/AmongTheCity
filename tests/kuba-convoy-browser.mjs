@@ -73,7 +73,7 @@ try {
       pos:start,look:'1-m01-m01',freeCharacter:{name:'Marek Test',initial:true},
       welcome:{v:1,revision:'convoy',phase:'station',kuba:{outcome:'delivered',paid:true},next:{transfer:'drive'}}}));
   },start);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:110000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:110000});
   await page.waitForSelector('.atc-welcome:enabled',{timeout:85000});
   await page.click('.atc-welcome');
   await page.waitForSelector('.fp-stage canvas[data-api=webgpu]',{timeout:80000});

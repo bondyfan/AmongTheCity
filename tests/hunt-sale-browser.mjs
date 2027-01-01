@@ -60,7 +60,7 @@ try {
       }
     };
   });
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   await page.locator('.atc-mode.free:enabled,.atc-welcome:enabled').first().waitFor({timeout:80000});
   const free=page.locator('.atc-mode.free:enabled');
   if (await free.count()) {

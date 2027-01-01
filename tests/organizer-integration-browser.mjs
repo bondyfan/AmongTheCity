@@ -405,7 +405,7 @@ try {
     localStorage.setItem('atc-settings',JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',
       season:'winter',weather:'snow',volume:.3,v:2}));
   },{slot,mission,host});
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   console.log('Selected scenario',mode);
   await page.locator('.atc-welcome:enabled').click({timeout:60000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:60000});

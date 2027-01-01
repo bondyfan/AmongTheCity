@@ -73,7 +73,7 @@ try {
     report.gpuStatus=gpu.featureStatus.webgpu;
     throw Error('No WebGPU adapter ('+report.gpuStatus+')');
   }
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   await page.locator('.atc-welcome:enabled').waitFor();
   await page.evaluate(async()=>{
     const clock=await import('/js/worldclock.js');

@@ -21,7 +21,7 @@ if not re.fullmatch('native-test-[0-9]{8}-r[0-9]+', tag):
     tag = 'native-test-20261228-r3'
 node = 'node-v22.22.3-win-x64'
 expected = '6c8d54f635feff4df76c2ca80f45332eb2ff57d25226edce36592e51a177ee33'
-files = ['index.html', 'package.json', 'server-config.js', 'server-city/races/course.js',
+files = ['hra.html', 'package.json', 'server-config.js', 'server-city/races/course.js',
          'js', 'css', 'libs', 'desktop/native/node_modules', 'tests/three-alias.mjs',
          'tests/native-webgpu/check.mjs','tests/native-webgpu/menu.mjs', 'public/icons/city-512.png', 'public/data/ground',
          'public/data/regions/cz']

@@ -69,7 +69,7 @@ try {
     localStorage.setItem('atc-save-free',JSON.stringify({v:3,money:2500,played:130,savedAt:10,
       freeCharacter:{name:'Řidič',realistic:true},pos:{x:92774,z:62109,h:1.67}}));
   });
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   await page.locator('.atc-welcome:enabled').click({timeout:135000});
   await page.getByRole('button',{name:/^Pokračovat, kde jsem skončil/}).click({timeout:45000});
   await wait(()=>window.__atc?.graphicsApi==='webgpu' && !document.getElementById('enter-overlay') &&

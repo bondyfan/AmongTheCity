@@ -22,7 +22,7 @@ async function gpu() {
 }
 
 async function enter(url,leg) {
-  await page.goto(url+'?policeTest='+leg,{waitUntil:'domcontentloaded',timeout:95000});
+  await page.goto(url+'hra?policeTest='+leg,{waitUntil:'domcontentloaded',timeout:95000});
   await page.locator('.atc-welcome:enabled').click({timeout:95000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:80000});
   const profile = button('Marek Test');

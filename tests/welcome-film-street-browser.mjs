@@ -47,7 +47,7 @@ try {
     window.mark = 0;
     for (const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,JSON.stringify(settings));
   },{preset:'low',graphicsApi:process.env.API || 'webgpu',mouseLook:false,v:2,season:'summer',weather:'clear',volume:0});
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:60000});
   await page.locator('.atc-welcome').click();
   await page.waitForFunction(()=>window.ticks>=12,null,{timeout:150000});

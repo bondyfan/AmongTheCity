@@ -51,7 +51,7 @@ try {
       freeCharacter:{name:'Marek Test',initial:true},welcome:{v:1,revision:'six',phase:'life',
         kuba:{outcome:'delivered',paid:true},next:{won:true,completed:true,story:{through:5}}}}));
   },start);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:110000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:110000});
   await page.locator('.atc-welcome:enabled').click({timeout:110000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:65000});
   const profile=page.getByRole('button',{name:'Marek Test',exact:true});

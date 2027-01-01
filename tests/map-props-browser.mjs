@@ -101,7 +101,7 @@ try {
       return {api:__atc.graphicsApi,vendor,architecture,description,device:device.constructor.name,preset:__atc.settings.preset};
     };
   });
-  await page.goto(base,{waitUntil:'domcontentloaded'});
+  await page.goto(base + 'hra',{waitUntil:'domcontentloaded'});
   await page.locator('.atc-welcome:enabled').click();
   await page.locator('.fp-go:enabled').click();
   console.log('Loading local game');

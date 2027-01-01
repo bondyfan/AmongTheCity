@@ -44,7 +44,7 @@ try {
       JSON.stringify({preset:'high',graphicsApi:'webgpu',v:2,season:'summer',weather:'clear',volume:0,mouseLook:false}));
     window.stopAt=4.2;
   });
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:60000});
   await page.locator('.atc-welcome').click();
   for (const time of [4.2,5.75]) {

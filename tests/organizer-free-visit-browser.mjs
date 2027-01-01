@@ -58,7 +58,7 @@ try {
     for (const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,
       JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:0,v:2}));
   },host);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').tap({timeout:60000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:80000});
   await button('Pokračovat, kde jsem skončil').tap();

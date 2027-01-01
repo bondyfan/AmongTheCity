@@ -93,7 +93,7 @@ try {
         loan:loanCar && clearance(loanCar,1.56),people,vehicles,parking,lane});
     };
   },LOCAL_DATE);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:60000});
   if (HOUR) await page.evaluate(async h=>{
     const clock=await import('/js/worldclock.js');

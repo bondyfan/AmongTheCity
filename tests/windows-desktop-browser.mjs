@@ -66,7 +66,7 @@ try {
         carry:{devPlace:'Kontrola',live:{name:'Test',choice:{mode:'single',freeroam:true}}}}));
     }
   });
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   const menu = page.locator('#atc-menu .atc-welcome');
   await menu.waitFor();
   assert.equal(await page.locator('#atc-menu .atc-menu-card > button').count(),2);
@@ -181,7 +181,7 @@ try {
     await dialog.waitFor({state:'detached'});
   }
   console.log('WebGPU notice, adapter, both guides, clipboard fallback, drag and dismissal verified');
-  await page.goto(url+'?edge-test',{waitUntil:'domcontentloaded'});
+  await page.goto(url+'hra?edge-test',{waitUntil:'domcontentloaded'});
   await menu.waitFor();
   await page.locator('#atc-gear').click();
   await entry.locator(':scope > summary').click();
@@ -192,7 +192,7 @@ try {
   await page.locator('#atc-menu .atc-win-adapter').waitFor();
   await noInstaller();
   await shot('windows-desktop');
-  await page.goto(url+'?other-platform',{waitUntil:'domcontentloaded'});
+  await page.goto(url+'hra?other-platform',{waitUntil:'domcontentloaded'});
   await page.locator('#atc-menu .atc-welcome').waitFor();
   await page.evaluate(()=>{
     const prompt = new Event('beforeinstallprompt',{cancelable:true});

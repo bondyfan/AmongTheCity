@@ -40,7 +40,7 @@ try {
         throw Error('No active WebGPU');
     };
   });
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   page.setDefaultTimeout(110000);
   await page.locator('.atc-welcome:enabled').waitFor();
   await page.evaluate(async()=>{

@@ -65,7 +65,7 @@ try {
       samples.push(row);
     };
   },{preset:PRESET,graphicsApi:API,mouseLook:false,v:2,season:'summer',weather:'clear'});
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:95000});
   await page.locator('.atc-welcome').click();
   await page.waitForFunction(()=>samples.at(-1)?.t>=5.96,null,{timeout:150000});

@@ -311,7 +311,7 @@ test('every train is wired to the tickets, the phone has a key, and nothing says
   assert.match(main, /tickets\.update\(dt, trains\.riding, \(\) => trains\.alight\(\)\)/);
   assert.match(main, /input\.onKey\('KeyL'/);
   assert.match(main, /input\.onKey\('KeyP'/);
-  const controls = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const controls = fs.readFileSync(new URL('../hra.html', import.meta.url), 'utf8');
   assert.match(controls, /<b>L<\/b> jízdenky/);
   assert.match(controls, /<b>P<\/b> mobil/);
   for (const f of ['tickets.js', 'phone.js', 'phone-tickets.js']) {

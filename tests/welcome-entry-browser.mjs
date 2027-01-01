@@ -75,7 +75,7 @@ try {
     localStorage.setItem('atc-look','1-1-1');
     localStorage.setItem('atc-start','praha');
   },old);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:60000});
   await page.waitForTimeout(2400);
   await shot('menu');

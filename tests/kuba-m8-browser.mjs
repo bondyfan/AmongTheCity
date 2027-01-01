@@ -62,7 +62,7 @@ try {
       welcome:{v:1,revision:'m8',phase:'life',kuba:{outcome:'delivered'},next:{completed:true,passed:true,story:{through:7}}},
       pos:start,car:{kind:'octavia',x:142,z:-75.5,h:1.55,color:0x2061aa,fuel:40}}));
   },start);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').click({timeout:60000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:65000});
   const profile=page.getByRole('button',{name:'Mise Osm',exact:true});

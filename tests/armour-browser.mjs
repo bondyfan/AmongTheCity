@@ -55,7 +55,7 @@ try {
     localStorage.setItem('atc-look-free','1-m06-m06');
     localStorage.setItem('atc-save-free',JSON.stringify({v:3,money:2500,played:130,savedAt:10,pos:{x:611,z:-258.8,h:-Math.PI/2}}));
   });
-  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded'});
   await page.locator('.atc-welcome:enabled').click({timeout:135000});
   const resume=page.getByRole('button',{name:/^Pokračovat, kde jsem skončil/});
   const name=page.getByRole('textbox',{name:'Jméno postavy'});

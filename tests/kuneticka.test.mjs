@@ -110,6 +110,21 @@ test('The south cut stays steep and the Last Train drive stays on the original s
   assert.equal(landmarkOf(map.buildings.find(b=>b.n==='Perníková chaloupka')),null);
 });
 
+test('The rampart meadow survives the change to distant ground and yields to snow',async()=>{
+  const { summitGround }=await import('../js/kuneticka/surface.js');
+  const { shader }=await import('../js/webgpu/shaders.js');
+  const near=shader.indexOf('let farGround=');
+  const far=shader.indexOf('base=farGround;',near);
+  const end=shader.indexOf('base=cropBed(',far);
+  assert.ok(near>=0 && far>near && end>far);
+  assert.ok(summitGround.trim() && shader.slice(far,end).includes(summitGround));
+  const [full,limit]=summitGround.match(/smoothstep\(([.\d]+),([.\d]+),distance\)/).slice(1).map(Number);
+  const view=Math.hypot(4230-4080,343-315,-5293+5372);
+  assert.ok(view<full && full<limit);
+  assert.match(summitGround,/textureSampleGrad\(paving,/);
+  assert.match(summitGround,/1\.-smoothstep\(0\.,[.\d]+,frame\.weather\.x\)/);
+});
+
 test('A single distant hill fades in before streaming ends and fades out beyond Pardubice',()=>{
   const view=new HillView(),world={terrain,viewChunks:6,shellChunks:0},camera={position:new Vector3(),far:5200};
   const get=d=>{

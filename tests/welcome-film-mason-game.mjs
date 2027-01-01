@@ -54,7 +54,7 @@ try {
       JSON.stringify({preset:'low',graphicsApi:api,v:2,weather:'clear',season:'summer',volume:0,mouseLook:false}));
     window.shotProbe={key:'init',time:0};
   },API);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await page.goto(url + 'hra',{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:60000});
   await page.evaluate(async ()=>{
     const clock=await import('/js/worldclock.js');
