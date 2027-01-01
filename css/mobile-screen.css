@@ -32,9 +32,37 @@
   max-width: calc(100vw - var(--edge-l) - var(--edge-r));
   max-height: calc(100dvh - var(--edge-t) - var(--edge-b));
 }
-.mobile .atc-pn-back:has(.atc-install-steps) { padding: var(--edge-t) var(--edge-r) var(--edge-b) var(--edge-l); }
+.mobile .atc-pn-back:has(.atc-install-steps, .atc-toolbar-help) { padding: var(--edge-t) var(--edge-r) var(--edge-b) var(--edge-l); }
 .mobile .atc-toolbar-help { color: #ffcd9b; margin: 0 0 12px; line-height: 1.4; }
+.mobile .atc-toolbar-help + .atc-btn { min-height: 44px; margin-bottom: 14px; }
+.mobile .atc-btn + .atc-toolbar-help { color: #d3dded; margin: 0; }
 .mobile .atc-install-steps { margin-top: 6px; }
+
+/* A real scroll range for Safari, separate from the fixed game and HUD. */
+/* WebKit checks the ancestors of the finger's target as well. */
+html.mobile.safari-pan, html.mobile.safari-pan body {
+  height: 180vh; overflow: visible; scrollbar-width: none;
+  touch-action: pan-y; overscroll-behavior-y: auto;
+}
+html.mobile.safari-pan :is(#enter-overlay, #hud, .welcome-film) { touch-action: none; }
+html.mobile.safari-drag #atc-menu { overflow: hidden; }
+html.mobile:is(.safari-pan, .safari-offset) body::after {
+  content: ''; display: block; width: 1px;
+  height: calc(100lvh + 360px + var(--safari-start, 0px)); pointer-events: none;
+}
+html.mobile.safari-offset body { overflow: visible; }
+#atc-safari-swipe:not([hidden]) {
+  position: fixed; z-index: 41; top: max(64px, 30dvh); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 9px; padding: 8px 13px;
+  touch-action: pan-y; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  background: #0c141ff2; color: #fffaf3; border: 1px solid #ffffff47; border-radius: 14px;
+  box-shadow: 0 4px 16px #0004; text-align: left; font: 750 14px/1.3 system-ui, sans-serif;
+}
+body:has(#atc-menu:not(.atc-menu-out)) #atc-safari-swipe:not([hidden]) {
+  left: auto; right: var(--edge-r); top: 40dvh; transform: translateZ(0);
+}
+#atc-safari-swipe svg { width: 23px; color: #ff984f; }
+#atc-safari-swipe small { display: block; color: #ffcfaa; font-weight: 550; font-size: 12px; }
 .mobile #hud > .atc-fullscreen:not([hidden]) {
   width: 42px; min-width: 42px; height: 42px; min-height: 42px; padding: 0;
   right: calc(var(--edge-r) + 48px);

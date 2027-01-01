@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { createServer } from 'vite';
 
 const { ATC_HEAVY_SLOT, PLAYWRIGHT_MODULE, CAPTURE_DIR, CASE = 'guide' } = process.env;
-if (!ATC_HEAVY_SLOT || !['desktop', 'guide', 'play', 'denied'].includes(CASE)) throw Error('Run via atc-heavy with a valid CASE');
+if (!ATC_HEAVY_SLOT || !['desktop', 'guide', 'play', 'denied', 'resume'].includes(CASE)) throw Error('Run via atc-heavy with a valid CASE');
 const { chromium } = await import(PLAYWRIGHT_MODULE || 'playwright-core');
 const mobile = CASE !== 'desktop';
 const tall = { width:440, height:956 }, wide = { width:956, height:440 };
+const bars = { width:956, height:376 };
 let server, browser, page;
 const errors = [];
 const snap = async name => {
@@ -38,23 +39,109 @@ const fullscreen = () => page.locator('#atc-menu .atc-fullscreen');
 async function nativeToggle() {
   await fullscreen().click();
   await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
+  await page.locator('#atc-menu .atc-fullscreen[aria-pressed=true]').waitFor();
   assert.equal(await fullscreen().getAttribute('aria-pressed'), 'true');
   await fullscreen().click();
   await page.waitForFunction(() => !document.fullscreenElement);
+  await page.locator('#atc-menu .atc-fullscreen[aria-pressed=false]').waitFor();
   assert.equal(await fullscreen().getAttribute('aria-pressed'), 'false');
 }
+async function swipe() {
+  const prompt = page.locator('#atc-safari-swipe');
+  const pan = () => page.evaluate(() => [document.documentElement, document.body,
+    document.getElementById('atc-safari-swipe'), document.getElementById('game'),
+    document.getElementById('atc-menu')].map(e => getComputedStyle(e).touchAction));
+  await rotate(wide);
+  await prompt.waitFor({state:'hidden'});
+  const normalPan = await pan();
+  await rotate(bars);
+  await prompt.waitFor({state:'visible'});
+  assert.deepEqual(await pan(), ['pan-y','pan-y','pan-y','none','pan-y']);
+  const fixed = () => page.locator('.atc-welcome').boundingBox();
+  const before = await fixed();
+  const box = await prompt.boundingBox();
+  assert.ok(box.x > before.x + before.width);
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
+  await snap('swipe');
+  const cdp = await page.context().newCDPSession(page);
+  const drag = (type,dy) => cdp.send('Input.dispatchTouchEvent',{type,touchPoints:dy == null ? [] :
+    [{x:box.x + box.width/2,y:box.y + box.height/2 - dy}]});
+  await drag('touchStart',0);
+  const menuOverflow = () => page.locator('#atc-menu').evaluate(e => getComputedStyle(e).overflowY);
+  assert.equal(await menuOverflow(), 'hidden');
+  await drag('touchCancel');
+  assert.equal(await menuOverflow(), 'auto');
+  await drag('touchStart',0);
+  for (const dy of [10,20,36,55,72,90]) {
+    await drag('touchMove',dy);
+    await page.waitForTimeout(35);
+  }
+  await drag('touchEnd');
+  await page.waitForFunction(()=>scrollY>0);
+  assert.equal(await menuOverflow(), 'auto');
+  assert.deepEqual(await fixed(),before);
+  console.log('Native page scroll',await page.evaluate(()=>scrollY));
+  // Only the toolbar's effect on the viewport is simulated here.
+  await rotate(wide);
+  // Keep the document moving after the first resize, as Safari does on iOS.
+  await page.evaluate(async () => {
+    const until = performance.now() + 300;
+    while (performance.now() < until) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      window.scrollBy(0, 1);
+    }
+    if (!document.documentElement.classList.contains('safari-pan')) throw Error('Locked during swipe');
+    window.scrollBy(0, 360);
+  });
+  await prompt.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>scrollY),360);
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),'hidden');
+  assert.deepEqual(await pan(), normalPan);
+  assert.equal(await fullscreen().getAttribute('aria-pressed'),'false');
+  // Tap at the fixed button's visible coordinates, without scrolling it
+  // into view. The document is still at the end of its scroll range.
+  const play = await fixed();
+  await page.touchscreen.tap(play.x+play.width/2,play.y+play.height/2);
+  await checked('.fp-stage canvas');
+  assert.deepEqual(await page.evaluate(()=>[scrollY,!!document.fullscreenElement]),[360,false]);
+  await page.keyboard.press('Escape');
+  await page.locator('.fp').waitFor({state:'hidden'});
+  await rotate(bars);
+  await prompt.waitFor({state:'visible'});
+  await page.evaluate(()=>{
+    const field = document.body.appendChild(document.createElement('input'));
+    field.id='keyboard-probe';
+    field.focus({preventScroll:true});
+  });
+  await prompt.waitFor({state:'hidden'});
+  await page.evaluate(()=>document.getElementById('keyboard-probe').remove());
+  await prompt.waitFor({state:'visible'});
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{value:true, configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await prompt.waitFor({state:'hidden'});
+  await page.evaluate(()=>{
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await prompt.waitFor({state:'visible'});
+}
 async function guide() {
+  await swipe();
   assert.equal(await fullscreen().innerText(), 'Jak skrýt lišty');
   await fullscreen().tap();
   const help = page.locator('.atc-pn-back.atc-open');
   assert.match(await help.innerText(), /Skrýt panel nástrojů/);
-  assert.match(await help.innerText(), /Otevřít jako webovou aplikaci/);
+  assert.match(await help.innerText(), /Zkusit přejetí/);
+  assert.doesNotMatch(await help.innerText(), /Přidat na plochu/);
   await snap('iphone-guide');
   await rotate(tall);
   await page.keyboard.press('Escape');
   await page.touchscreen.tap(20,20);
   assert.ok(await help.isVisible());
-  await rotate(wide);
+  await rotate(bars);
   await page.keyboard.press('Escape');
   await help.waitFor({state:'detached'});
   await fullscreen().tap();
@@ -65,6 +152,9 @@ async function guide() {
   assert.ok(await help.isVisible());
   await page.touchscreen.tap(5,5);
   await help.waitFor({state:'detached'});
+  await fullscreen().tap();
+  await help.getByText('Zkusit přejetí').tap();
+  await page.locator('#atc-safari-swipe').waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
   assert.ok(await fullscreen().isVisible());
   await page.evaluate(() => {
@@ -72,6 +162,7 @@ async function guide() {
     window.dispatchEvent(new Event('pageshow'));
   });
   assert.equal(await page.locator('.atc-fullscreen:visible, .atc-install:visible').count(),0);
+  await page.locator('#atc-safari-swipe').waitFor({state:'hidden'});
   await rotate(tall);
   await rotate(wide);
   assert.ok(await page.locator('.atc-welcome').isVisible());
@@ -133,6 +224,7 @@ async function puzzles() {
   await checkClock('.ats-cursor','transform');
 }
 async function play() {
+  if (CASE === 'denied') assert.equal(await page.locator('#atc-safari-swipe').isVisible(), false);
   await page.locator('.atc-welcome').tap();
   await checked('.fp-stage canvas');
   assert.equal(await page.evaluate(()=>!!document.fullscreenElement), CASE==='play');
@@ -140,7 +232,7 @@ async function play() {
   if (CASE === 'play') await page.evaluate(()=>document.exitFullscreen());
   await rotate(tall);
   await page.keyboard.press('Escape');
-  await rotate(wide);
+  await rotate(CASE==='denied'?bars:wide);
   assert.ok(await page.locator('.fp').isVisible());
   if (CASE === 'denied') {
     await page.keyboard.press('Escape');
@@ -148,8 +240,39 @@ async function play() {
     const help = page.locator('.atc-pn-back.atc-open');
     await help.waitFor();
     assert.match(await help.innerText(), /Skrýt panel nástrojů/);
-    assert.match(await help.innerText(), /Otevřít jako webovou aplikaci/);
+    assert.match(await help.innerText(), /Zkusit přejetí/);
     assert.equal(await fullscreen().getAttribute('aria-pressed'), 'false');
+    await help.getByText('Zkusit přejetí').tap();
+    await page.locator('#atc-safari-swipe').waitFor();
+    await page.evaluate(()=>{ window.acceptRequest = true; });
+    await page.locator('.atc-welcome').tap();
+    await page.waitForFunction(()=>document.fullscreenElement === document.documentElement);
+    await checked('.fp-stage canvas');
+    assert.deepEqual(await page.evaluate(()=>window.attempts),['hide','hide','hide']);
+    await page.evaluate(()=>document.exitFullscreen());
+    await page.keyboard.press('Escape');
+    await rotate(tall);
+    await rotate(bars);
+    await page.locator('.atc-welcome').tap();
+    await checked('.fp-stage canvas');
+    assert.deepEqual(await page.evaluate(()=>window.attempts),['hide','hide','hide']);
+    await page.keyboard.press('Escape');
+    await fullscreen().tap();
+    await page.waitForFunction(()=>document.fullscreenElement === document.documentElement);
+    // Simulate a system exit while the tab is in the background. Coming
+    // back should re-arm the next play gesture without making a request.
+    await page.evaluate(async () => {
+      Object.defineProperty(document,'hidden',{value:true, configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      await document.exitFullscreen();
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(await page.evaluate(()=>window.attempts.length),4);
+    await page.locator('.atc-welcome').tap();
+    await page.waitForFunction(()=>document.fullscreenElement === document.documentElement);
+    await checked('.fp-stage canvas');
+    assert.deepEqual(await page.evaluate(()=>window.attempts),Array(5).fill('hide'));
     return;
   }
   const settings = () => page.evaluate(async () => {
@@ -255,7 +378,7 @@ try {
   const url = server.resolvedUrls.local[0];
   browser = await chromium.launch({channel:'chrome',headless:true,args:['--mute-audio']});
   page = await browser.newPage({viewport:tall,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block',
-    ...(['guide','denied'].includes(CASE) && {userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'})});
+    ...(['guide','denied','resume'].includes(CASE) && {userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'})});
   await page.routeWebSocket('**/*',ws=>ws.close());
   await page.route('**/*',r=>{
     const u=r.request().url();
@@ -266,38 +389,57 @@ try {
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message.slice(0,200));});
   page.on('console',m=>{if (/WebGPU:|\[welcome film\]/.test(m.text())) console.log(m.text().slice(0,180));});
   await page.addInitScript(scenario=>{
+    if (['guide','denied','resume'].includes(scenario)) {
+      Object.defineProperties(screen,{width:{value:440},height:{value:956}});
+    }
+    if (scenario==='resume') sessionStorage.setItem('atc-region-arrival',JSON.stringify({
+      to:'cz',pose:{x:92800,z:62087,heading:0},t:Date.now(),
+      carry:{live:{name:'Test',choice:{mode:'single',freeroam:true,realistic:true}}}
+    }));
     if (scenario==='guide') {
       Object.defineProperty(document,'fullscreenEnabled',{value:false});
       Object.defineProperty(document,'webkitFullscreenEnabled',{value:false});
-    } else if (['play','denied'].includes(scenario)) {
+    } else if (['play','denied','resume'].includes(scenario)) {
       localStorage.setItem('atc-save-free', JSON.stringify({v:3,freeCharacter:{name:'Test',initial:true},
         money:2500,played:0,savedAt:10,look:'1-m01-m01'}));
       window.attempts=[];
       const request=Element.prototype.requestFullscreen;
       Element.prototype.requestFullscreen=function(options) {
         window.attempts.push(options?.navigationUI);
-        if (scenario==='denied') return Promise.reject(new TypeError('Denied for test'));
+        if (scenario==='denied' && !window.acceptRequest) return Promise.reject(new TypeError('Denied for test'));
         return request.call(this,options);
       };
     }
   },CASE);
-  await page.goto(url,{waitUntil:'domcontentloaded'});
-  await page.locator('#uvod button').first().waitFor();
-  assert.equal(await page.locator('#atc-rotate, #atc-menu').count(),0);
-  if (mobile) {
-    await page.locator('#uvod button').nth(1).tap();
-    await page.locator('#uvod img.shot[src$="miru.webp"]').waitFor();
-    await page.locator('header .play').tap();
-  } else await page.locator('header .play').click();
+  if (CASE==='denied' || CASE==='resume') {
+    await page.setViewportSize(bars);
+    await page.goto(url+'hra',{waitUntil:'domcontentloaded'});
+  } else {
+    await page.goto(url,{waitUntil:'domcontentloaded'});
+    await page.locator('#uvod button').first().waitFor();
+    assert.equal(await page.locator('#atc-rotate, #atc-menu').count(),0);
+    if (mobile) {
+      await page.locator('#uvod button').nth(1).tap();
+      await page.locator('#uvod img.shot[src$="miru.webp"]').waitFor();
+      await page.locator('header .play').tap();
+    } else await page.locator('header .play').click();
+  }
   await page.waitForURL(url+'hra');
-  if (mobile) {
+  if (mobile && CASE!=='denied' && CASE!=='resume') {
     await page.locator('#atc-rotate[open]').waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#atc-menu').count(),0);
     if (CASE==='guide') await snap('rotate');
     await rotate(wide);
   }
-  await page.locator('#atc-menu:not([inert]) .atc-welcome:enabled').waitFor({timeout:50000});
+  if (CASE==='resume') {
+    await page.locator('#enter-overlay .loading-footer').waitFor({timeout:50000});
+    await page.touchscreen.tap(100,120);
+    await page.waitForFunction(()=>document.fullscreenElement === document.documentElement);
+    await checked('#atc-webgpu');
+    assert.equal(await page.locator('#atc-menu').count(),0);
+    assert.deepEqual(await page.evaluate(()=>window.attempts),['hide']);
+  } else await page.locator('#atc-menu:not([inert]) .atc-welcome:enabled').waitFor({timeout:50000});
   await page.locator('#enter-overlay').waitFor({state:'hidden'});
   if (!mobile) {
     assert.equal(await page.locator('#atc-rotate').isVisible(),false);
@@ -306,7 +448,7 @@ try {
   } else if (CASE==='guide') {
     await layout();
     await guide();
-  } else await play();
+  } else if (CASE!=='resume') await play();
   assert.deepEqual(errors,[]);
   console.log('PASS', CASE);
 } finally {

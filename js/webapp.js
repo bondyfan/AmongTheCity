@@ -2,9 +2,11 @@ import { el, makePanel } from './panel.js';
 import { windows } from './windows-desktop.js';
 import { MOBILE } from './mobile.js';
 import { needsLandscape } from './mobile-screen.js';
+import { safariToolbar } from './safari-toolbar.js';
 
 let installPrompt, installed = false;
-let triedFullscreen = false;
+let toolbar, requesting = false, wasFull = false, interrupted = false, optedOut = false;
+const attempted = new Set();
 function onHomeScreen() {
   // Installing does not switch the current tab to the installed app.
   return navigator.standalone || matchMedia('(display-mode: standalone)').matches
@@ -23,19 +25,60 @@ function fullscreenRequest() {
     return () => root.webkitRequestFullscreen();
 }
 
-// Only consume a real play gesture. A refusal or a deliberate exit leaves
-// the manual control available, without interrupting the character picker.
-async function enterOnPlay(event) {
-  if (triedFullscreen || needsLandscape || !event.isTrusted ||
-      !event.target.closest?.('#atc-menu .atc-menu-btn, .fp .fp-go')) return;
-  triedFullscreen = true;
-  if (fullscreenElement() || onHomeScreen()) return;
-  try { await fullscreenRequest()?.(); }
-  catch { refresh(); }
+function canEnter() {
+  return !optedOut && !needsLandscape && !document.hidden && !fullscreenElement() && !onHomeScreen();
+}
+
+// Navigation from the landing page doesn't carry a tap into /hra. A direct
+// return can also skip the menu entirely. Limit retries to distinct gestures.
+function enterOnPlay(event) {
+  if (!event.isTrusted || requesting || optedOut) return;
+  const target = event.target;
+  let step;
+  if (event.type === 'pointerup') {
+    if (attempted.size || event.pointerType !== 'touch' || !event.isPrimary ||
+        !target.closest?.('#game canvas, .touch-controls, .welcome-film, #enter-overlay')) return;
+    step = 'resume';
+  } else if (target.closest?.('#atc-menu .atc-menu-btn')) step = 'menu';
+  else if (target.closest?.('.fp .fp-go')) step = 'character';
+  else return;
+  if (attempted.has(step) || !canEnter() || toolbar?.expanded()) return;
+  attempted.add(step);
+  enterFullscreen();
+}
+
+async function enterFullscreen(button) {
+  if (requesting) return;
+  const request = fullscreenRequest();
+  if (!request) {
+    toolbar?.retry();
+    if (button) fullscreenHelp(button);
+    return;
+  }
+  requesting = true;
+  try {
+    const result = request();
+    // Older WebKit returns void. Wait for the element to become active
+    // instead of treating a missing return value as success.
+    if (result) await result;
+    else await new Promise(resolve => setTimeout(resolve, 750));
+  } catch { /* The same swipe and manual controls remain usable. */ }
+  requesting = false;
+  refresh();
+  if (!fullscreenElement() && canEnter()) {
+    toolbar?.retry();
+    if (button?.isConnected) fullscreenHelp(button);
+  }
 }
 
 function refresh() {
   const full = !!fullscreenElement();
+  // An exit may be reported at the next rotation. Only retry if the tab
+  // actually went into the background or portrait while still fullscreen.
+  if (wasFull && !full && !document.hidden && !interrupted) optedOut = true;
+  interrupted = full && (document.hidden || needsLandscape);
+  wasFull = full;
+  toolbar?.schedule();
   const standalone = MOBILE && !full && onHomeScreen();
   const guide = MOBILE && !full && !standalone && !fullscreenRequest() && window === window.top;
   for (const button of document.querySelectorAll('.atc-fullscreen')) {
@@ -69,29 +112,43 @@ function control(cls, path, title) {
 }
 
 const expand = 'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5';
+async function toggleFullscreen(button) {
+  if (!fullscreenElement()) {
+    optedOut = false;
+    return enterFullscreen(button);
+  }
+  optedOut = true;
+  try {
+    await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    refresh();
+  } catch {
+    fullscreenHelp(button);
+  }
+}
+
 export function fullscreenControl() {
   const button = control('atc-fullscreen', expand, 'Celá obrazovka');
-  button.onclick = async () => {
-    // The browser window can be fullscreen independently of the game.
-    triedFullscreen = true;
-    try {
-      if (fullscreenElement()) {
-        await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-      } else {
-        const request = fullscreenRequest();
-        if (!request) return fullscreenHelp(button);
-        await request();
-      }
-    } catch {
-      fullscreenHelp(button);
-    }
-  };
+  button.onclick = () => toggleFullscreen(button);
   if (MOBILE) queueMicrotask(refresh);
   return button;
 }
 
 function fullscreenHelp(button) {
   if (button.closest('#atc-set')) window.dispatchEvent(new Event('atc:close-settings'));
+  if (toolbar && !onHomeScreen() && !fullscreenElement()) {
+    const panel = makePanel({ title: 'Skrytí lišty Safari', narrow: true, onClose: () => panel.root.remove() });
+    if (!toolbar.expanded()) {
+      const retry = el('button', 'atc-btn', 'Zkusit přejetí');
+      retry.onclick = () => { panel.close(); toolbar.retry(); };
+      panel.body.append(el('p', 'atc-toolbar-help',
+        'Přejeď prstem nahoru po šipce u nápisu „Skryj lištu Safari“.'), retry);
+    }
+    panel.body.append(el('p', 'atc-toolbar-help',
+      'Lištu můžeš skrýt i ručně. V Safari otevři Nabídku stránky a zvol Skrýt panel nástrojů.'));
+    panel.open();
+    panel.card.querySelector('.atc-pn-close').focus({ preventScroll:true });
+    return;
+  }
   if (MOBILE && window === window.top && !onHomeScreen() && !fullscreenElement()) return instructions({ toolbar: true });
   const panel = makePanel({ title: 'Celá obrazovka', narrow: true, onClose: () => {
     panel.root.remove();
@@ -169,7 +226,16 @@ export function appMenuActions() {
 export function initWebApp() {
   document.getElementById('hud')?.append(fullscreenControl());
   if (MOBILE) {
+    toolbar = safariToolbar(canEnter, toggleFullscreen, !!fullscreenRequest());
     document.addEventListener('click', enterOnPlay, true);
+    document.addEventListener('pointerup', enterOnPlay, true);
+    function resume() {
+      if (!document.hidden && !needsLandscape) attempted.clear();
+      refresh();
+    }
+    document.addEventListener('visibilitychange', resume);
+    document.addEventListener('atc:orientation', resume);
+    window.addEventListener('pageshow', resume);
     for (const mode of ['standalone', 'fullscreen'])
       matchMedia('(display-mode: ' + mode + ')').addEventListener('change', refresh);
   }
@@ -185,7 +251,7 @@ export function initWebApp() {
     refresh();
   });
   for (const type of ['fullscreenchange', 'webkitfullscreenchange', 'pointerlockchange']) document.addEventListener(type, refresh);
-  window.addEventListener('pageshow', refresh);
+  if (!MOBILE) window.addEventListener('pageshow', refresh);
   refresh();
   if (import.meta.env.PROD && 'serviceWorker' in navigator)
     navigator.serviceWorker.register('/sw.js').catch(() => {});

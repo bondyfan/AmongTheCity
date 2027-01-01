@@ -48,6 +48,8 @@ function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false,cove
   const no=()=>false;
   const env={
     ignitionKey:{check:no},raceLeaving:false,raceChoice:null,needsLandscape:false,
+    failureLocked:no,failureSpeed:()=>1,failureFrame:()=>1,showFailureMotion(){},
+    heistHost:{},soloPoliceOff:false,
     nativeDisplay,graphics,performance:{now:()=>now},document:{hidden,body:{classList:{contains:no}}},
     clock:{getDelta(){const dt=(now-previous)/1000;previous=now;return dt;}},
     setInterval(fn,ms){assert.equal(ms,66);interval=fn;},
