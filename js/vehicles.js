@@ -72,7 +72,7 @@ import { BODY_U } from './carbodymat.js';
 import { dressCar, bindCar, setCarState, carMergeOn, sweepCarMats } from './carmesh.js';
 import { mix32, pickColor, lookFromSeed, seedAt, ROADSTER_WHITE } from './carlook.js';
 import { seatX as seatedX } from './seating.js';
-import { fleets, turnWheel } from './driver-pose/wheel.js';
+import { fleets, handwheelMotion, handwheelSteer, turnWheel, windWheel } from './driver-pose/wheel.js';
 import { cabinMaterial } from './cabin-light.js';
 import { buildDashboard, dashboardMaterial } from './dashboard.js';
 import { makeInstruments } from './instruments.js';
@@ -1540,7 +1540,7 @@ export class Vehicles {
       // heading (the traffic AI, the net layer) notices.
       m.rotation.set(car._gp ?? 0, car.heading, car._gr ?? 0, 'YXZ');
       const cabin = m.userData.cabin?.userData;
-      if (cabin) turnWheel(cabin, car.steer);
+      if (cabin) turnWheel(cabin, handwheelSteer(car));
       const spin = car.speed * dt / m.userData.wheelR;
       const tread = car._drift && car._bLive ? car._ride?.wheels : null;
       for (let i = 0; i < 4; i++) {
@@ -2177,6 +2177,7 @@ export function driveStep(car, ctl, dt, world, others) {
   const tracked = car.armourKind === 'tank';
 
   const steer = clamp(ctl.steer ?? 0, -1, 1);
+  const wheel = handwheelMotion(car);
   // ---- the tyre model, on its own clock ----
   // dt arrives as anything up to 1/20 (the clamp above, and stepGame will hand
   // us twenty of those in one tick after a hidden tab). A tyre model integrated
@@ -2241,6 +2242,7 @@ export function driveStep(car, ctl, dt, world, others) {
           continue;
         }
         if (drift) {
+          if (wheel) windWheel(wheel, car.steer, car.steer, sdt, true);
           tyreStep(car, K, driveGas, hb, sdt, foot, grade, drift);
           continue;
         }
@@ -2254,7 +2256,10 @@ export function driveStep(car, ctl, dt, world, others) {
       const rate = winding ? STEER_ON / (1 + speed * STEER_SLOW) : STEER_BACK;
       // Hold the takeoff angle. Airborne input must not wind up steering
       // for the first grounded step, even if released just before landing.
-      if (!car.air) car.steer += (target - car.steer) * rate * sdt;
+      if (!car.air) {
+        car.steer += (target - car.steer) * rate * sdt;
+        if (wheel) windWheel(wheel, target, car.steer, sdt);
+      }
       tyreStep(car, K, driveGas, hb, sdt, foot, grade);
     }
     if (!tracked && car.flats && !car.air) flatDrag(car,car.flats,cdt);
@@ -2901,7 +2906,7 @@ export function makeCabinShell(car, instruments = false) {
     m.position.set(b.x, b.y, b.z);
     g.add(m);
   }
-  turnWheel(g.userData, car.steer);
+  turnWheel(g.userData, handwheelSteer(car));
   if (!instruments) return g;
   // Keep the shell closed from the first frame, even while the optional
   // mirrors and glass shaders are still loading.

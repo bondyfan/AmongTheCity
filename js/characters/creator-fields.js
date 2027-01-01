@@ -132,7 +132,7 @@ export function creatorFields(box, initial, stage, changed, controls) {
       b.setAttribute('aria-label',title+(locked ? ', zamčeno, Premium' : ''));
       b.append(el('span','',a.sex==='m' ? String(men.indexOf(a)+1) : title));
       grid.append(b);
-      stage.thumb(b,a.id,'body');
+      stage.thumb(b,a.id,'face');
     }
     if (items.length <= 10) return items.forEach(add);
     // Limit portrait work to the visible choices. Browsing does not replace
@@ -196,7 +196,7 @@ export function creatorFields(box, initial, stage, changed, controls) {
       const icon=el('span');
       b.prepend(icon);
       detail.append(b);
-      stage.thumb(icon,frank.id,'body','frank');
+      stage.thumb(icon,frank.id,'face','frank');
     }
     box.append(detail);
     gallery(paid.filter(a => a.sex === tab),body);

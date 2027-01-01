@@ -61,11 +61,11 @@ export class Hud{
       this.box(panel.x,panel.y,panel.w,panel.h,'#10171bf5',16);
       this.mark(43,147);
       this.text(state.paused?'Pauza':'Volná hra',41,192,28,white,800);
-      const entries=[['W A S D','Pohyb a řízení'],['E   /   F','Nastoupit   /   motor'],['Pravá myš','Rozhlížení'],['C   /   kolečko','Pohled   /   zoom'],['F6   /   F11','Rozlišení   /   celá obrazovka'],
+      const entries=[['W A S D','Pohyb a řízení'],['E   /   F','Nastoupit   /   světla'],['Podrž F','Start / vypnutí při stání'],['Podrž U','Doplnit u stojanu'],['Pravá myš','Rozhlížení'],['C   /   kolečko','Pohled   /   zoom'],['F6   /   F11','Rozlišení   /   celá obrazovka'],
         ['F8   /   F9','Měřit 30 s   /   kopírovat výsledek'],['F10',state.muted?'Zapnout zvuk':'Ztlumit zvuk']];
       for(const [i,[key,desc]] of entries.entries()){
-        this.text(key,43,229+i*31,15,lime,700,109);
-        this.text(desc,161,229+i*31,15,white,500,206);
+        this.text(key,43,224+i*27,15,lime,700,109);
+        this.text(desc,161,224+i*27,15,white,500,206);
       }
       this.text(state.paused?'Esc   Pokračovat      ·      Alt + F4   Ukončit':'F1   Skrýt nápovědu      ·      Esc   Pauza',43,474,15,muted,600,319);
     }

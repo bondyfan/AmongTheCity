@@ -5,7 +5,7 @@
 // this file and they must never disagree about a single character of it:
 //
 //   js/chatter.js         picks a line at runtime and shows/speaks it
-//   scripts/gen-voices.mjs renders every line to mp3 via ElevenLabs
+//   scripts/gen-voices.mjs checks the recorded lines and requests Seed Audio 1.5 pickups
 //
 // which is the whole reason `tts` (a delivery direction for the voice model)
 // lives here next to the Czech text the player reads, in a file the game
@@ -62,8 +62,7 @@ const C = (id, g, topic, turns) => ({ id, g, topic, turns });
 // bearing: reordering this array re-voices every citizen in the world and
 // orphans nothing, which sounds harmless right up until a co-op partner on the
 // old order hears a different person. Append, don't reshuffle.
-// scripts/gen-voices.mjs maps these keys onto actual ElevenLabs voice ids; no
-// vendor identifier belongs in a file the game ships.
+// The recording script uses one synthetic Seed Audio reference per cast key.
 export const CAST = [
   { key: 'm1', g: 'm' },   // middle-aged man, the default Czech bloke
   { key: 'm2', g: 'm' },   // older man, gruffer
@@ -72,7 +71,7 @@ export const CAST = [
 ];
 
 // The situations a line can belong to. Kept as a list so chatter.js can assert
-// against it and gen-voices.mjs can report per-category counts.
+// against it and data checks can report per-category counts.
 export const CATS = ['nearmiss', 'horn', 'bump', 'hit', 'victim', 'bang', 'driver',
   'player', 'idle', 'local', 'tod', 'phone'];
 
@@ -387,9 +386,8 @@ for (const l of LINES) BY_CAT.get(l.cat)?.push(l);
 // id → line, for the tests and for anything that wants to look one up.
 export const BY_ID = new Map(LINES.map((l) => [l.id, l]));
 
-// Local edits. "Nechte mě" is the first clause of
-// hit_victim_fine in each actor's own take. Only the m1 actor also recorded
-// voice_carjack_m. The original female take was a different actor entirely.
+// The four drivers recorded independent protests. The explicit car line stays
+// with m1. All other shared reactions use the corresponding street recording.
 const protest = { id: 'carjack_nechte_me', text: 'Nechte mě!', mood: 'scared',
   tts: 'resisting, short and breathless' };
 const myCar = { id: 'carjack_moje_auto', text: 'Hej! To je moje auto!', mood: 'angry',
@@ -427,7 +425,7 @@ export function clipId(lineId, castKey) { return lineId + '__' + castKey; }
  */
 export function allClips() {
   const out = [];
-  // Keep the five edited takes in the manifest for gen-voices --stale.
+  // Include the five dedicated driver takes alongside the shared lines.
   for (const [castKey, lines] of Object.entries(CARJACK_LINES)) {
     for (const l of lines) if (!BY_ID.has(l.id)) {
       out.push({ file: clipId(l.id, castKey), castKey, text: l.text, tts: l.tts });

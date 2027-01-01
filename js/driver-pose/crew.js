@@ -8,7 +8,7 @@ import { makeCabinShell, seatAnchor } from '../vehicles.js';
 import { licence } from './licence.js';
 import { driverGlass, glassFor, glazing } from './glazing.js';
 import { DriverRig } from './rig.js';
-import { fleets, turnWheel } from './wheel.js';
+import { fleets, handwheelSteer, turnWheel } from './wheel.js';
 import { saloon } from '../transit/saloon.js';
 import { boardingDoors, doorsMovingOrOpen } from '../transit/doors.js';
 import { transitBody } from '../transitbody.js';
@@ -71,7 +71,7 @@ function prepareCasualty(f,frame,near) {
   const {rig,cabin}=entry;
   const attached=f.mesh.userData.cabin;
   const data=(attached ?? cabin).userData;
-  if (!attached) turnWheel(data,f.car.steer);
+  if (!attached) turnWheel(data,handwheelSteer(f.car));
   if (f.plan) collapsePose(rig,f,data.steering);
   rig.update(data.steering,frame);
   if (f.plan) silhouette(rig,f);
@@ -174,7 +174,7 @@ export class StreetCrew {
       cabin.visible = !attached;
       const data = (attached ?? cabin).userData;
       if (!f) {
-        if (!attached) turnWheel(data,car.steer);
+        if (!attached) turnWheel(data,handwheelSteer(car));
         const action = player?.driverAction;
         const local=action?.car===car && driver===player._cit ? action : null;
         if(!attached) data.phone?.update(local?.phone);

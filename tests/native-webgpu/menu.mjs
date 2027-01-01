@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
 import {join} from 'node:path';
 
-let step=0,last=0,body;
+let step=0,last=0,body,adultWoman;
 const file=name=>join(process.env.ATC_OUTPUT,name+'.png');
 export async function menu({ui,display,selected,portrait}){
   assert.equal(display.device,selected.device);
@@ -23,6 +23,17 @@ export async function menu({ui,display,selected,portrait}){
     const c=document.querySelector('.fp-stage canvas');
     if(!c||!portrait(c))return;
     assert.equal(c.dataset.api,'webgpu');
+    if(document.querySelector('.fp-go.fp-new')){
+      assert(ui.click('.fp-new'));
+      return;
+    }
+    const name=document.querySelector('.fp-name input');
+    if(name){
+      name.value='Roman Čáp';
+      name.dispatchEvent(new window.Event('input',{bubbles:true}));
+      assert(ui.click('.fp-go'));
+      return;
+    }
     assert.match(c.dataset.body,/^hg_/);
     if(document.querySelector('.fp-go')?.textContent.includes('Pokračovat')){
       body=c.dataset.body;
@@ -52,7 +63,19 @@ export async function menu({ui,display,selected,portrait}){
     const isFace=step===5;
     if(!portrait(c)||!document.querySelector(isFace?'[data-face]':'[data-body-field]'))return;
     assert.equal(c.dataset.api,'webgpu');
-    assert.equal(document.querySelectorAll('.fp-fields input[type=range]').length,isFace?50:4);
+    if(isFace){
+      const {creatorOptions}=await import('../../js/characters/appearance.js');
+      const selectedBody=creatorOptions().identities.find(person=>person.id===body);
+      assert(selectedBody);
+      const age=document.querySelector('.fp-fields input[data-age]');
+      assert.ok(age && ui.hits.some(h=>h.el===age));
+      adultWoman=selectedBody.sex==='f' && age.valueAsNumber>=18;
+    }
+    const fields=isFace?'input[data-face]':'input[data-body-field]';
+    const sliders=document.querySelectorAll('.fp-fields '+fields);
+    assert.equal(sliders.length,isFace?50:adultWoman?4:2);
+    assert.ok([...sliders].every(input=>input.type==='range'));
+    if(!isFace)assert.ok([...sliders].every(input=>ui.hits.some(h=>h.el===input)));
     assert.equal(document.querySelector('.fp-go').textContent,isFace?'Další':'Začít v Pardubicích');
     assert(ui.click('.fp-go'));next();
   }

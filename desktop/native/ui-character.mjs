@@ -12,9 +12,11 @@ export class Characters extends Forms {
     this.box(x,y,w,h,over?'#374d65':'#24354a',7);
     if(image){
       g.save();g.clip();
-      const scale=Math.max(w/image.width,h/image.height);
+      // Fit the whole face above the caption, including the chin and hair.
+      const photoHeight=caption?h-20:h;
+      const scale=Math.min(w/image.width,photoHeight/image.height);
       const width=image.width*scale,height=image.height*scale;
-      g.drawImage(image,x+(w-width)/2,y,width,height);
+      g.drawImage(image,x+(w-width)/2,y+(photoHeight-height)/2,width,height);
       g.restore();
     }
     if(caption){
@@ -38,8 +40,21 @@ export class Characters extends Forms {
         this.text(label(node),x,y+18,16,accent,730,w);
         y+=36;
       }else if(node.matches('.fp-tabs')){
-        if(buttons.length)y=this.buttons(buttons,x,y,w,34);
-        else{this.text(label(node),x,y+11,18,accent,750,w);y+=25;}
+        for(const b of buttons){
+          const chosen=b.getAttribute('aria-pressed')==='true';
+          this.button(b,x,y,w,60,{text:''});
+          this.text(label(b.firstElementChild),x+12,y+18,18,chosen?accent:white,750,w-170);
+          this.text(label(b.querySelector('span')),x+w-12,y+18,14,soft,600,150,'right');
+          this.text(label(b.lastElementChild),x+12,y+42,14,soft,550,w-24);
+          y+=68;
+        }
+      }else if(node.matches('.atc-age,.atc-measures > label')){
+        const input=node.querySelector('input[type=range]');
+        if(input)y=this.field(input,x,y,w,input.getAttribute('aria-label'));
+      }else if(node.matches('.fp-name')){
+        y=this.field(node.querySelector('input'),x,y,w,label(node));
+      }else if(node.matches('p.fp-details')){
+        y=this.paragraph(label(node),x,y,w,14)+6;
       }else if(node.matches('.fp-fields,.atc-cr-list,.fp-details,.atc-face,.atc-face-list')){
         y=this.draft(node,x,y,w);
       }else if(node.matches('.fp-stats')){
@@ -55,7 +70,7 @@ export class Characters extends Forms {
         y+=39;
       }else if(node.matches('.atc-cr-faces')){
         const step=(w+6)/5;
-        const height=87;
+        const height=128;
         for(const [i,b] of buttons.entries())this.tile(b,x+i%5*step,y+Math.floor(i/5)*height,step-6,height-6);
         y+=Math.ceil(buttons.length/5)*height+2;
       }else if(node.matches('.atc-cr-detail')){
@@ -129,8 +144,10 @@ export class Characters extends Forms {
       this.buttons(actions.querySelectorAll('button'),x,y,w,49);
     }else if(actions.querySelector('.fp-back')){
       const back=actions.querySelector('.fp-back');
-      const width=back.hidden?190:110;
-      this.button(back.hidden?actions.querySelector('.fp-random'):back,x,y,width,49);
+      const dice=actions.querySelector('.fp-random:not([hidden])');
+      const width=dice?285:110;
+      this.button(back,x,y,100,49);
+      if(dice)this.button(dice,x+110,y,175,49,{size:15});
       this.button(actions.querySelector('.fp-go'),x+width+10,y,w-width-10,49,{primary:true,size:17});
     }else{
       const primary=actions.querySelector('.fp-go');

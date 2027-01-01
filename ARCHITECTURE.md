@@ -992,7 +992,7 @@ Czech lines**, spoken aloud and shown in a bubble over the speaker's head.
     js/chatbubbles.js    THE RENDERER. A sprite with a canvas texture. No
                          timers, no policy; it is handed a list of live
                          utterances once a frame and draws them.
-    scripts/gen-voices.mjs  Renders every line to mp3 through ElevenLabs.
+    scripts/gen-voices.mjs  Checks street recordings and stages individual Seed Audio 1.5 pickups.
 
 The split between the brain and the renderer is what makes `tests/chatter.test.mjs`
 possible: 31 assertions about casting, gender, cooldowns and conversation
@@ -1027,9 +1027,8 @@ waiting for the day sky.js grows a rain cloud.
 
 ## The cast is four, and a citizen keeps their voice
 
-Two men, two women. **Every line is rendered by every cast member who could say
-it** — 898 clips — and that is what buys the property worth having: a citizen's
-voice is `hash32(seed)` off the same integer that already picked their jacket,
+Two men, two women. The cast list maps the lines to 905 recordings. A citizen’s
+voice follows the same seed that already picked their jacket,
 so it never changes between sentences, holds across both halves of a
 conversation, and is the same voice on a co-op partner's machine. A per-person
 pitch offset of ±7 % on top of four recordings is what stops forty walkers
@@ -1118,34 +1117,37 @@ Bubbles are screen-referred sprites scaled off view distance, so pumping them
 before the camera moves sizes every one of them against last frame — visible as
 a bubble that lags a hard corner.
 
-## Generating the voices
+## Street voice recordings
 
-    ELEVENLABS_API_KEY=sk_... node scripts/gen-voices.mjs
+The 1 January 2027 street set was performed by four synthetic Czech voices
+using Seed Audio 1.5 through Segmind. Each voice started with a separate
+casting take. Subsequent batches used that voice as a reference. The takes
+were split at pauses, levelled and encoded as 44.1 kHz mono MP3 at 96 kbps.
+The ID3 title stores the Czech line and the comment identifies the provider.
 
-904 clips, ~26 000 characters, `eleven_v3` with `language_code: 'cs'`. Each
-line's `tts` field (an English delivery direction) is prepended as a bracketed
-tag — **verified by transcribing the output that v3 shapes the delivery without
-speaking the tag**. `stability: 0.35` is what lets a shout be a shout; the
-default sits the model in its audiobook register, which is the most common way
-street dialogue comes back sounding like a museum guide.
+There are 909 street files. Four older variants outside the current cast list
+were also re-recorded with feminine endings. The ambulance and Anti Strike clips in the same folder
+have separate owners. Each driver draws from five reactions, including shared
+street lines. Only m1 says “Hej! To je moje auto!” The two old protest files
+under `sounds/` are outside the street selection.
 
-Only missing files are billed. Concurrency is **3**: at six, a Creator-tier key
-answers ~180 clips and 429s the other 720 — measured. 429 and 5xx retry with
-jittered exponential backoff; a non-429 4xx fails immediately, because waiting
-does not fix being wrong. `--stale` deletes orphaned mp3s.
+## Verification and pickups
 
-**Editing a line's text does not orphan its mp3** — same id, same filename — so
-the bubble would read one sentence while the voice said another. Delete those
-by hand or `FORCE=1`.
+    node scripts/gen-voices.mjs --stale
+    ~/.local/bin/atc-heavy --status
+    ~/.local/bin/atc-heavy -- node --max-old-space-size=4096 --test --test-concurrency=1 tests/chatter*.test.mjs
 
-## Verification
+The first command checks source and text tags offline and lists unassigned
+variants without deleting anything. For an authorized paid pickup, provide
+`SEGMIND_API_KEY` in the environment. The following command needs a free slot.
 
-    npm test          # tests/chatter.test.mjs — 38 assertions
+    ~/.local/bin/atc-heavy -- node --max-old-space-size=4096 scripts/gen-voices.mjs --render <id__cast> <new-directory>
 
-The one that matters most is *"every line a citizen can say has a clip rendered
-in their own voice"*: it walks 270 seeds × 240 lines and asserts the file the
-game will ask for is one the generator was told to produce. Nothing else in the
-build connects those two halves, and a mismatch is inaudible rather than loud.
+This requests one take using an existing synthetic street voice. The output
+directory must be new. It holds the request description, raw take and tagged
+MP3. Listen for wording, timing and level before replacing the matching file.
+An interrupted request may already have incurred a charge. Check its status
+before submitting again.
 
 ---
 

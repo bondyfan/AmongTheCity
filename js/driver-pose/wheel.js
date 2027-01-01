@@ -4,6 +4,50 @@ import { CAR } from '../config.js';
 // Vehicles owns this set, including removals and streaming. Keep no second fleet.
 export const fleets = new WeakMap();
 
+// Keep one unwrapped angle per driver's seat, across camera cuts. Work in
+// road-wheel radians so the normal 11:1 column and the short yoke can still
+// use turnWheel's exact lock stops. Only the hands and column read this.
+const motions = new WeakMap();
+// setDriver supplies a fresh portrait even when the same person re-enters.
+const seatKey = car => car.mesh?.userData?.carState?.driver ?? car;
+
+export function handwheelMotion(car) {
+  const driver = car.seats?.[0];
+  if (!driver || car.ai || car.proxy || car.armourKind) return;
+  const key = seatKey(car);
+  let m = motions.get(key);
+  if (!m || m.driver !== driver || m.rack !== car.steer) {
+    m = { driver, angle:car.steer, rack:car.steer, velocity:0, yoke:car.kind==='roadster' };
+    motions.set(key,m);
+  }
+  return m;
+}
+
+export function handwheelSteer(car) {
+  const m = motions.get(seatKey(car));
+  return m && m.driver === car.seats?.[0] && m.rack === car.steer ? m.angle : car.steer;
+}
+
+// Follow the same request as the tyres, not their delayed angle. A tap can
+// therefore release immediately, without winding further towards full lock.
+// Integrate once per tyre substep, never per camera or reflection pass.
+export function windWheel(m, target, rack, dt, drifting = false) {
+  m.rack = rack;
+  const error = target - m.angle;
+  const reversing = target*m.angle < 0;
+  // About 630 deg/s winding on, faster when feeding the rim back through
+  // the palms. The yoke covers a much shorter arc without a hand shuffle.
+  const limit = drifting || Math.abs(m.angle) > CAR.steerMax ? 1.9 :
+    m.yoke ? 1.8 : reversing ? 1.46 : target === 0 ? 1.21 : 1;
+  const wanted = MathUtils.clamp(error*11, -limit, limit);
+  m.velocity += (wanted - m.velocity) * (1 - Math.exp(-44*dt));
+  const step = m.velocity*dt;
+  if (Math.abs(error) < 1e-6 || (step*error > 0 && Math.abs(step) >= Math.abs(error))) {
+    m.angle = target;
+    m.velocity = 0;
+  } else m.angle += step;
+}
+
 export function turnWheel(cabin, steer) {
   const { steering, badge, fixedHub } = cabin;
   const ratio = steering.geometry.userData.grip.yoke ? 1.34 / CAR.steerMax : 11;

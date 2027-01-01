@@ -3,7 +3,7 @@ export function keyCodes(scancodes){
   const names={SPACE:'Space',ESCAPE:'Escape',LSHIFT:'ShiftLeft',RSHIFT:'ShiftRight',
     LCTRL:'ControlLeft',RCTRL:'ControlRight',LEFT:'ArrowLeft',RIGHT:'ArrowRight',
     UP:'ArrowUp',DOWN:'ArrowDown',RETURN:'Enter',BACKSPACE:'Backspace'};
-  for(const letter of 'WASDEFCVQHR')names[letter]='Key'+letter;
+  for(const letter of 'WASDEFCVQHRU')names[letter]='Key'+letter;
   for(let i=0;i<10;i++)names[i]='Digit'+i;
   for(const n of [1,6,8,9,10,11])names['F'+n]='F'+n;
   return new Map(Object.entries(names).map(([name,value])=>[scancodes[name],value]));

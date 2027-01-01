@@ -21,7 +21,7 @@ Toto je nepodepsaná testovací verze pro Windows 10 a 11 s Direct3D 12. Windows
 3. První měření zkus na místě u hlavního nádraží. Stiskni **F8** a nech hru
    30 sekund běžet v popředí. **F9** pak zkopíruje výsledek do schránky.
    Pošli ho spolu s informací, zda jsi stál na místě nebo jel autem.
-4. Nasedni přes **E**, stiskni **F** pro nastartování a zkus druhé měření
+4. Nasedni přes **E**, podrž **F** pro nastartování a zkus druhé měření
    za jízdy. Při porovnání s webem zachovej stejné rozlišení i kvalitu.
 
 Výsledek posledního dokončeného měření je v souboru
@@ -34,7 +34,9 @@ místní cesty. Další spuštění nahradí předchozí log.
 | --- | --- |
 | W A S D | Pohyb a řízení |
 | E | Nastoupit, vystoupit nebo použít blízký objekt |
-| F | Nastartovat nebo vypnout motor |
+| F | Přepnout světla |
+| Podržet F při stání | Nastartovat nebo vypnout motor |
+| Podržet U u stojanu | Doplnit palivo nebo nabít auto |
 | C | Přepnout pohled |
 | Pravé tlačítko a pohyb myší | Rozhlížení |
 | Kolečko | Přiblížit a oddálit |

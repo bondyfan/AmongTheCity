@@ -1,7 +1,7 @@
 import { audioGraph, cachedSound, gainAt, panAt, warmSounds } from './audio.js';
 import { getSettings } from './settings.js';
 
-// Original Czech Sound takes, mono, with the telephone band already filtered.
+// Czech voices by Seed Audio 1.5 via Segmind. The funeral service has a telephone filter.
 // Speaker, offset and length in ms. The caller holds the remote voice as well.
 export const RESCUE_BANK = 'v/rescue-cz';
 export const LINES = {

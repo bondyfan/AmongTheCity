@@ -105,7 +105,7 @@ export async function play(test){
         ready=true;
         console.log('Native API verified',a.graphicsApi,display.mode,display.scene.width,display.scene.height);
         if(test?.entered){await test.entered({game,display,hud,state,meter,selected});break;}
-        notice('E   Nastoupit do auta     ·     F   Motor     ·     F1   Ovládání',8000);
+        notice('E   Nastoupit   ·   F   Světla   ·   Podrž F při stání   Motor   ·   F1   Ovládání',8000);
       }
       if(now>=nextHud){
         if(now>clearAt)state.message='';

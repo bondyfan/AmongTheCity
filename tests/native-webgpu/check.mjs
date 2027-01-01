@@ -19,18 +19,26 @@ export async function check({win,sdl,game,display,hud,state,meter,selected,activ
   const {peopleStats}=await import('../../js/characters/peopleload.js');
   const people=peopleStats();
   assert(people.state==='ready'&&!people.failed.length);
+  // The guest uses calendar weather, even when the station fixture stores
+  // a summer preference. Pin only this in-memory vegetation check to July.
+  Object.assign(a.settings,{season:'summer',weather:'clear'});
   const grass=a.scene.userData.grass;
+  // The loading screen observes submission on one frame and acknowledges
+  // completion on the next. Simulation steps alone cannot reveal the scene.
+  const deadline=performance.now()+90000;
+  while(document.getElementById('enter-overlay') && performance.now()<deadline)await frame();
+  assert(!document.getElementById('enter-overlay'));
   for(let i=0;i<650;i++){
     a.stepGame(1/60,1/60);
-    if(i>60&&!document.getElementById('enter-overlay')&&grass.ready&&photos.loaded+photos.failed===photos.requested)break;
+    if(i>60&&grass.ready&&a.world.built.size>100&&photos.loaded+photos.failed===photos.requested)break;
     await wait(1);
   }
-  assert(!document.getElementById('enter-overlay'));
   activate();
   await frame();
   await frame();
   assert(groundCount()>0);
   function groundCount(){return gpu.draws.opaque.filter(d=>d.material.userData.photoAt).length;}
+  console.log('Station',a.world.built.size,'chunks',grass,'photos',photos);
   assert(grass.ready&&grass.turf>0&&grass.tuft>0&&a.world.built.size>100);
   assert(a.trees.canopyPatch()?.count>0&&a.traffic.cars.size>0);
   assert(gpu.post.data[74]>0&&gpu.frame[371]>0&&gpu.frame[390]>0);
@@ -57,11 +65,23 @@ export async function check({win,sdl,game,display,hud,state,meter,selected,activ
   steps(182);
   console.log('Boarded',a.game.car?.kind,a.game.car?.ignition,document.getElementById('action-hint').textContent);
   assert(a.game.car,'Board the starting car with E');
-  if(a.game.car){
-    if(a.game.car.ignition==='off')tap('F');
-    await wait(1250);steps(110);
-    console.log('Ignition',a.game.car.ignition);assert.equal(a.game.car.ignition,'running');
+  const driver=a.game.car;
+  for(let i=0;i<180&&(a.player.doorAnim||a.player.boarding||!a.player.driverAction);i++)steps(1);
+  await wait(20);
+  assert(!a.player.doorAnim && a.player.inCar===driver);
+  if(driver.ignition==='off'){
+    const {stopped}=await import('../../js/ignition.js');
+    console.log('Ready to start',driver.kind,stopped(driver),driver.speed,driver.fuel,document.body.dataset.panelOpen);
+    assert.ok(stopped(driver));
+    key('F');
+    try {
+      assert(a.input.keys.has('KeyF'));
+      for(let i=0;i<50 && driver.ignition==='off';i++){await wait(16);steps(1);}
+    } finally {key('F',false);}
+    console.log('Starter',driver.ignition);
   }
+  for(let i=0;i<100 && driver.ignition==='cranking';i++){await wait(16);steps(1);}
+  console.log('Ignition',driver.ignition);assert.equal(driver.ignition,'running');
   const {x,z}=a.player.pos;
   key('W');assert(a.input.keys.has('KeyW'));steps(100);key('W',false);
   assert(!a.input.keys.has('KeyW'));
