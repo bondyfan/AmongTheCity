@@ -59,8 +59,11 @@ export function slideCargo(car,e,dt,list,open) {
   const base=support(car,e), prev=e.slide??base;
   const dx=prev.x-base.x,dz=prev.z-base.z,c=cos(car.heading),s=sin(car.heading);
   const v={x:dx*c-dz*s,z:dx*s+dz*c};
-  const pitch=(car._gp||0)+car.mesh.userData.body.rotation.x;
-  const roll=(car._gr||0)+car.mesh.userData.body.rotation.z;
+  const body=car.mesh.userData.body;
+  const tilt=body.userData?.bedTilt;
+  const bed=tilt?.active ? tilt : body.rotation;
+  const pitch=(car._gp||0)+bed.x;
+  const roll=(car._gr||0)+bed.z;
   const normal=max(0,gravity*cos(roll)*cos(pitch));
   const n=Math.ceil(min(dt,.25)*90), h=min(dt,.25)/n;
   const ax=-gravity*sin(roll),az=gravity*sin(pitch);

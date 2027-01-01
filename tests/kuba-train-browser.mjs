@@ -188,7 +188,19 @@ try {
   } else {
     await waiting('Parking');
     await page.evaluate(()=>{guided=true;});
+    // The test walker follows the pin. Also supply a real keyboard movement
+    // so the mission can distinguish the keyboard from a touch stick.
+    await page.keyboard.down('w');
+    try {
+      await page.locator('.kb-sprint').waitFor({state:'visible',timeout:24000});
+      const tip=await page.locator('.kb-sprint').innerText();
+      assert.match(tip,/Shift/i);
+      assert.match(tip,/2×/);
+      console.log('Sprint tip',tip);
+      if (process.env.CAPTURE_DIR) await page.screenshot({path:process.env.CAPTURE_DIR+'/train-sprint.jpg'});
+    } finally { await page.keyboard.up('w'); }
     await wait(()=>!path.length && document.querySelector('.kb-objective')?.textContent.includes('Jízdenky'),70000);
+    assert.equal(await page.locator('.kb-sprint').count(),0);
     await press('e');
     await page.locator('.atc-pn-row').filter({hasText:'Rychlík'}).locator('button').click();
     await press('Escape');

@@ -1,4 +1,5 @@
 import { airPavement, beyondThreshold } from './airfield-paving.js';
+import { gatePavingY } from './zelena-brana.js';
 import { miruLandingY } from './miru-landing.js';
 import { bayFloor } from './k-silu.js';
 import { stationFloor } from './police-station/site.js';
@@ -2008,6 +2009,8 @@ export class CityWorld {
     const airborne = ds < 6 && near >= track.y + 0.6;
     const s = follow ? this._surfaceY(x, z, track.y, 0.45 + ds * 0.22, track)
       : this._surfaceY(x, z, near, airborne ? 0 : SNAP_UP);
+    const setts=gatePavingY(this.city,this.terrain,x,z);
+    if (setts!=null) s.y=setts;
     const landing=miruLandingY(this.city,this.terrain,x,z,true);
     if (landing!=null && Math.abs(landing-s.y)<.5) s.y=landing;
     if (z> -5424 && z< -5399 && region().czech) {
@@ -2175,6 +2178,8 @@ export class CityWorld {
     if (this.circuit?.covers(x,z)) return this.circuit.contact(x,z,null,_surf).y;
     const apron = this.cape?.apronY(x,z) ?? bayFloor(this.city,x,z);
     if (apron != null) return apron;
+    const setts=gatePavingY(this.city,this.terrain,x,z);
+    if (setts!=null) return setts;
     const landing=miruLandingY(this.city,this.terrain,x,z);
     if (landing!=null) return landing;
     if (z> -5424 && z< -5399 && region().czech) {

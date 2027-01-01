@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { makeArms, linkArm, pose } from './arms.js';
 import { seatedBody } from './anatomy.js';
 import { Steering } from './steering.js';
+import { IgnitionHand } from './ignition.js';
 import { Indoor } from './indoor.js';
 
 const shoulder = new THREE.Vector3();
@@ -64,6 +65,7 @@ export class FirstPerson {
     this.root.isFirstPerson = true;
     this.root.name = 'First person arms';
     this.steering = new Steering();
+    this.ignition = new IgnitionHand();
     this.indoor = new Indoor();
     this.time = 0;
   }
@@ -71,6 +73,7 @@ export class FirstPerson {
     const cabin = car?.rotorSpeed !== undefined && seat && !seat.driver ? car._body : car?.mesh?.userData.cabin;
     const parent = cabin ?? (onFoot ? scene : null);
     const root = this.root;
+    if (this.ignition.car && (!seat?.driver || !cabin || this.ignition.car !== car)) this.ignition.reset();
     if (root.parent !== parent || this.travel !== travel) {
       this.travel = travel;
       root.removeFromParent();
@@ -104,8 +107,9 @@ export class FirstPerson {
     this.body.fit(seat, player._cit);
     if (travel?.boat) return;
     if (seat.driver) {
-      const action = player.driverAction;
-      this.steering.step(arms, cabin.userData.steering, seat, dt, this.time, action?.car === car ? action : null);
+      const action = player.driverAction?.car === car ? player.driverAction : null;
+      const grip = this.ignition.weight && !action?.weight ? this.ignition : action;
+      this.steering.step(arms, cabin.userData.steering, seat, dt, this.time, grip);
     } else {
       // A passenger's hands rest on their own lap, even when looking left.
       for (const arm of arms) {

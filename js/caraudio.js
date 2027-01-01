@@ -25,6 +25,7 @@ import {
 } from './audio.js';
 import { CarVoices } from './carvoices.js';
 import { voiceKey, engineKind } from './enginekinds.js';
+import { startRevs } from './engine-start.js';
 import { makeDrivetrain, drivetrainStep } from './drivetrain.js';
 import { cobbleAt } from './roadsurface.js';
 import { stopStarter } from './starter.js';
@@ -39,10 +40,10 @@ let onNew = false, onOld = false;   // which engine voice is running for the pla
 let forceOld = false;
 // The drift cars need a live drivetrain for the tailpipe even before the
 // audio context is unlocked. Both sound paths consume this same step.
-let driftDrive = null, driftCar = null;
+let driftDrive = null, driftCar = null, startingDrive = null;
 function clearDriftDrive() {
   if (driftCar) driftCar.afterfire = null;
-  driftCar = driftDrive = pl.drivetrain = null;
+  driftCar = driftDrive = startingDrive = pl.drivetrain = null;
 }
 let player = null;               // this frame's state of the player's car
 const pl = { speed: 0, throttle: 0, slip: 0, brake: 0, cobble: 0 };
@@ -155,7 +156,16 @@ export function carDrive(dt, car, load, gas, hb, city) {
     car.afterfire = driftDrive.afterfire;
   }
   pl.pitch = car.mesh?.userData?.carState?.body?.carFinish?.pitch ?? 1;
-  if (onOld) engineSet(v, Math.max(load, .26 * pl.flare), driftDrive, pl.pitch);
+  // Keep the gauge and the fallback motor in step even while AudioWorklet
+  // is unavailable. The regular mixer applies this on its own drivetrain.
+  if (!onNew && pl.flare && kind && engineKind(kind)) {
+    if (!driftDrive) {
+      startingDrive ??= makeDrivetrain(engineKind(kind).box, kind);
+      drivetrainStep(startingDrive, v, load, dt, car.slip01);
+    }
+    startRevs(driftDrive ?? startingDrive, kind, pl.flare);
+  } else startingDrive = null;
+  if (onOld) engineSet(v, Math.max(load, .46 * pl.flare * pl.flare), driftDrive ?? startingDrive, pl.pitch);
   else engineDuck(v);
   let brake = gas < 0 && car.speed > 0.05 ? -gas : gas > 0 && car.speed < -0.05 ? gas : 0;
   if (hb && brake < 0.5) brake = 0.5;
@@ -205,5 +215,5 @@ export function carHorn(model = kind) {
 export function carAudioForceOld(on) { forceOld = !!on; }
 /** 'loading' | 'ready' | 'none' | 'off', and the player's drivetrain when ready. */
 export function carAudioState() {
-  return { stage: ['off', 'none', 'loading', 'ready'][stage + 1], drivetrain: driftDrive ?? (onNew ? voices?.player : null), voices };
+  return { stage: ['off', 'none', 'loading', 'ready'][stage + 1], drivetrain: driftDrive ?? startingDrive ?? (onNew ? voices?.player : null), voices };
 }

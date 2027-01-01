@@ -7,7 +7,7 @@ import { panelGeometry } from './instruments.js';
 import { classicCabin } from './classic-gauges.js';
 import { roadsterDoor, roadsterDash, roadsterYoke } from './roadster-cabin.js';
 import { classicDashboard } from './classic-dashboard.js';
-import { phoneHolder, phoneParts } from './phone-holder.js';
+import { phoneHolder, phoneParts, phoneShell } from './phone-holder.js';
 import { phoneDisplay } from './dashboard-phone.js';
 import { octaviaCabin } from './octavia-display.js';
 import { octaviaDash, octaviaDoor } from './octavia-cabin.js';
@@ -46,6 +46,10 @@ function kit(soup = new Soup(true), uv = [], frame = null) {
     return geo;
   }
   return { put, block, build, inFrame: matrix => kit(soup, uv, matrix) };
+}
+
+export function pocketPhone() {
+  return new THREE.Mesh(phoneShell(kit), dashboardMaterial);
 }
 
 // Parent to the door cards, so the extra trim disappears with the closed

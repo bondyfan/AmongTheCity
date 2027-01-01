@@ -203,6 +203,7 @@ import { trainPassengers } from './trainpeople.js';
 import { boardingMode } from './premium/rail/boarding.js';
 import { tickets, sayText } from './tickets.js';
 import { makePhone } from './phone.js';
+import { Handheld } from './phone-in-hand.js';
 import { makePhoneHome } from './phone-home.js';
 import { storyPanelOpen } from './welcome/activity.js';
 import { createHall } from './anti-strike/hall.js';
@@ -1070,6 +1071,23 @@ let trains = null;     // České dráhy on the real 532 km network
 let trainPeople = null; // who sits in the one near the player (js/trainpeople.js)
 let express = null;    // the R train Pardubice - Praha on top of them (js/express.js)
 let phone = null, phoneHome = null, ticketScreen = null, dealer = null, antiStrike = null;
+const handheld = new Handheld();
+function phoneMount() {
+  const c = game.car;
+  return c && c === player.inCar && player.seat === 0 && classicCabin(c.kind) ? c : null;
+}
+function interruptPhone() {
+  phone?.close();
+  handheld.reset();
+}
+function phoneInterrupted() {
+  // doorAnim is only the leaf closing behind us. The panel can already
+  // open, while walkingNow() waits for the hand to let go of the door.
+  return vitals.down() || arrest || storyOver || hospitalExit || raceArrival || cityReveal || raceSession?.finished ||
+    welcome?.filming || player.ragdoll || player.boarding || player.exiting || player.held || player.vault;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) interruptPhone(); });
+window.addEventListener('pagehide', interruptPhone);
 let theftActivity = null;
 let traders = null;
 let weapons = null;  // the rocket pod under that machine, and what it does to walls
@@ -1439,22 +1457,30 @@ function updateCamera(dt) {
     armSeat.driver = game.car === c;
     const action = player.driverAction;
     const focus = action?.car === c ? action.focus : 0;
+    const key = firstPerson.ignition, now = performance.now();
+    key.update(firstPerson.root, fpView ? c : null, a, action, ignitionKey.preview(c,now), now,
+      drag.x || drag.y || input.mouse.right || Math.abs(fpPitch)>.22 || Math.abs(view.yaw-c.heading)>.35 ||
+      Math.abs(c.speed)>1 || document.body.dataset.panelOpen);
+    const look = key.glance;
+    if (look) view.x += key.side*.086*look;
     // Lean into the cabin to leave room between the eye, grip and side glass.
     if (action?.passenger && focus) view.x -= .145 * focus * action.side;
     positionDriverEye(camera, c, a, view);
     c.mesh?.userData.cabin?.userData.panel.update(dt,
       game.car === c || c.proxy ? carAudioState().drivetrain : null,
-      minimap, placeFinder?.street, tod(), sky?.nightK, radio.car === c ? radio : null);
+      minimap, placeFinder?.street, tod(), sky?.nightK, radio.car === c ? radio : null,
+      phone?.dock === c ? phone.display : null);
     camInit = true;
     camShake();
-    const yaw = glance ? c.heading + insertion.yaw : camYaw;
-    const pitch = glance ? insertion.pitch :
-      fpPitch + view.pitch + focus*.10 + (c._gp ?? 0) * Math.cos(yaw - c.heading);
+    const yaw = look ? THREE.MathUtils.lerp(camYaw,c.heading+key.yaw,look) :
+      glance ? c.heading + insertion.yaw : camYaw;
+    const normalPitch = fpPitch + view.pitch + focus*.10 + (c._gp ?? 0) * Math.cos(yaw - c.heading);
+    const pitch = look ? THREE.MathUtils.lerp(normalPitch,key.pitch,look) : glance ? insertion.pitch : normalPitch;
     const cp = Math.cos(pitch);
     camera.lookAt(camera.position.x - Math.sin(yaw) * cp * 12,
                   camera.position.y + Math.sin(pitch) * 12,
                   camera.position.z - Math.cos(yaw) * cp * 12);
-    applyLens(dt, FP_FOV + Math.min(1, Math.abs(c.speed) / CAR.vmax) * 3, FP_NEAR);
+    applyLens(dt, FP_FOV - 12*look + Math.min(1, Math.abs(c.speed) / CAR.vmax) * 3, FP_NEAR);
     return;
   }
 
@@ -1758,7 +1784,8 @@ function updateCamera(dt) {
       return;
     }
   }
-  applyLens(dt, fov, home?.inside ? .075 : CAM_NEAR);
+  const reading = handheld.lift && !_selfHidden && handheld.shoulder(camera, player, world.interiors);
+  applyLens(dt, reading ? THREE.MathUtils.lerp(fov, 47, reading) : fov, home?.inside || reading ? .075 : CAM_NEAR);
 }
 
 // ---------- what the player can actually see ----------
@@ -2285,8 +2312,7 @@ input.onKey('KeyT', () => {
 });
 // The story keeps its own phone. L remains a direct shortcut to tickets.
 function showPhone(screen) {
-  if (raceArrival || cityReveal || raceSession?.finished) return;
-  if (game.mode !== 'play' || antiStrike?.open || !phone || !screen || storyOver || arrest || vitals.down() || spaceflight?.active) return;
+  if (game.mode !== 'play' || antiStrike?.open || !phone || !screen || phoneInterrupted() || spaceflight?.active) return;
   if (phone.isOpen && phone.screen===screen) { phone.close(); return; }
   if (journey || meeting || heist) { ui_hint('Mobil teď nech v kapse'); return; }
   if (worldMap?.open || (document.body.dataset.panelOpen && !anyPanelOpen())) return;
@@ -2307,6 +2333,7 @@ window.addEventListener('atc:closet',showCloset);
 input.onKey('KeyL', () => showPhone(ticketScreen));
 function openMobile() {
   if (worldMap?.open) worldMap.toggle(false);
+  if (phone?.dock) return phone.close();
   if (welcome?.answer()) return;
   showPhone(phoneHome);
 }
@@ -4799,7 +4826,7 @@ async function boot(graphicsReady, memoryLoan) {
   });
   tickets.say = (event, data) => { const t = sayText(event, data); if (t) policeToast(t.text, t); };
   if (!net) warmVictory();
-  phone = makePhone({ clock: () => $id('tod-clock')?.textContent ?? '' });
+  phone = makePhone({ clock: () => $id('tod-clock')?.textContent ?? '', mount: phoneMount });
   ticketScreen = ticketApp({ tickets, trains, get express() { return express; }, player, money: wallet.money });
   // its floor, walls and doors, for the walker (js/city.js, js/railbarrier.js)
   world.rideDeck = trains.deck;
@@ -6347,6 +6374,13 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   if (visibleSeconds) welcome?.update(dt, visibleSeconds);
   // Traffic and scripted poses may have taken the cover away after movement.
   if (player.cover && (!coverAvailable() || lostVehicle(player,world))) leaveCover(player,input);
+  if (phone?.isOpen || handheld.lift) {
+    if (phoneInterrupted() || (phone.isOpen && phone.dock !== phoneMount())) interruptPhone();
+    else handheld.advance(dt, phone.isOpen, graphics.active === 'webgpu' && walkingNow() &&
+      !player.bike && !hunting?.handsBusy && !world.clubs?.dancing && !world.clubs?.ride &&
+      !shopping() && !theftActivity?.busy && !placement?.view && !document.hidden &&
+      (phone.isOpen || (!fistsBusy() && !footCombat?.armed && !combat?.stance)));
+  }
   updateCamera(dt);
   if (visibleSeconds) welcome?.afterCamera(dt);
   if (visibleSeconds && raceArrival) {
@@ -6483,6 +6517,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   }
   firstPerson.step(dt, scene, camera, player, armSeat && fpVehicle(), armSeat,
     armFoot, world.interiors, combat, footCombat, armTravel && travelView);
+  if (handheld.lift) handheld.pose(phone, player, armFoot && firstPerson, camera, world.interiors);
   updateStars();
   // Only a car a HUMAN is driving burns — fuel.burn refuses anything with an
   // .ai, so the traffic schedule can never be stranded by a system it does not

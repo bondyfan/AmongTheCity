@@ -12,6 +12,7 @@
 import { makeDrivetrain, drivetrainStep, throttleFromMotion } from './drivetrain.js';
 import { makeThrustDrive, thrustStep } from './thrustdrive.js';
 import { vehicleVoice, voiceKey, voiceClass } from './enginekinds.js';
+import { startRevs } from './engine-start.js';
 import { assignVoices } from './voicebudget.js';
 
 // Mirrors of the layout constants in public/worklets/carmixer.js. That file is
@@ -109,13 +110,7 @@ export class CarVoices {
             f[b + F_VR] = cause === 'shift' ? 1 : cause === 'lift' ? 2 : 0;
           }
         }
-        // Brief fast idle after the first firing. The pedal takes over as
-        // soon as it asks for more, in the very same voice and gear.
-        if (player.flare) {
-          const lift = p.K.eng.diesel ? 380 : 660;
-          p.dt.rpm = Math.max(p.dt.rpm, p.dt.B.idle + lift * player.flare);
-          p.dt.load = Math.max(p.dt.load, p.dt.B.idleLoad + .36 * player.flare);
-        }
+        if (player.flare) startRevs(p.dt, p.kind, player.flare);
         f[b + F_RPM] = p.dt.rpm; f[b + F_LOAD] = p.dt.load; f[b + F_CUT] = p.dt.cut;
         // The dump valve sees the throttle plate snap shut before the
         // flywheel slows. A smoothed load would hide the edge at 60 Hz.

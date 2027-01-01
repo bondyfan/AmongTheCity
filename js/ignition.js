@@ -1,6 +1,8 @@
 import { engineKind } from './enginekinds.js';
+import { crankTime, startFlare } from './engine-start.js';
 import { dry } from './fuel.js';
 import { setHeadlights } from './car-lights.js';
+export { crankTime };
 
 const electricCar = car => car.kind === 'tesla' || car.kind === 'roadster';
 const switchable = car => !!engineKind(car.kind) || electricCar(car);
@@ -35,14 +37,6 @@ function shutDown(car) {
   car.flare = 0;
   car.driveLoad = 0;
   return 'stop';
-}
-
-// Time to first sustained firing, in ms. A heavier flywheel spins up more
-// slowly. The starter sound uses this same duration, including on a passenger.
-export function crankTime(kind) {
-  const spec = engineKind(kind);
-  if (!spec) return 0;
-  return spec.air ? 1370 : spec.eng.diesel ? 1120 : spec.eng.cyl === 6 ? 780 : 890;
 }
 
 export function turnKey(car, now) {
@@ -87,13 +81,10 @@ export function ignitionStep(car, now) {
   if (car.ignition === 'cranking') {
     if (now < car.fireAt) return;
     car.ignition = 'running';
-    car.flare = .12;
+    car.flare = startFlare(car.armourDrive?.engine ?? car.kind, now - car.fireAt);
     return 'start';
   }
-  if (car.flare) {
-    const t = (now - car.fireAt) / 1000;
-    car.flare = t >= 1.5 ? 0 : t < .16 ? .12 + 5.5 * t : Math.exp(-3.6 * (t - .16));
-  }
+  if (car.flare) car.flare = startFlare(car.armourDrive?.engine ?? car.kind, now - car.fireAt);
 }
 
 export function ignitionHint(car, showStop = false) {
@@ -116,7 +107,7 @@ export function pumpFor(car, pumpAt) {
   return manual(car) && stopped(car) && car.ignition !== 'cranking' ? pumpAt(car.x, car.z) : null;
 }
 
-const HOLD_MS = 600;
+export const HOLD_MS = 600;
 // Native DOM events can have an epoch timestamp, unlike the simulation clock.
 const eventTime = e => e.timeStamp > 1e12 ? performance.now() : e.timeStamp;
 const blocked = e => e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || editing(e);
@@ -176,5 +167,12 @@ export function bindIgnition(target, driver, pumpAt, toggle, lights) {
   if (target.document?.body && target.MutationObserver)
     new target.MutationObserver(cancel).observe(target.document.body,
       { attributes:true, attributeFilter:['data-panel-open'] });
-  return { press, release, cancel, check, step };
+  // Read-only anticipation for the local driver's hand. Only step/release
+  // may commit the gesture, including on a slow frame or on touch.
+  function preview(car, now) {
+    if (!held || held.car !== car || held.code !== 'KeyF' || !held.eligible || held.consumed ||
+        held.ignition !== car.ignition || !stopped(car) || car.damage >= 1 || dry(car)) return 0;
+    return Math.max(0, Math.min(HOLD_MS, now - held.at));
+  }
+  return { press, release, cancel, check, step, preview };
 }

@@ -1,3 +1,5 @@
+const runHelp = '<b>Shift</b> běh · <b>2× Shift</b> sprint (podruhé drž)';
+
 // Part of the existing HUD, including its map, film and menu visibility.
 export class WeaponHud {
   constructor() {
@@ -44,8 +46,8 @@ export class WeaponHud {
         : gun
         ? '<b>Q</b> do krytu · <b>Pravé</b> mířit · <b>Levé</b> střílet · <b>R</b> přebít · <b>2–8</b> přepínat zbraně · <b>1</b> schovat'
         : mode === 'fists'
-          ? '<b>Levé 3×</b> kombinace · <b>Q</b> do krytu, na volném místě hák · <b>Z</b> hák · <b>V</b> blok · <b>Shift</b> sprint · <b>2–8</b> zbraně'
-          : mode === 'walk' ? this.original + ' · <b>Q</b> do krytu / z krytu · <b>Z</b> hák · <b>2–8</b> zbraně' : this.original;
+          ? '<b>Levé 3×</b> kombinace · <b>Q</b> do krytu, na volném místě hák · <b>Z</b> hák · <b>V</b> blok · ' + runHelp + ' · <b>2–8</b> zbraně'
+          : mode === 'walk' ? this.original + ' · ' + runHelp + ' · <b>Q</b> do krytu / z krytu · <b>Z</b> hák · <b>2–8</b> zbraně' : this.original;
       this.panel.hidden = !gun;
       this.panel.classList.toggle('driving',mode==='driver'||mode==='rider');
     }

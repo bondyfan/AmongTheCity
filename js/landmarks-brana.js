@@ -6,16 +6,12 @@
 // attic gable with lesenes and a row of little arches, and over its arch the
 // relief of the Pernštejn legend after Mikoláš Aleš (1903).
 //
-// Both have a real passage. Zelenobranská street runs through the pair, so the
-// arches are open, vaulted inside and paved, and what stops you is only the
-// masonry either side (branaSolids). The tile has no footway under either
-// gate (covered ways are not in it), so the paving is the model's own:
-// without it the floor of the passage is the aerial photo of the copper roof.
+// The continuous street and the side lane share a cobbled surface
+// (zelena-brana.js). Isolated model previews have no streets.
 
 import { K } from './landmarkskit.js';
 import { fitFrame } from './landmarksframe.js';
 import { archTrim, circle, rect, needle } from './landmarks-parts.js';
-import { paving } from './landmarks-passage.js';
 
 const STONE = 0xc6bba4, STONE_DK = 0xa3987f, COPPER = 0x5fa58c, COPPER_DK = 0x4b8a74,
   GOLD = 0xdcb648, TIMBER = 0x4a3727, PLASTER = 0xe9e2cf, TILE = 0xa4523a, DARK = 0x191b1f;
@@ -26,13 +22,8 @@ const PASS_TOWER = 3.8, PASS_FORE = 4.2;      // clear widths of the two arches 
 
 const TOWER_H = 33, TOWER_PH = 5.6, FORE_E = 8.2, FORE_PH = 4.9;   // wall tops and arch heights
 
-/**
- * The paving of a passage. The landmark is founded a fifth of the way up the
- * fall of its footprint (terrain.groundFor), so the ground inside stands up to
- * four fifths of that fall above the model's zero: the floor is laid just over
- * the highest of it, a threshold of a few centimetres and never a buried slab.
- */
 function pave(kit, F, f, w, hv) {
+  if (kit.terrain && kit.ways?.some(r=>r._gateWalk)) return;
   kit.set(0x8f8a80, K.stone);
   F.flat(-w / 2, w / 2, -hv, hv, (f._gfall ?? 0) * 0.8 + 0.04, true);
 }
@@ -53,15 +44,6 @@ export function buildBrana(kit, f) {
   kit.set(STONE_DK, K.stone);
   F.tunnel(0, PASS_TOWER, -hv, hv, PH, 2);
   pave(kit, F, f, PASS_TOWER, hv);
-  // The little yard between the two gates. The tile has a footway across it
-  // and nothing either side, and the photo ground there is the shadow the
-  // tower threw on the morning it was flown: cobbles, wall to wall. 12 cm up:
-  // over the photo (which can lie on the survey from before the earthworks,
-  // a hand above today's ground) and under the footway (LAYER_Y.footway 16 cm).
-  if (kit.terrain) {
-    kit.set(0x8f8a80, K.stone);
-    for (let u = -7; u < 7; u += 3.5) paving(kit, F, u, u + 3.5, -hv - 4.6, -hv + 0.1, 0.12);
-  }
   // the stone course the gallery rides on
   F.box(-hu - 0.35, hu + 0.35, -hv - 0.35, hv + 0.35, H - 0.9, H, null, true, true);
 

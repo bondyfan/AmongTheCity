@@ -25,6 +25,8 @@ export const rangerStyle = {
   wheel: 'wildtrak', sweepF: .104, sweepR: .027, sweepLenR: .24,
   archGap: .083, ridge: .039, crown: .021, beltIn: .924, openBed: true,
 };
+export const RANGER_RAIL = { x:.638, y:1.866, width:.042, height:.032 };
+export const RANGER_AERIAL_Z = .611;
 
 const finish = (hex,r=.55,m=0) => ({ c:new T.Color(hex).toArray(),r,m });
 const graphite = finish(0x42454a,.35,.37), trim = finish(0x282b30,.64);
@@ -147,7 +149,7 @@ function bedDetails(c) {
     box(d,trim,.17,.027,.128,sign*.785,t-.014,2.649);
     if(c.lod)continue;
     for(const z of [1.235,2.494]) box(d,graphite,.061,.055,.086,x,t+.008,z);
-    box(d,alloy,.042,.032,1.321,sign*.638,1.866,.197);
+    box(d,alloy,RANGER_RAIL.width,RANGER_RAIL.height,1.321,sign*RANGER_RAIL.x,RANGER_RAIL.y,.197);
     for(const z of [-.407,.798]){
       box(d,trim,.058,.036,.142,sign*.638,1.825,z);
       d.add(new T.BoxGeometry(.049,.034,.127).rotateX(z>0?.29:-.29).translate(sign*.638,1.852,z),alloy);
@@ -182,7 +184,7 @@ function bedDetails(c) {
   }
   for(const x of [-.498,.498])box(d,black,.102,.136,4.105,x,.378,.15);
   d.add(new T.CylinderGeometry(.378,.378,.208,20).translate(0,.492,2.197),black);
-  d.add(new T.CylinderGeometry(.028,.046,.039,8).translate(0,1.852,.611),trim);
+  d.add(new T.CylinderGeometry(.028,.046,.039,8).translate(0,1.852,RANGER_AERIAL_Z),trim);
   d.add(new T.CylinderGeometry(.003,.007,.176,6).rotateX(.497).translate(0,1.943,.652),black);
 }
 

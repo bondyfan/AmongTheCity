@@ -148,6 +148,7 @@ import { quayRefine, quayRefineArray, quayLiftTriangles, quayDrape } from './qua
 import { districtPalette, housePalette, styleSeed } from './czech-districts.js';
 import { lots as brozanskaLots } from './brozanska-ultra/houses/lots.js';
 import { onMiru } from './miru.js';
+import { gatePaving } from './zelena-brana.js';
 import { miruLanding } from './miru-landing.js';
 import { mwPainted, motorwayPaint } from './mwpaint.js';
 import { cwOf, osmBarrierReplaced, mwPierStations, BRIDGE_KERB as MW_BRIDGE_KERB, BRIDGE_IN as MW_BRIDGE_IN } from './mwplan.js';
@@ -2191,6 +2192,10 @@ function slabEdge(sink, cell, f, X0, Z0, X1, Z1, y0, y1, n0x, n0z, n1x, n1z, ter
 }
 
 function roadRibbon(sink, f, terrain, cell, key, city) {
+  if (f._gateWalk && terrain) {
+    if (f._gateWalk===1) gatePaving(sink.at(SURF.cobble),terrain,linRGB(COLORS.road.footway));
+    return;
+  }
   // a bridge is straight by definition and its deck is level, so it
   // gains nothing from following ground it is not touching
   const ramp = CZECH_YARD && pierTrim(f);

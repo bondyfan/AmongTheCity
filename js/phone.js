@@ -13,6 +13,7 @@
 
 import { makePanel, el } from './panel.js';
 import { icon } from './welcome/premium/icons.js';
+import { localDisplay } from './phone-display.js';
 
 const TICK = 400;      // ms between refreshes of an open screen
 
@@ -20,8 +21,9 @@ const TICK = 400;      // ms between refreshes of an open screen
  * makePhone({ clock }) → { panel, isOpen, show(screen), close(), toggle(screen) }
  *   clock() → "14:32", the game's hour for the status bar
  */
-export function makePhone({ clock = () => '' } = {}) {
+export function makePhone({ clock = () => '', mount = () => null } = {}) {
   let screen = null, home = null, timer = 0;
+  let dock = null;
   let launch = null;
   function cancelLaunch() {
     if (!launch) return;
@@ -29,7 +31,14 @@ export function makePhone({ clock = () => '' } = {}) {
     launch = null;
     panel.card.classList.remove('ph-to-map');
   }
-  const panel = makePanel({ title: 'Mobil', narrow: true, onClose: () => { cancelLaunch(); screen?.leave?.(); clearInterval(timer); timer = 0; } });
+  const panel = makePanel({ title: 'Mobil', narrow: true, onClose: () => {
+    dock = null;
+    cancelLaunch();
+    screen?.leave?.();
+    clearInterval(timer);
+    timer = 0;
+  } });
+  const display = localDisplay(panel);
   panel.root.classList.add('atc-phone-back');
   panel.root.lang = 'cs';
   panel.card.classList.add('atc-phone');
@@ -45,12 +54,18 @@ export function makePhone({ clock = () => '' } = {}) {
   // the status bar over the app: the hour, the speaker slot, the signal
   const bar = el('div', 'atc-phone-bar');
   const time = el('span', 'ph-time');
-  bar.append(time, el('i'), el('span', 'ph-net', '5G'));
+  const nav = el('button', 'ph-nav', 'Navigace');
+  nav.type = 'button';
+  nav.title = 'Zpět na navigaci v držáku';
+  nav.addEventListener('click', () => panel.close());
+  const holder = el('span', 'ph-holder', 'Mobil v držáku');
+  bar.append(holder, time, el('i'), el('span', 'ph-net', '5G'), nav);
   panel.card.prepend(bar);
 
   const refresh = () => {
     time.textContent = clock();
     screen?.refresh?.();
+    display.invalidate();
   };
 
   panel.card.addEventListener('keydown', (event) => {
@@ -77,6 +92,9 @@ export function makePhone({ clock = () => '' } = {}) {
     get isOpen() { return panel.isOpen; },
     get openingMap() { return !!launch; },
     get screen() { return screen; },
+    get dock() { return dock; },
+    get display() { return display.read(screen); },
+    get revision() { return display.version; },
     setHome(next) { home = next; },
     refresh,
     openMap(open) {
@@ -103,6 +121,11 @@ export function makePhone({ clock = () => '' } = {}) {
     },
     show(next) {
       cancelLaunch();
+      if (!panel.isOpen) {
+        dock = mount();
+        holder.hidden = nav.hidden = !dock;
+        panel.root.classList.toggle('ph-mounted', !!dock);
+      }
       if (next && next !== screen) {
         const previous = screen;
         screen = next;
@@ -112,7 +135,7 @@ export function makePhone({ clock = () => '' } = {}) {
         screen.build(panel.body);
       } else if (!panel.isOpen) screen?.enter?.();
       if (screen) {
-        panel.setTitle(screen.title);
+        panel.setTitle(dock && screen === home ? 'Aplikace' : screen.title);
         panel.card.setAttribute('aria-label', screen.title);
       }
       back.hidden = !home || screen === home;

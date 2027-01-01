@@ -1,4 +1,4 @@
-.kb-subtitle, .kb-objective {
+.kb-subtitle, .kb-objective, .kb-sprint {
   position:fixed; z-index:23; left:50%; transform:translateX(-50%);
   box-sizing:border-box; width:max-content; max-width:min(76vw, 680px);
   pointer-events:none; text-align:center; text-wrap:balance; color:#f8fafc;
@@ -9,9 +9,24 @@
 .kb-subtitle { bottom:calc(env(safe-area-inset-bottom, 0px) + 15%); }
 .kb-subtitle b, .kb-objective b { color:#ffd082; margin-right:.6em; }
 .kb-objective { top:max(16px,env(safe-area-inset-top)); font-size:14px; }
+.kb-sprint {
+  top:calc(max(16px,env(safe-area-inset-top)) + 46px);
+  padding:7px 13px; font-size:13px;
+}
+.kb-sprint b { color:#ffd082; margin-right:4px; }
+.kb-sprint b ~ b { border-left:1px solid #ffffff42; padding-left:12px; margin-left:8px; }
+.kb-sprint kbd {
+  border:1px solid #ffffff54; border-bottom-width:2px; border-radius:5px;
+  padding:1px 5px; background:#ffffff14; font:inherit;
+}
+/* The full-screen button on the right scales with the compact desktop HUD. */
+@media (max-width:900px) {
+  .kb-sprint { left:min(50%, 71vw - 190px); padding:5px 10px; font-size:12px; }
+}
 @media (max-height:520px) and (orientation:landscape) {
   .kb-subtitle { max-width:55vw; bottom:10%; padding:6px 10px; }
   .kb-objective { max-width:61vw; top:5px; font-size:12px; }
+  .kb-sprint { top:47px; }
 }
 @media (max-width:560px) {
   .kb-subtitle { max-width:92vw; bottom:28%; }

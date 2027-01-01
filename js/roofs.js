@@ -254,6 +254,8 @@ export function parapetInto(sink, ring, topY, h, t, wall) {
  * Returns true when a pitched roof now covers the building.
  */
 export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
+  // Zelenobranská has a separate vaulted frontage under the same ridge.
+  if (f._gateRoof) f = { ...f, o: f._gateRoof, _shape: null };
   const S = shapeOf(f), clay = pragueClay(f, roof);
   const rr = clay ? firedClay(linRGB(roof.hex)) : linRGB(roof.hex);
   let fr = null, capRise = 0, cap = null;

@@ -394,6 +394,9 @@ export function createStory(ctx, loaders = files) {
     get marker() { return current?.marker ?? null; },
     get kubaPosition() { return current?.result ? null : current?.scene?.kubaPosition?.() ?? null; },
     update(dt) {
+      // Sprinting on the way to meet Kuba already teaches the keyboard gesture.
+      if (ctx.player?.sprinting && !ctx.state.next.sprintHintDone && ctx.active && !ctx.input?.touch?.active)
+        ctx.state.next.sprintHintDone = true;
       if (retiring.size) collectCars();
       if (current) return step('update', dt);
       approach(dt);

@@ -4,10 +4,12 @@ import { carShape } from '../vehicles.js';
 import { changeTie, recoverKits } from './cargo-kits.js';
 import { rig } from './cargo-space.js';
 import { RANGER_HOOKS } from '../ranger-bed.js';
+import { RANGER_RAIL } from '../ranger.js';
 
 const material=new MeshStandardMaterial({vertexColors:true,roughness:.7});
 const paint=hex=>({c:new Color(hex).toArray(),r:.7,m:0});
 const orange=paint(0xff6008), seam=paint(0xffb629), metal=paint(0xd7d9de), dark=paint(0x262b31);
+const beltWidth=.054;
 
 function box(s,mat,x,y,z,w,h,d,angle=0) {
   s.add(new BoxGeometry(w,h,d).rotateZ(angle).translate(x,y,z),mat);
@@ -17,22 +19,32 @@ function strap(s,a,b,z) {
   const x=(a.x+b.x)*.5, y=(a.y+b.y)*.5;
   const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),angle=Math.atan2(dy,dx);
   if (len<.0001) return;
-  box(s,orange,x,y,z,len+.007,.012,.054,angle);
+  box(s,orange,x,y,z,len+.007,.012,beltWidth,angle);
   for(const side of [-1,1]) box(s,seam,x,y,z+side*.021,len+.007,.014,.003,angle);
 }
 
-// Slice all triangles, not just vertices near a chosen station. The upper
-// convex chain from hook to hook is the taut path over the actual coat.
-function path(mesh,points,z,hooks) {
+// Include both edges of the webbing and any intervening peaks. A single
+// section through the middle clips sloping shoulders and folded knees.
+function path(mesh,points,z,hooks,halfWidth) {
   const chain=[...hooks], indices=mesh.geometry.index;
   const vertex=i=>points[indices?indices.getX(i):i];
   const count=indices?.count ?? points.length;
+  const edges=halfWidth ? [z-halfWidth,z+halfWidth] : [z];
+  function include(x,y) {
+    // At steep tangencies the thickness of the webbing lies across X.
+    const pad=halfWidth ? .01 : 0;
+    if(x-pad<=hooks[0].x || x+pad>=hooks[1].x) return;
+    chain.push({x:x-pad,y:y+.012});
+    if(pad) chain.push({x:x+pad,y:y+.012});
+  }
+  if(halfWidth) for(const p of points) if(Math.abs(p.z-z)<halfWidth) include(p.x,p.y);
   for(let i=0;i<count;i+=3) for(let j=0;j<3;j++) {
     const a=vertex(i+j),b=vertex(i+(j+1)%3);
-    if ((a.z<z)===(b.z<z)) continue;
-    const t=(z-a.z)/(b.z-a.z);
-    const x=a.x+(b.x-a.x)*t;
-    if (x>hooks[0].x && x<hooks[1].x) chain.push({x,y:a.y+(b.y-a.y)*t+.012});
+    for(const edge of edges) {
+      if ((a.z<edge)===(b.z<edge)) continue;
+      const t=(edge-a.z)/(b.z-a.z);
+      include(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t);
+    }
   }
   chain.sort((a,b)=>a.x-b.x);
   const hull=[];
@@ -54,7 +66,8 @@ function belts(car,e) {
     skin.getVertexPosition(i,new Vector3()).applyMatrix4(root.matrix));
   const {S}=carShape(car.kind);
   const rib=root.children[0].position.clone().applyMatrix4(root.matrix);
-  const dz=Math.min(.325*e.animal.scale,e.d*.19,(e.space.back-e.space.front)*.26);
+  const stag=e.space.zone==='roof' && e.animal.species==='stag';
+  const dz=Math.min((stag ? .20 : .325)*e.animal.scale,e.d*.19,(e.space.back-e.space.front)*.26);
   const anchors=e.overGate ? RANGER_HOOKS : [-1,1].map(n=>({
     z:Math.max(e.space.front+.045,Math.min(e.space.back-.045,rib.z+n*dz)),
   }));
@@ -62,14 +75,23 @@ function belts(car,e) {
     const {z}=anchor;
     const hooks=[-1,1].map(side=>{
       if(e.overGate) return {x:side*anchor.x,y:anchor.y};
-      const x=side*(S.edgeAt(z,9)[0]-.024), y=S.topAt(z,Math.abs(x));
-      box(s,dark,x,y+.012,z,.088,.037,.139);
-      box(s,metal,x+side*.035,y-.023,z,.023,.091,.092,side*.18);
+      const rail=car.kind==='ranger' ? RANGER_RAIL : null;
+      const x=side*(rail ? rail.x : S.edgeAt(z,9)[0]-.024);
+      const y=rail ? rail.y+rail.height/2 : S.topAt(z,x);
+      if(rail) {
+        // A saddle clamped around the rail, clear of the panel below.
+        box(s,dark,x,y+.012,z,rail.width+.024,.024,.105);
+        box(s,dark,x,y-rail.height-.005,z,rail.width+.024,.01,.105);
+        for(const n of [-1,1]) box(s,metal,x+n*(rail.width/2+.005),rail.y,z,.01,rail.height+.012,.082);
+      } else {
+        box(s,dark,x,y+.012,z,.088,.037,.139);
+        box(s,metal,x+side*.035,y-.023,z,.023,.091,.092,side*.18);
+      }
       for(const i of [-1,1]) box(s,metal,x,y+.042,z+.036*i,.014,.037,.014);
       box(s,metal,x,y+.064,z,.016,.014,.084);
       return {x,y:y+.055};
     });
-    const line=path(skin,points,z,hooks);
+    const line=path(skin,points,z,hooks,stag ? beltWidth/2 : 0);
     for(let i=1;i<line.length;i++) strap(s,line[i-1],line[i],z);
     for(const side of [-1,1]) {
       const a=side<0?line[0]:line.at(-1), b=side<0?line[1]:line.at(-2);

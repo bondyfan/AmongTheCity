@@ -1,6 +1,5 @@
 // ---- landmarks-walks.js: the ways through the gates, for the crowd ----
-// Pure data, no imports (js/pedestrians.js reads it; it is not in the mesher's
-// graph and needs nothing from it).
+// Pure data, read by js/pedestrians.js.
 //
 // A covered way is not in the tile: Zelenobranská stops at the west face of
 // the fore-gate and begins again at the east face of the tower, and the road
@@ -14,16 +13,19 @@
 // footway end it starts from, so every client gets it at the same moment of
 // its own streaming, whatever the order its tiles came in; a path's identity
 // in the crowd is a hash of its geometry, which is the same constant
-// everywhere. Nothing here is drawn: the paving is the models' own.
+// everywhere. The models and streets supply the paving.
 //
 // The coordinates are the passages' centre lines as the models build them
 // (tests/landmarks.test.mjs walks every link against the models' solids).
+
+import { sideWalks } from './zelena-brana.js';
 
 const way = (id, p) => ({ _id: 'lmw:' + id, t: 'footway', w: 1.8, d: 0, s: 'cobble', p });
 
 export const WALKS = [
   // Zelenobranská: under the fore-gate, across the little yard, under the tower
   { anchor: [1551.2, -693.2], way: way('zelena-brana', [[1551.2, -693.2], [1555.1, -695.4], [1565.4, -700.4], [1568.7, -702.5]]) },
+  ...sideWalks.map((p,i)=>({anchor:p[0],way:way('zelena-bok-'+i,p)})),
   // the chateau: from the path in the moat up the bridge, through the gate in
   // the rampart and along the north side of the court road
   { anchor: [1558.1, -1030.4], way: way('zamek-brana', [[1558.1, -1030.4], [1549.0, -1036.1], [1539.2, -1039.0],

@@ -238,10 +238,11 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
       }
     }
     // the fingers close over whatever pose that was (a punch, a guard)
-    if (seated) applyFist(seated.fingers, R.cur, seated.curl);
+    const grip = seated ?? st.phoneGrip;
+    if (grip) applyFist(grip.fingers, R.cur, grip.curl);
     else if (st.fistW > 0 && performance.now() * 0.001 - st.fistAt < ACT_LINGER) applyFist(av.fist ??= makeFist(av.rig), R.cur, st.fistW);
     figureMatrices(av.rig, R.cur, hip, av.root, fig);
-    seated?.fit(fig);
+    grip?.fit(fig);
     upload();
 
     // Leave the driver, physics, hit tests and network pose untouched. The

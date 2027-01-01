@@ -90,8 +90,8 @@ function hand(pose) {
     wide = pose === 'release' || pose === 'slide';
   const trigger = pose === 'trigger',
     wheel = pose === 'wheel' || pose === 'slide';
-  const phone = pose === 'phone';
-  const handle = pose === 'grip' || trigger || wheel || wide || phone;
+  const phone = pose === 'phone', key = pose === 'key';
+  const handle = pose === 'grip' || trigger || wheel || wide || phone || key;
   // Wrist bones, heel, thenar eminence, metacarpals and scalloped knuckles.
   const knuckle = handle ? 30 : 17;
   const palm = [
@@ -148,6 +148,12 @@ function hand(pose) {
         [-17 - i * 2, -43 + i * 4],
         [-31, -35 + i * 6],
       ];
+    else if (key)
+      // Pad of the index against the fob. Curl the other three fingers
+      // under it, leaving the blade clear beyond the first knuckle.
+      joints = i === 0
+        ? [[31,-5],[29,-31],[20,-48],[18,-34]]
+        : [[30,-5],[14,-24],[-9,-19],[-15,-3]];
     else if (phone)
       joints = [
         [32,-5],
@@ -193,6 +199,8 @@ function hand(pose) {
       [-30, 16, 6],
       [-30, -5, 2],
     ];
+  else if (key)
+    thumb = [[9,12,54],[-5,29,30],[-18,40,9],[-21,42,-19],[-18,37,-49]];
   else if (phone)
     thumb = [
       [9,12,54],
@@ -242,7 +250,7 @@ function hand(pose) {
 // One indexed draw per hand, no bone or geometry allocation during animation.
 export function handGeometry() {
   const g = hand('rest');
-  for (const pose of ['fist', 'grip', 'release', 'trigger', 'wheel', 'slide', 'phone']) {
+  for (const pose of ['fist', 'grip', 'release', 'trigger', 'wheel', 'slide', 'phone', 'key']) {
     const target = hand(pose);
     for (const attr of ['position', 'normal']) {
       const a = target.attributes[attr];

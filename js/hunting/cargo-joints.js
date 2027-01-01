@@ -57,7 +57,9 @@ function load(s,car,e,dt) {
   const dy=(car._vy||0)+(car._heaveV||0)+rv*x-pv*z;
   const k=s.prev && dt<.25 ? 1/max(.005,dt) : 0;
   const ax=((s.vx??dx)-dx)*k, az=((s.vz??dz)-dz)*k;
-  const g=clamp(9.81+(dy-(s.vy??dy))*k,42);
+  // A short suspension rebound can unload the head completely. Preserve
+  // that impulse before the next compression presses it against the glass.
+  const g=clamp(9.81+(dy-(s.vy??dy))*k,e.overGate ? 42 : 78);
   s.vx=dx;s.vy=dy;s.vz=dz;s.prev=true;
   const fx=clamp(c*ax-sn*az-g*sin(roll),32);
   const fy=-g*cos(roll)*cos(pitch);
@@ -78,7 +80,9 @@ function frames(s) {
 // on a tine without lifting the strapped rib cage or shortening the neck.
 const jac=new Float64Array(5);
 const mobility=[1,1,2.7,2.7,3.8];
-const roofLimits=[.79,.39,.69,.65,.8,.29,.26,.23];
+// Allow pitch down the glass, but keep the rack away from the straps
+// in a turn and the free hooves out of the webbing when braking.
+const roofLimits=[.79,.19,.81,.23,.32,.13,.14,.23];
 // The pickup carries the stag facing aft with its jaw already folded
 // against the lowered panel. The sides allow only a small lateral swing.
 const bedLimits=[.16,.11,.21,.17,.19,.12,.12,.12];

@@ -18,12 +18,17 @@ function turnBanner(g,turn) {
   g.fillText(Math.round(turn.dist)+' m',70,33,69);
 }
 
-export function drawPhone(g,chart,radar,street,time) {
+export function drawPhone(g,chart,radar,street,time,apps) {
   const {x,y,w,h}=screen;
   g.save();
   g.translate(x,y);
   g.beginPath(); g.roundRect(0,0,w,h,16); g.clip();
   g.fillStyle='#111b28'; g.fillRect(0,0,w,h);
+  if (apps) {
+    g.drawImage(apps,0,0,w,h);
+    g.restore();
+    return;
+  }
   if(chart) g.drawImage(chart,0,0,w,h);
   else {
     g.fillStyle='white'; g.font='bold 18px system-ui';

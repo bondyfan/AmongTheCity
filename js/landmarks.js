@@ -24,6 +24,7 @@
 import { LandmarkSink, Kit, ringArea, ringCentroid, prism } from './landmarkskit.js';
 import { CENTRE as BRNO_CENTRE, SQUARE as BRNO_SQUARE, replaced as BRNO_ZONES } from './brno-centrum/index.js';
 import { VINOHRADY, MIRU_PARK, cleared as MIRU_CLEAR, replaced as MIRU_ZONES } from './vinohrady/index.js';
+import { gateWingModel } from './landmarks-brana-wings.js';
 import { BUILDING_OVERRIDES } from './building-overrides.js';
 import { headquarters, oldCanopy } from './police-station/exterior.js';
 import { pavilion } from './hospital-pardubice/pavilion.js';
@@ -163,7 +164,7 @@ const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...(inCzechia 
 indexPaving(BY_ID.values(), landmarkOf);
 // a chain store is a landmark made by a generator instead of by hand
 // (js/stores/): recognised by its name and its shape, wherever in the world it is
-for (const l of [...STORE_LANDMARKS, ...townModels]) {
+for (const l of [...STORE_LANDMARKS, ...townModels, gateWingModel]) {
   if (BY_ID.has(l.id)) throw new Error('Duplicate store id ' + l.id);
   BY_ID.set(l.id, l);
 }

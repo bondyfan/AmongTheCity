@@ -24,18 +24,24 @@ export class Steering {
       const weight = action?.side === side ? action.weight : 0;
       const reach = shoulderReach(wheel, hand.position) * (1-weight);
       if (weight) {
-        action.transfer(hand.position,hand.quaternion);
+        action.transfer(hand.position,hand.quaternion,size);
         const m = hand.morphTargetInfluences;
+        if (action.key) {
+          // Uncurl the fingers before the wrist clears the rim.
+          m[5] = Math.max(open,MathUtils.smoothstep(weight,0,.06));
+          m[4] = 1-m[5];
+        }
         m[4] *= 1-weight;
         m[5] *= 1-weight;
-        m[action.phone ? 6 : 1] = weight*(action.grasp-action.trigger);
+        m[action.key ? 7 : action.phone ? 6 : 1] = weight*(action.grasp-action.trigger);
         m[2] = weight*(1-action.grasp);
         m[3] = weight*action.trigger;
-        hand.scale.x = side*MathUtils.lerp(thickness,size,weight);
+        hand.scale.x = side*MathUtils.lerp(thickness,action.key ? 1 : size,weight);
         hand.scale.z = MathUtils.lerp(hand.scale.z,size,weight);
       }
       shoulder.set(seat.x + side * .176 * size, seat.y - .235 + breath + .024*reach, seat.z + .035 - .043*reach);
-      linkArm(arm, shoulder);
+      // Bring the elbow around the handbrake as the hand drops.
+      linkArm(arm, shoulder, action?.key ? action.elbow*Math.sqrt(weight) : 0);
     }
   }
 }

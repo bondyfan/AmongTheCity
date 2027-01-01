@@ -45,6 +45,59 @@
   background: #070b11;
 }
 .atc-phone .ph-net { justify-self: end; font-size: 11px; }
+.atc-pn-back.atc-phone-back.ph-mounted {
+  justify-content: flex-start;
+  padding-inline: max(12px, env(safe-area-inset-left)) 12px;
+}
+/* The radio buttons and ignition hint sit behind the open controls on
+   short screens. Restore both as soon as the driver returns to the map. */
+body:has(.atc-phone-back.ph-mounted.atc-open) #hud :is(#radio, #action-hint) {
+  visibility: hidden;
+}
+.ph-mounted .atc-pn.atc-phone {
+  border: none;
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 12px 38px #0006;
+  animation: none;
+}
+.ph-mounted .atc-phone-bar {
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  background: #101c2dbd;
+  padding: 8px 14px;
+}
+.ph-mounted .ph-holder {
+  font: 650 14px system-ui, sans-serif;
+}
+.ph-mounted .atc-phone-bar i, .ph-mounted .ph-net { display: none; }
+.ph-mounted .atc-phone-bar .ph-time {
+  position: static;
+  transform: none;
+  font: inherit;
+  letter-spacing: 0;
+  opacity: .8;
+}
+.ph-mounted .ph-launcher .atc-pn-head { min-height: 48px; }
+.ph-mounted .ph-launcher .atc-pn-head h2 { display: block; }
+.ph-mounted .ph-nav {
+  grid-column: 3;
+  justify-self: end;
+  min-height: 44px;
+  padding: 5px 12px;
+  background: #10665c;
+  color: #fff;
+  font: 700 13px system-ui, sans-serif;
+  border: 1px solid #afffee66;
+  border-radius: 20px;
+  cursor: pointer;
+}
+@media (max-width: 930px) and (orientation: landscape) {
+  .atc-pn-back.atc-phone-back { padding-inline: 12px; }
+  .atc-pn-back.atc-phone-back .atc-phone { width: clamp(280px, 40vw, 360px); }
+}
+@media (max-width: 710px) {
+  .ph-mounted .ph-time { display: none; }
+}
 .atc-phone .ph-net::after {
   content: '';
   display: inline-block;

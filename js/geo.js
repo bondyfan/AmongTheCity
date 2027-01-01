@@ -40,6 +40,7 @@ import { fetchMapProps, readMapProps } from './map-props/catalog.js';
 
 import { surveySquares } from './town-squares.js';
 import { finishLawn, roundLawnEnds } from './lawn-ends.js';
+import { gateWings, gateWalks } from './zelena-brana.js';
 import { stationSquare } from './pardubice-square.js';
 import { serviceBay } from './k-silu.js';
 import { courtGround, courtFences } from './pardubice-court.js';
@@ -2932,6 +2933,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   yield;
   // Keep the island canopy clear of both the stamped IDs and the road patches
   // counting down from the end of the tile's block.
+  if (region().czech) gateWings(data, buildings, (slot + 1) * IDS_PER_TILE - 1040);
   if (region().czech) stationSquare(data, buildings, (slot + 1) * IDS_PER_TILE - 1024);
   if (region().czech) mapShelters(data, buildings, (slot + 1) * IDS_PER_TILE - 1026);
   // f._pw: shared walls, this tile only, a few thousand edges a step (partywalls.js)
@@ -2966,6 +2968,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
     paved = hospitalLots(paved, (slot + 1) * IDS_PER_TILE - 1025);
     if (!kept) hospitalWays(roads);
   }
+  if (!kept && region().czech) gateWalks(data, roads);
   if (!kept) stationWays(data, roads);
   const water = stamp(data.water), mappedGreen = stamp(data.green);
   const green = region().czech ? courtGround(data, mappedGreen, (slot+1)*IDS_PER_TILE-1030) : mappedGreen;

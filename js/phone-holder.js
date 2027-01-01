@@ -91,9 +91,13 @@ function jaw({put,block,build}) {
 
 // Share immutable meshes across cars. Only local transforms and the live
 // screen material belong to an individual ride.
-let hardware;
+let hardware, shellGeometry;
+export function phoneShell(kit) {
+  return shellGeometry ??= handset(kit());
+}
+
 export function phoneParts(frame,kit,display) {
-  hardware ??= {handset:handset(kit()), jaw:jaw(kit()), display:display()};
+  hardware ??= {handset:phoneShell(kit), jaw:jaw(kit()), display:display()};
   return {frame,...hardware};
 }
 

@@ -7,6 +7,7 @@ import { board, entrance, departure, doors, nearest, onPlatform, passage, DESTIN
 import { connection, entitlement, here, open } from './connection.js';
 import { pair } from './kuba.js';
 import { guide } from './guide.js';
+import { sprintHint } from './sprint.js';
 
 const action = MOBILE ? 'Akce' : 'E';
 const conversation = ['whose','races','why','curious'];
@@ -16,7 +17,8 @@ export function mount(ctx,mission,kuba) {
   const trip = {ready:false, train:null, sat:false, talked:false, fast:false};
   let hall = false, asked = false, announced, seat, spoke = 0, arrived = false, off = false;
   let current, ended = false, disposed = false, waiting = 0, stuck = 0, exit;
-  let view, service;
+  let view, service, approach;
+  const sprint = sprintHint(ctx);
   const walking = () => !player.inCar && !ctx.game.car && !player.bike && !player.transitRide &&
     !player.boarding && !player.exiting && !ctx.game.heli && !ctx.game.jet;
   function say(id) {
@@ -63,6 +65,7 @@ export function mount(ctx,mission,kuba) {
     const dep = hall && departure(express,train);
     if (!hall) {
       const goal = entrance(p);
+      if (goal !== board) approach = goal;
       kuba?.follow(dt,goal);
       return goal === board ? show('Najdi odjezdy nad schody do podchodu',goal,'Odjezdy') :
         show('Jdi s Kubou k hlavnímu vchodu',goal,'Hlavní vchod');
@@ -166,6 +169,7 @@ export function mount(ctx,mission,kuba) {
 
   function update(dt) {
     if (disposed || ended) return;
+    approach = null;
     service.update(dt);
     if (!ctx.active || phoneBusy(ctx) || player.boarding || player.exiting) {
       if (seat && trip.train && trains.riding === trip.train) kuba?.ride(dt,seat);
@@ -200,6 +204,7 @@ export function mount(ctx,mission,kuba) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    sprint?.hide();
     service?.dispose();
     stop();
     view?.dispose();
@@ -211,5 +216,9 @@ export function mount(ctx,mission,kuba) {
     dispose();
     throw error;
   }
-  return {update,use,afterCamera(){view?.frame();},dispose};
+  function afterCamera(dt) {
+    view?.frame();
+    sprint?.update(dt,approach);
+  }
+  return {update,use,afterCamera,dispose};
 }

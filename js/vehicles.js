@@ -8,6 +8,7 @@ import { ranger, fordBadge, fordOval, mountRangerTailgate } from './ranger.js';
 import { rx7, mazdaBadge, mazdaOvals, mountRX7Lights, moveRX7Lights } from './rx7.js';
 import { silvia, nissanBadge } from './silvia.js';
 import { updateExhaust } from './exhaust.js';
+import { rockOnStart } from './engine-start.js';
 import { golf4, volkswagenBadge } from './golf4.js';
 // ---- Vehicles: the cars + arcade drive physics (v6: real sheet metal) ----
 // Cars are the city's second citizens: traffic.js marches a swarm of them
@@ -1708,6 +1709,8 @@ export class Vehicles {
           (this._rims ??= new RimSparks(this.scene)).emit(car,this.world,dt,fo);
         }
       }
+      if (b.userData.bedTilt) b.userData.bedTilt.active = false;
+      if (car.ignition === 'cranking' || car.flare) rockOnStart(car, b, performance.now());
       if (car._tr) updateTrailer(car, dt);
       if (car.blink || car._bl) updateBlink(car);
       if (night) this._rear?.add(m,car);

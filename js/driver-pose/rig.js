@@ -28,7 +28,7 @@ function rimFingers(rig) {
 // The palm's long axis points into the wheel (-Z), the index finger
 // sits above the little finger (+Y). Measure these on the actual bind
 // pose. A test mannequin without digits has just a straight wrist.
-function palmFrame(rig, wrist, elbow) {
+export function palmFrame(rig, wrist, elbow) {
   const pos = i => new Vector3().fromArray(rig.worldP, i*3);
   const fingers = [];
   let thumb;

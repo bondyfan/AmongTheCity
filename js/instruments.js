@@ -82,13 +82,15 @@ export function makeInstruments(geometry, car) {
     g.fillStyle = colour; g.fillText(str, x, y, width);
   };
   let elapsed = 1, mapTime = 1, hasMap = false, previous = -1;
-  function update(dt, drive, radar, street, hour, night = 0, radio = null) {
+  let showingApps = false;
+  function update(dt, drive, radar, street, hour, night = 0, radio = null, apps = null) {
     roadster?.step(dt,drive);
     if(octavia) drive=octavia.step(drive,dt);
     if (classic) drive = classic(drive,dt);
     elapsed += dt; mapTime += dt;
     const speed = Math.round((car.vGround ?? Math.abs(car.speed || 0)) * 3.6);
-    if (elapsed < 1 / 15 && speed === previous) return;
+    if (elapsed < 1 / 15 && speed === previous && showingApps === !!apps) return;
+    showingApps = !!apps;
     previous = speed;
     elapsed %= 1 / 15;
     if (radar && mapTime >= .1) {
@@ -113,7 +115,7 @@ export function makeInstruments(geometry, car) {
     }
     if (classic) {
       classicGauges(g,car,drive,time,radio);
-      drawPhone(g,hasMap ? chart : null,radar,street,time);
+      drawPhone(g,hasMap ? chart : null,radar,street,time,apps);
       mat.color.setScalar(1 - night * .22);
       map.needsUpdate = true;
       return;
