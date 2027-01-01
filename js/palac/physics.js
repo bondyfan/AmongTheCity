@@ -1,5 +1,6 @@
 import { C,S,BASE,H,local,worldAt,inside,flights,along,gates,sides,openAt,rise,lifts,front,island } from './plan.js';
 import { forecourt } from './forecourt.js';
+import { bridgePlan,southLimit } from './bridge-plan.js';
 import { units } from './units.js';
 import { garage,grade,inRamp,threshold,streetLevels,apron } from './garage-plan.js';
 
@@ -54,7 +55,7 @@ export class Solids {
   // Its floor height is supplied separately by the visitor's deck.
   fallBoxes(x,y,z,add) {
     const {u,v}=local(x,z);
-    if(u< -14||u>184||v< -5||v>201)return;
+    if(u< -14||u>184||v<southLimit||v>201)return;
     const seen=new Set();
     for(let i=Math.floor((u-4)/6);i<=Math.floor((u+4)/6);i++)
       for(let j=Math.floor((v-4)/6);j<=Math.floor((v+4)/6);j++)
@@ -113,7 +114,7 @@ export class Solids {
     const {u,v}=local(o.x,o.z),du=C*d.x-S*d.z,dv=-S*d.x-C*d.z;
     // Clip even an unbounded ray to the building and avoid distant empty cells.
     let start=0;
-    for(const [x,dx,lo,hi] of [[u,du,-14,184],[v,dv,-10,295],[o.y-BASE,d.y,-7,22]]){
+    for(const [x,dx,lo,hi] of [[u,du,-14,184],[v,dv,southLimit,295],[o.y-BASE,d.y,-7,22]]){
       if(Math.abs(dx)<1e-9){
         if(x<lo||x>hi)return;
         continue;
@@ -128,7 +129,7 @@ export class Solids {
     const seen=new Set();
     for(let i=start;i<max+2;i+=2) {
       const t=Math.min(max,i),x=u+t*du,z=v+t*dv;
-      if(x< -14||x>184||z< -10||z>295)continue;
+      if(x< -14||x>184||z<southLimit||z>295)continue;
       for(const b of this.cells.get(key(x,z))??[]) if(!b.raised&&!b.fixture?.hidden&&!seen.has(b)){
         seen.add(b);
         // Most products in a cell are on other floors or beside the ray.
@@ -154,6 +155,10 @@ export class Solids {
     if(inRamp(u,v)&&(v>threshold||maxY<BASE-2))return grade(v,this.street,u);
     if(maxY<BASE-2&&garage(u,v)&&!inside(u,v))return BASE-H;
     if(!inside(u,v)) {
+      if(v<0 && this.bridge){
+        const deck=this.bridge.floor(u,v,maxY);
+        if(Number.isFinite(deck))return deck;
+      }
       const plaza=this.plaza?.height(u,v);
       if(Number.isFinite(plaza))return plaza;
       for(const {a,b,gate,drop,length} of this.approaches) {
@@ -185,6 +190,7 @@ export class Solids {
   }
   ramps(sample,road=sample) {
     this.street=streetLevels(road);
+    this.bridge=bridgePlan(sample);
     this.plaza=forecourt(sample);
     for(const gate of gates) {
       const [a,b]=sides[gate.side],length=5.5;

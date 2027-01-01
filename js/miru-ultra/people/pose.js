@@ -175,7 +175,9 @@ export function posing(cit, ped, surfaces, pose) {
         const idle = state.kind==='idle' && state.v<.12 && cit.clipKey==='idle';
         const k = idle ? 1-Math.exp(-5.4*dt) : 1-Math.exp(-16*dt);
         weight += ((idle ? amount : 0)-weight)*k;
-        if (!relaxed(frame.player,cit) || state.actOn || (state.kind!=='idle' && state.kind!=='move') ||
+        // The handset already follows the solved wrist. The idle stance
+        // must not lower just the visible arm while the phone stays up.
+        if (!relaxed(frame.player,cit) || state.phoneGrip || state.actOn || (state.kind!=='idle' && state.kind!=='move') ||
             weight<.001 || !amount) weight=0;
         last=time;
       }

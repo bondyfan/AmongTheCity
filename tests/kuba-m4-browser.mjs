@@ -186,7 +186,7 @@ try {
   } else if (wanted || fatal) {
     assert.ok(await api());
     // Move the real driver and van away from Lidl before the failure. No E
-    // press, braking or other player input may be needed for the return.
+    // press, braking or other player input may be needed to remove the van.
     const distance=await page.evaluate(({origin,fatal})=>{
       const {player,game,wanted,vitals,world}=__atc;
       const car=window.testVan=game.car;
@@ -200,24 +200,26 @@ try {
     },{origin,fatal});
     assert.ok(distance>40);
     await page.locator('.kb-failure [role=alert]').filter({hasText:fatal?/Kvůli zranění/:
-      /Policie vás odhalila/}).waitFor();
+      /policie/i}).waitFor();
     await wait(()=>__atc.career.welcomeReady());
     if (fatal) await page.waitForTimeout(4600); // the ordinary hospital timer must be gone
     assert.ok(await api());
     const back=await page.evaluate(({x,z})=>{
       const {player,game,parked,vehicles,scene,vitals}=__atc;
-      const saved=JSON.parse(localStorage.getItem('atc-save-free')).pos;
       return {
-        gap:Math.hypot(player.pos.x-x,player.pos.z-z), savedGap:Math.hypot(saved.x-x,saved.z-z),
+        gap:Math.hypot(player.pos.x-x,player.pos.z-z), stars:__atc.wanted.stars(),
         onFoot:!game.car && !player.inCar && !player.exiting && !player.boarding && !player.doorAnim,
         alive:!vitals.down() && !player.ragdoll && vitals.hp()>0,
         removed:!testVan.seats.some(Boolean) && !vehicles.cars.has(testVan) && !parked.includes(testVan) &&
           !testVan.mesh.parent && !scene.getObjectByName('Odtah') && !document.querySelector('.kb-objective'),
       };
     },origin);
-    console.log('Return to Lidl', {distance,...back});
-    assert.ok(back.onFoot && back.alive && back.removed && back.gap<.5 && back.savedGap<.5);
+    console.log('Failure at the van', {distance,...back});
+    assert.ok(back.onFoot && back.alive && back.removed && Math.abs(back.gap-distance)<4);
+    if (!fatal) assert.ok(back.stars>0);
     await button('Pokračovat ve volné hře').click();
+    await wait(()=>__atc.failureSpeed===1);
+    if (!fatal) assert.ok(await page.evaluate(()=>__atc.wanted.stars()>0));
   } else {
     await press('p');
     await button('Kampaně').click();

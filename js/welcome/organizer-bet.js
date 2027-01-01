@@ -1,3 +1,5 @@
+import { savedStars } from '../wanted.js';
+
 // The station is accessible before the fare, too. Only a delivered passenger
 // waiting for the last mission makes the organizer's challenge compulsory
 // for campaign progress.
@@ -19,6 +21,7 @@ export function acceptBet(row, state, choice) {
   // An invitation from a friend is independent of the station organizer.
   if (trainPending(state.welcome) && !choice?.live) return false;
   const bet = choice?.organizerBet;
+  if (!choice?.live && (bet || !choice) && savedStars(state.wanted)) return false;
   if (bet == null) return true;
   if (choice.live || choice.rival || choice.personal || !state.pos ||
       (row.visit && (row.visit.mode !== 'single' || row.visit.freeroam !== true))) return false;

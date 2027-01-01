@@ -23,6 +23,12 @@ Kontrola podkladů 19. 12. 2026. Modul `js/palac/` spojuje tři obrysy z pardubi
 
 [Půdorysy, osy eskalátorů a podklady](palac-floors.md) popisují novou kontrolu veřejné mapy a odchylky vůči ní. Čísla profilů v tabulce výše zachycují původní kontrolu adresáře. Nové zaměření se týká dispozice, čel provozoven a přechodů mezi patry.
 
+## Lávka přes Palackého třídu
+
+Z prvního patra vede mezi UNCS a Knihami Dobrovský otevřený vstup na lávku. Z ulice se na ni dá dostat po schodech u Paláce, po rampě u skleněné kostky nebo po schodech na západním konci protějšího ochozu. Tvar podpěr, zábradlí a červená část fasády vycházejí z [fotografie z března 2026](https://commons.wikimedia.org/wiki/File:Pardubice,_l%C3%A1vka_na_Palack%C3%A9ho_t%C5%99%C3%ADd%C4%9B.jpg). Pro rampu a ochoz sloužil také [pohled na protější stranu](https://commons.wikimedia.org/wiki/File:Pardubice,_Palack%C3%A9ho_t%C5%99%C3%ADda,_l%C3%A1vka_k_obchodn%C3%ADmu_centru.jpg). Rozměry a sklon jsou odhady přizpůsobené výšce herního terénu a patra Paláce.
+
+V dlaždici `0_-1` končí některé cesty uprostřed jiných úseků. `js/palac/bridge-site.js` rozpoznává pět vyvýšených cest a dva obrysy budov, které nahrazuje společný model. Přízemní cesty zůstávají průchozí. `bridge-plan.js` určuje polohu a výšku povrchu pro vykreslení i chůzi. `tests/palac-bridge.test.mjs` ověřuje obě verze mapových dat, průchod do pasáže a zpět, zábradlí i průjezd pod lávkou.
+
 ## Rozsah modelu
 
 Pro vzhled jsem použil jako reference [fotografie pasáže](https://www.herz.cz/reference/palac-pardubice), [fotografie Prioru](https://www.turistika.cz/mista/pardubice-budova-byvaleho-prioru-a-byvale-masarykove-namestie/detail) a [reportáž o přestavbě](https://pardubice.rozhlas.cz/kompletni-oprava-byvaleho-prioru-v-pardubicich-je-u-konce-misto-jednoho-roku-8814169). Hra vytváří vlastní geometrii a sazbu nápisů. Plášť, podlažní výšky, vybavení a vedlejší dveře jsou aproximace. Do garáží vedou tři výtahy, kino má jeden ukázkový sál. Obchodní nabídky využívají stávající herní systém. U ručně modelovaného objektu se neuplatní generická demolice budovy.

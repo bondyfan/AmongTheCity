@@ -1,5 +1,6 @@
 import { H,ring,sides,gates } from './plan.js';
-import { corner,mainDoor,stairTower,shopBays,mark } from './frontage.js';
+import { corner,mainDoor,stairTower,shopBays,mark,sheet } from './frontage.js';
+import { entrance } from './bridge-plan.js';
 import { fittings } from './fittings.js';
 import { fascia,streetPane } from './breach.js';
 
@@ -114,6 +115,33 @@ function sidePanel(F,x,r,isCorner,street) {
   box(p,.38,11.8,w,1.02,.52,0xc0c2be);
 }
 
+function bridgeDoor(F) {
+  const {box,sign}=F,s=entrance;
+  // The return stair stands against a red panel. Recess the upper
+  // entrance behind the two stone jambs and leave the ground floor closed.
+  box(86.5,.015,-1.8,15,.33,H+1.8,0x737576,'stone',true);
+  box(86.5,.015,9.45,15,.33,roof-9.45,stone,'stone',true);
+  box(86.5,.47,13.53,15,.88,2.07,0x53585a);
+  box(86.5,1,13.48,15,2.44,.17,0xbcbeba);
+  box(81.85,.32,-1.72,5.7,.64,13.54,0xb31e39,'stone',true);
+  for(let i=1;i<6;i++)box(79+i*.95,.647,-1.7,.022,.025,13.5,0x8c1f36);
+  box(81.85,.32,11.82,5.7,.64,1.71,stone,'stone',true);
+  box(87.35,0,H,5.3,.24,4.25,frame,'stone',true);
+  sheet(F,84.7,90,H,9.45,.19,true,[86.48,88.24],[8.37]);
+  sign(87.35,.34,8.85,4.45,.68,'UNCLE SAM',0x252327,white);
+  for(const x of [84.7,86.48,88.24,90])box(x,.23,H,.075,.16,4.25,white);
+  for(const d of [-1,1]){
+    const x=s+d*1.7;
+    sheet(F,x-.29,x+.29,H,H+3,.04);
+    for(const n of [1.4,1.99])box(s+d*n,.03,H,.085,.22,3,frame,'stone',true);
+    box(x,.11,H+1.24,.57,.035,.086,white);
+  }
+  box(s,0,H+3,4,.4,1.25,frame,'stone',true);
+  sign(s,.24,H+3.57,3.8,.56,'PALÁC   /   VSTUP',frame,white);
+  F.k.sign(s,.24,H+3.57,'N',3.8,.56,'VÝCHOD   /   PALACKÉHO',frame,white);
+  box(s,.33,H+2.99,.29,.12,.12,0x20232b);
+}
+
 export function exterior(k) {
   k.facade=true;
   ring.forEach(([u,v],i)=>{
@@ -128,7 +156,9 @@ export function exterior(k) {
       stairTower(F,v=>strip(k,0,v,'S'));
       shopBays(F,26.42,len);
     }else if(side==='S'&&lo===59){
-      shopBays(F,0,len-11.1);
+      shopBays(F,0,79-lo);
+      bridgeDoor(strip(k,0,0,'S'));
+      shopBays(F,94-lo,len-11.1);
       corner(F,len-11.1,len);
     }else{
       function run(l,r){
@@ -170,7 +200,7 @@ export function exterior(k) {
   const south=strip(k,0,0,'S');
   for(const [f,x,width,slot] of [
     [east,36,13,2],[east,49,6.6,3],[east,64,7.3,4],[east,80,10,5],[east,97,5,6],
-    [south,149,5,6],[south,139,4.7,7],[south,119,6.6,3],[south,86,11,2]
+    [south,149,5,6],[south,139,4.7,7],[south,119,6.6,3],[south,69,11,2]
   ])mark(f,x,1.11,8.5,width,1.78,slot);
   for(const [f,x,text,c,w] of [[strip(k,178,0,'E'),169,'INTERSPORT',0x125397,15],
     [strip(k,126,196,'N'),14,'PALÁC PARDUBICE',0x1862a1,17],[strip(k,126,196,'N'),38,'CINEMA CITY',0xe96019,16]]){

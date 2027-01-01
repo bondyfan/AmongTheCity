@@ -150,7 +150,7 @@ for (const past of [0,1,2]) {
     assert.ok(f.game.use());
     await Promise.resolve();
     f.frame();
-    assert.deepEqual(f.events,[past===2?'mount garage':'memory '+(past+1)]);
+    assert.deepEqual(f.events,past===2 ? ['police','mount garage'] : ['memory '+(past+1)]);
   });
 }
 

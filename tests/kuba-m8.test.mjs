@@ -52,6 +52,7 @@ function setup(tilesReady=()=>true) {
   }
   function arrive() {
     board();
+    assert.ok(scene.allowsPursuit());
     assert.equal(scene.use(),true);
     step(3);
     assert.equal(game.car,own);
@@ -65,6 +66,7 @@ function setup(tilesReady=()=>true) {
     assert.equal(log.pin,BERANKA);
     Object.assign(own,BERANKA);
     step(4);
+    assert.equal(scene.allowsPursuit(),false);
     assert.equal(trucks.length,3);
     assert.equal(scene.use(),false);
     game.car=player.inCar=null;

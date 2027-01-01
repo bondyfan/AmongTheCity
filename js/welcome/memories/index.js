@@ -8,6 +8,8 @@ import { regionId } from '../../regions.js';
 import { parse, SAVE_KEY } from '../../savegame.js';
 import { welcomeKey, welcomeStore } from '../return.js';
 import { memories, progress } from '../story/chapters.js';
+import { cleanStart } from '../police-rule.js';
+import { savedStars } from '../../wanted.js';
 
 const KEY = 'atc-kuba-memory';
 const validPart = part => part === 1 || part === 2;
@@ -42,7 +44,7 @@ function checkpoint(row) {
   const store = row.welcome ? welcomeStore() : soloStore(freeSlot(row.freeId));
   const { ok, state } = store.peek();
   const revision = row.welcome ? state.welcome?.revision : state.savedAt;
-  if (!ok || !revision || revision !== row.revision || !state.pos || state.pos.rg ||
+  if (!ok || !revision || revision !== row.revision || !state.pos || state.pos.rg || savedStars(state.wanted) ||
       !available(state.welcome) || row.part > past(state.welcome) + 1) return null;
   return { store, state };
 }
@@ -88,6 +90,7 @@ export function memoryHost(host, ready, account) {
   return {
     known: () => owner === soloKey('') ? known(account?.()) : 0,
     start(part) {
+      if (!cleanStart(host)) return false;
       const state = host.career.kubaCampaign();
       if (!validPart(part) || !available(state) || owner !== soloKey('') ||
           history.state?.welcomeRace || history.state?.kubaMemory || location.hash)
@@ -102,7 +105,7 @@ export function memoryHost(host, ready, account) {
       try {
         const address = host.career.saveForMemory();
         const row = { ...address, id, part, replay:seen >= part, stage:'enter', loan:parkedLoan(host.loanCar) };
-        if (address && checkpoint(row) && writeTicket(row)) {
+        if (address && checkpoint(row) && cleanStart(host) && writeTicket(row)) {
           const url = new URL(location.href);
           url.searchParams.delete('tp');
           history.replaceState({ ...history.state, kubaMemory:id }, '', url);

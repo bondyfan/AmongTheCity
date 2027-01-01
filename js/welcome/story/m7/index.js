@@ -313,5 +313,5 @@ export function mount(ctx,mission) {
   }
   try { prepare(); } catch (error) { dispose(); throw error; }
   const kubaPosition = () => friend?.group.parent ? friend.group.position : null;
-  return {kubaPosition,update,use,afterCamera,dispose};
+  return {kubaPosition,update,use,afterCamera,dispose,allowsPursuit:()=>state==='ride'};
 }

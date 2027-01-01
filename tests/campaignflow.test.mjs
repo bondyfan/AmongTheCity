@@ -163,6 +163,30 @@ test('a save from an older build that finished part one opens with part two wait
   assert.equal(c.canStart('part1'), true, 'part one may be played again meanwhile');
 });
 
+test('a saved pursuit defers an old chapter and protects the start and replay marks', async () => {
+  disk.clear();
+  let { c } = await session();
+  partOne(c);
+  const saved = onDisk();
+  saved.wanted = {heat:18,crime:'ujetí od nehody'};
+  disk.set(SAVE_KEY, JSON.stringify(saved));
+  ({ c } = await session());
+  assert.equal(wanted.stars(),1);
+  assert.equal(c.beginPart('part2'),null);
+  assert.equal(c.beginReplay('part1'),null);
+  assert.equal(c.nextPart().id,'part2');
+  saved.prologue = 'bridge';
+  disk.set(SAVE_KEY, JSON.stringify(saved));
+  ({ c } = await session());
+  assert.equal(c.activeStory(),null);
+  assert.equal(c.beginPart('part1'),null);
+  c.checkpointStory('done');
+  assert.equal(onDisk().prologue,'bridge');
+  assert.equal(wanted.stars(),1);
+  wanted.clear();
+  assert.ok(c.beginPart('part1'));
+});
+
 test('the start begins part two; quitting it writes nothing and it waits again', async () => {
   disk.clear();
   let { c, h } = await session();
@@ -273,7 +297,7 @@ test('main.js starts a part at its mark, quits one in place, and makes part two 
   assert.match(main, /if \(gateStep\(campaignGate, open && !player\.bike \? next : null, player\.pos\.x, player\.pos\.z, !!\(game\.car \|\| player\.inCar\)\)\) startCampaign\(next\.id\);/);
   const pump = main.slice(main.indexOf('function pumpCampaignStart('), main.indexOf("window.addEventListener('atc:campaigns'"));
   assert.ok(!/\) return;\s+if \(gateStep/.test(pump), 'no early return before the gate is told');
-  assert.match(main, /pumpStoryOver\(dt\);\s+pumpArrest\(dt\);\s+pumpCampaignStart\(dt\);/);
+  assert.match(main, /pumpStoryOver\(dt\);\s+if \(failureLocked\(\)\) return;\s+pumpArrest\(dt\);\s+pumpCampaignStart\(dt\);/);
   const quit = main.slice(main.indexOf('function quitCampaign() {'), main.indexOf('// The start of the part that waits'));
   assert.match(quit, /if \(game\.mode !== 'play' \|\| net \|\| storyOver \|\| arrest \|\| vitals\.down\(\)\) return false;/);
   for (const step of ['journey?.dispose()', 'meeting?.close?.()', 'heist?.close()', 'career.quitCampaign()', 'storyClock.release()', 'quitSpot('])

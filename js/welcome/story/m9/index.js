@@ -364,5 +364,5 @@ export function mount(ctx, mission) {
       mode!=='meet' && mode!=='escape' && mode!=='palac' && mode!=='safe');
   }
   const kubaPosition = () => kuba?.position() ?? room?.kubaPosition();
-  return {kubaPosition,update,use,afterCamera,dispose};
+  return {kubaPosition,update,use,afterCamera,dispose,allowsPursuit:()=>mode==='escape'};
 }

@@ -1,5 +1,6 @@
 import { d11Locate } from '../../../d11.js';
 import { parkMotion } from '../../../carcontrol.js';
+import { isPursued } from '../../police-rule.js';
 import { dialogue } from './lines.js';
 import { start, distance, bays, keysAt, motorway, BERANKA, LOT, escapeRoute, GAP } from './road.js';
 import { driver, pursuit } from './pursuit.js';
@@ -314,8 +315,10 @@ export function run(ctx,mission,set,tilesReady) {
   try { set.prepare(); }
   catch (error) { dispose(); throw error; }
   return {
+    // The tracker can be followed openly until the trucks come into view.
+    allowsPursuit: () => stage==='gps' || stage==='transfer' || stage==='signal',
     update(dt) {
-      if (!dead && !ended && (stage==='ready' || stage==='tail') && ctx.wanted?.stars?.()>0)
+      if (!dead && !ended && (stage==='ready' || stage==='tail') && isPursued(ctx.wanted))
         return fail('Policie tě prozradila při sledování kamionu.');
       if (!active()) return;
       age+=dt;

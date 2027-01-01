@@ -87,8 +87,9 @@ test('main.js marks the failure, puts the estate home before part one starts aga
   const fail = main.slice(main.indexOf('function failStory('), main.indexOf('function pumpStoryOver('));
   assert.match(fail, /retry\.mark\(\)/);
   const again = main.slice(main.indexOf('function pumpStoryOver('), main.indexOf('let roadWorks'));
-  // (`two`: part two running, or part two being replayed from the Kampaně tab)
-  assert.match(again, /const two = heist \|\| o\.replay === 'part2';/);
+  // The running heist, the replay and its retry all belong to part two.
+  assert.match(again, /const two = heist \|\| o\.replay === 'part2' \|\| o\.part === 'part2';/);
+  assert.ok(again.indexOf('!cleanStart(') >= 0 && again.indexOf('!cleanStart(') < again.indexOf('career.beginPart('));
   assert.match(again, /if \(!two && vasekCar && parkHome\(vasekCar\)\)/);
   assert.ok(again.indexOf('parkHome(vasekCar)') < again.indexOf("startJourney('bridge')"), 'home first, then the film');
   assert.ok(again.indexOf('meeting?.close?.()') < again.indexOf('parkHome(vasekCar)'), 'Vašek is out of the seat before the car moves');

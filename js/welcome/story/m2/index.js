@@ -1,5 +1,6 @@
 import { STATION_DROPOFF } from '../../station-meet.js';
 import { phoneBusy } from '../../activity.js';
+import { isPursued } from '../../police-rule.js';
 import { trainPending } from '../../organizer-bet.js';
 import { mount as train } from './train/index.js';
 import { DESTINATION } from './train/station.js';
@@ -109,7 +110,7 @@ export function mount(ctx, mission, legs = { train, drive }) {
     if (disposed) return;
     if (phase === 'walk') {
       prepare();
-      if (!ctx.active || phoneBusy(ctx) || !walk(dt)) return;
+      if (!ctx.active || phoneBusy(ctx) || !walk(dt) || isPursued(ctx.wanted)) return;
       clear();
       mission.target(null);
       mission.hint('');
@@ -126,6 +127,7 @@ export function mount(ctx, mission, legs = { train, drive }) {
     }
     phase = 'walk';
     clear();
+    if (isPursued(ctx.wanted)) return;
     advance = false;
     if (trainPending(ctx.state)) ctx.state.next.transfer = 'drive';
     else ctx.state.next.trainReturn = true;

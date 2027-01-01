@@ -1,6 +1,7 @@
 import { fare } from '../../../../tickets.js';
 import { ORIGIN, DESTINATION } from './station.js';
 import { approach, arrive, reserve } from './arrival.js';
+import { isPursued } from '../../../police-rule.js';
 
 export const here = t => t?.express && t.halted && t.stopName === ORIGIN;
 export const open = t => here(t) && t.closed < .2 && t.dwellLeft > 1.8;
@@ -22,7 +23,7 @@ export function connection(ctx,trip) {
   const {canBoard,onBoard} = opts;
   let waiting, savedTime, held, disposed = false;
   function missionFare(t) {
-    if (disposed || express.connection !== link) return 'restricted';
+    if (disposed || express.connection !== link || isPursued(ctx.wanted)) return 'restricted';
     if (!t) return 'tickets'; // The phone, even before the express arrives.
     if (!trip.ready || t !== express.train || !open(t)) return 'restricted';
     const cover = entitlement(ctx,t);

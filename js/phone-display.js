@@ -60,6 +60,31 @@ function launcher(g, body, bounds, clock) {
   }
 }
 
+// Mirror the call on both the hand and dashboard glass. Keep the two
+// choices in the same order and colours even at instrument-panel size.
+function incoming(g, body) {
+  // The thumb rests across the bottom third of the handheld glass.
+  const mounted = !!body.closest('.ph-mounted');
+  const avatar = mounted ? 198 : 141, icons = mounted ? 416 : 281;
+  label(g, body.querySelector('.kb-status').textContent, 132, mounted ? 94 : 64, 24, 226);
+  box(g, 84, avatar - 48, 96, 96, 48, '#aaffdf');
+  label(g, body.querySelector('.kb-avatar').textContent, 132, avatar, 50, 80, '#0c2032');
+  label(g, body.querySelector('strong').textContent, 132, mounted ? 290 : 217, 40, 226);
+  for (const [i, button] of body.querySelectorAll('.kb-action').entries()) {
+    const x = i ? 193 : 71;
+    box(g, x - 34, icons - 34, 68, 68, 34, i ? '#e14753' : '#20b277');
+    g.save();
+    g.translate(x, icons);
+    if (i) g.rotate(.75 * Math.PI);
+    g.scale(1.5, 1.5);
+    g.translate(-12, -12);
+    g.fillStyle = '#fff';
+    g.fill(new Path2D(button.querySelector('path').getAttribute('d')));
+    g.restore();
+    label(g, button.getAttribute('aria-label'), x, icons + 56, 21, 112);
+  }
+}
+
 function application(g, body, bounds, title) {
   label(g, title, 132, 77, 36, 228);
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
@@ -82,7 +107,7 @@ function application(g, body, bounds, title) {
       }
       line += (line ? ' ' : '') + word;
     }
-    if (action) box(g, 13, y, 238, 36, 12, '#177268');
+    if (action) box(g, 13, y, 238, 36, 12, action.classList.contains('kb-no') ? '#a13145' : '#177268');
     label(g, line, 132, y + 17, size, 226, strong ? '#90f7db' : '#fff');
     y += size + 19;
   }
@@ -120,7 +145,8 @@ export function localDisplay(panel) {
       if (home) launcher(g, panel.body, bounds, clock);
       else {
         label(g, clock, 48, 21, 17, 64);
-        application(g, panel.body, bounds, screen.title);
+        if (screen.call && screen.ringing) incoming(g, panel.body);
+        else application(g, panel.body, bounds, screen.title);
       }
       box(g, 91, 534, 82, 6, 3, '#eaf3ff');
       dirty = false;

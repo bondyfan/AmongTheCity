@@ -163,7 +163,7 @@ test('older completed race, deliberate start, pause, map ownership, interruption
   assert.equal(f.story().through,3);
   assert.equal(f.saves.length,1);
   assert.equal(f.saves[0].next.story,undefined);
-  assert.deepEqual(f.host.player.pos,{x:98,z:4});
+  assert.deepEqual(f.host.player.pos,{x:100,z:4});
   f.game.dispose();
 });
 

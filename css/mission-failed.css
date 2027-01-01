@@ -1,11 +1,87 @@
+body:has(> .kb-failure, > .kb-rewind) :is(#hud, #toasts, #banner, #redout, #atc-gear, .atc-touch, .kb-objective) {
+  visibility: hidden;
+  pointer-events: none;
+}
 .atc-pn-back.kb-failure {
   z-index: 85;
-  background: rgba(8, 8, 16, .66);
+  background: linear-gradient(90deg, rgba(10,12,20,.89), rgba(11,14,22,.55) 40%, rgba(12,13,16,.1) 90%),
+    linear-gradient(0deg, rgba(8,10,16,.48), transparent 40%);
   padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
     max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  justify-content: flex-start;
+  animation: kb-shade .52s ease-out;
 }
-.kb-failure .atc-pn { border-top: 3px solid var(--sem-bad); }
-.kb-failure .atc-pn-head h2 { color: var(--sem-bad); }
-.kb-failure .kb-failure-reason { font-size: 17px; line-height: 1.4; }
-.kb-failure .atc-pn-actions { display: grid; grid-template-columns: 1fr; }
-.kb-failure .atc-btn { min-height: 44px; white-space: normal; font-size: 15px; }
+.kb-failure .atc-pn.narrow {
+  width: min(390px, 100%);
+  max-height: 100%;
+  margin-left: clamp(0px, 7vw, 125px);
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: kb-fail-in .55s cubic-bezier(.2,.8,.2,1);
+}
+.kb-failure .atc-pn-head {
+  position: relative;
+  display: block;
+  padding: 0 0 15px;
+  border-bottom-color: #ffffff45;
+}
+.kb-failure .atc-pn-head h2 {
+  margin-top: 37px;
+  color: #ff8472;
+  font: 900 clamp(32px, 5vw, 48px)/1.07 system-ui, sans-serif;
+  letter-spacing: -.045em;
+  text-shadow: 0 3px 20px #0007;
+}
+.kb-failure .atc-pn-sub {
+  position: absolute;
+  top: 8px; left: 0;
+  display: flex; align-items: center; gap: 10px;
+  color: #ffebe5;
+  text-transform: uppercase;
+  font-size: 13px; font-weight: bold; letter-spacing: .14em;
+}
+.kb-failure .atc-pn-sub::before { content: ''; width: 26px; height: 3px; background: #ff8472; }
+.kb-failure .atc-pn-close { position: absolute; top: 0; right: 0; color: white; }
+.kb-failure .atc-pn-body { padding: 15px 4px 5px; margin-inline: -4px; }
+.kb-failure .kb-failure-reason { font-size: 19px; line-height: 1.4; color: white; text-shadow: 0 1px 5px #000; }
+.kb-failure .atc-pn-note { color: #e4e6f0; margin-inline: 0; font-size: 15px; }
+.kb-failure .atc-pn-actions { display: grid; grid-template-columns: 1fr; margin-top: clamp(16px,4vh,36px); }
+.kb-failure .atc-btn { min-height: 46px; white-space: normal; font-size: 16px; }
+.kb-failure .atc-btn:not(.ghost) { background: #fff1ed; border-color: #fff1ed; color: #211b1e; }
+.kb-failure .atc-btn.ghost { background: #0e121dc4; border-color: #ffffff61; color: #fff; }
+.kb-failure .atc-btn:hover { background: #ffb6a6; border-color: #ffb6a6; color: #211b1e; }
+.kb-failure button:focus-visible { outline: 2px solid #ffab99; outline-offset: 2px; }
+.kb-rewind {
+  position: fixed; inset: 0; z-index: 86;
+  display: grid; place-items: center;
+  background: radial-gradient(ellipse at center, #202534, #080a10 76%);
+  opacity: 0;
+}
+.kb-rewind span {
+  color: #eeeef5;
+  font: 700 14px/1.5 system-ui, sans-serif;
+  letter-spacing: .11em;
+  text-transform: uppercase;
+}
+.kb-rewind span::after {
+  content: ''; display: block; height: 2px; margin-top: 10px;
+  background: linear-gradient(90deg, transparent, #ffab99, transparent) 0 0 / 55% 100% no-repeat;
+  animation: kb-back 1.05s ease-in-out infinite;
+}
+@keyframes kb-back { from { background-position: 230% 0; } to { background-position: -130% 0; } }
+@keyframes kb-shade { from { opacity: 0; } }
+@keyframes kb-fail-in { from { transform: translateY(14px); opacity: 0; } }
+@media (max-width: 650px) {
+  .atc-pn-back.kb-failure { justify-content: center; background: #090b12b8; }
+  .kb-failure .atc-pn.narrow { margin-left: 0; }
+}
+@media (max-height: 420px) {
+  .kb-failure .atc-pn-head { padding-bottom: 8px; }
+  .kb-failure .atc-pn-head h2 { font-size: 32px; }
+  .kb-failure .atc-pn-body { padding-top: 8px; }
+  .kb-failure .kb-failure-reason { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atc-pn-back.kb-failure, .kb-failure .atc-pn.narrow, .kb-rewind span::after { animation: none; }
+}

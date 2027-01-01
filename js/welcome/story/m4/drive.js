@@ -1,5 +1,6 @@
 import { setHeadlights } from '../../../car-lights.js';
 import { stopped } from '../../../ignition.js';
+import { isPursued } from '../../police-rule.js';
 import { bayPosition, STOP_HALF_LENGTH } from '../../../k-silu.js';
 import { dialogue } from './dialogue.js';
 import { seatedKuba } from './rider.js';
@@ -199,7 +200,7 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
   function update(dt) {
     shot=null;
     if (finished) return;
-    if (ctx.wanted?.stars?.()>0) return fail('Policie vás odhalila při sledování odtahovky.');
+    if (isPursued(ctx.wanted)) return fail('Policie vás odhalila při sledování odtahovky.');
     if (!ctx.active) return;
     if (ctx.vitals?.down?.()) return fail('Odvoz se nepodařil.');
     if (van.damage>=1 || van.gone || van.sinking || !van.mesh.parent)

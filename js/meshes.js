@@ -106,6 +106,7 @@ import { wallTone } from './roofdata.js';
 import { facadeAtlas, buildFacadeMaterial, facadeNight, houseDoorUV } from './facadeatlas.js';
 import { landmarkOf, LandmarkBatch, landmarkBarrier, landmarkClear, SWITCH as LANDMARK_SWITCH } from './landmarks.js';
 import { palacPart } from './palac/plan.js';
+import { bridgeClearance } from './palac/bridge-plan.js';
 import { groves } from './kuneticka/groves.js';
 import { landmarkExtras, landmarkBridge, inLandmark } from './landmarks.js';
 import { atPotPortal } from './liege/carre-site.js';
@@ -7027,6 +7028,11 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     }
   }
   // The accepted trees also supply distant crowns and trunk colliders.
+  if (CZECH_YARD && trees.length && x1>825 && x0<965 && z1> -520 && z0< -420) {
+    let count=0;
+    for (const t of trees) if (!bridgeClearance(t.x,t.z,treeReach(specOf(t)))) trees[count++]=t;
+    trees.length=count;
+  }
   if (CZECH_YARD && trees.length && nearCircuit(x0+CHUNK/2,z0+CHUNK/2,CHUNK/2+120)) {
     let count=0;
     for (const t of trees) if (!clearForCircuit(t.x,t.z)) trees[count++]=t;

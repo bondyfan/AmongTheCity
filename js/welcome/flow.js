@@ -1,11 +1,14 @@
 import { WELCOME_PHASES, welcomeState } from '../savegame.js';
 import { startWelcomeRace, takeRaceFailure } from './return.js';
-import { missionFailed } from '../mission-failed.js';
+import { failureLocked, missionFailed } from '../mission-failed.js';
+import { missionStart, resetPursuit, returnToStart } from './mission-return.js';
+import { clearWalk, stepWalk } from './kuba/walk-away.js';
 import { kc } from '../prices.js';
 import { soundtrack } from './film/sound.js';
 import { openingTimeout, reduceMotion } from './film/cut.js';
 import { campaignCard } from './campaign.js';
 import { canInteract } from './activity.js';
+import { cleanStart } from './police-rule.js';
 import { createStory } from './story/controller.js';
 import { clearDeliveries } from './story/delivered-cars.js';
 import { parkRaceCars } from './story/race-cars.js';
@@ -71,11 +74,12 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     },
     startPickup() { return live.get('kuba')?.startPickup() ?? false; },
     takePickupPassenger() { return story?.takePickup(); },
+    finishPickup() { story?.finishPickup(); },
     stationBody() { return live.get('next')?.stationBody; },
     storyOffer() { return story?.offer(); },
     beginStory() { return !leaving && !story?.active && story?.use(); },
     dismissStory() { story?.dismiss(); },
-    startTrain() { return canInteract(ctx) && trainPending(state) && story?.select(2); },
+    startTrain() { return canInteract(ctx) && trainPending(state) && cleanStart(ctx) && story?.select(2); },
     takeStationPassenger() {
       const passenger = stationPassenger;
       stationPassenger = null;
@@ -87,6 +91,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     startRace(choice) {
       if (disposed || leaving || filming() || story?.active || (trainPending(state) && !choice?.live) ||
           (!choice && state.phase !== 'station')) return false;
+      if (!choice?.live && !cleanStart(ctx)) return false;
       if (free) leaving = free.startRace(choice);
       else if (ctx.save()) leaving = startWelcomeRace(state.revision, choice, launchRace);
       if (leaving && choice) {
@@ -105,10 +110,22 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
   const story = campaign ? createStory(ctx, modules.story) : null;
 
   function raceFailure(result) {
-    const reason = result.outcome === 'loss' ? 'Pořadatel dojel první.' : 'Závod jsi nedokončil.';
+    const pursuit = result.pursuit;
+    const station = pursuit && missionStart(ctx);
+    if (pursuit) {
+      if (station) returnToStart(ctx,pursuit.at);
+      ctx.wanted?.restore?.(pursuit.wanted);
+    }
+    const reason = pursuit ? 'Hledá tě policie.' :
+      result.outcome === 'loss' ? 'Pořadatel dojel první.' : 'Závod jsi nedokončil.';
     const loss = result.stake ? 'Prohraná sázka ' + kc(result.stake) + '. ' : '';
     missionFailed(3, reason, {
       ctx, detail:loss + 'Další pokus je bez sázky.',
+      free() { if (pursuit) ctx.save(); },
+      restore() {
+        if (station) returnToStart(ctx,station);
+        else resetPursuit(ctx);
+      },
       retry() {
         // A mission wager was all in. A changed balance requires fresh
         // consent at the organizer, never silently stake the new money.
@@ -224,8 +241,10 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
         riding ? 'Kuba · výstup na parkovišti' : 'Kuba · vyzvednutí', rim:false };
     },
     startRace:ctx.startRace,
+    checkAttempt: () => story?.checkAttempt() || live.get('kuba')?.checkAttempt?.(),
     update(dt, seconds = dt) {
-      if (disposed || leaving || !ready()) return;
+      if (disposed || leaving || failureLocked() || !ready()) return;
+      stepWalk(ctx,dt);
       if (!started) {
         started = true;
         if (campaign) parkRaceCars(ctx);
@@ -291,6 +310,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       const release = filming();
       disposed = true;
       story?.dispose();
+      clearWalk(ctx);
       clearDeliveries(ctx);
       ctx.takeStationPassenger()?.dispose();
       for (const name of live.keys()) remove(name);

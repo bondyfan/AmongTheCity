@@ -520,3 +520,241 @@ test('rejected names retain a recovery copy without retrying or reserving that n
   assert.equal(freeNameConflict('Frank'),null);
   assert.equal(find('ordinary').state.money,7851);
 });
+
+// A police resolution can retire an old charge, never checkpoint the street
+// or copy an in-progress mission to a different character.
+const frankSlot=freeSlot('a'.repeat(32));
+const charge={heat:24,crime:'krádež auta'};
+const clean={heat:0,crime:''};
+const frank=()=>({...blank(),savedAt:5123,point:'equipment',money:7480,played:422,
+  freeCharacter:{name:'Frank',realistic:true,bag:{lockpick:2,atcBagAt:10}},
+  pos:{x:25,z:-123,h:.25},look:hg,stats:{walked:520},tickets:{os:3,r:2},
+  guns:[{slot:1,rounds:9,reserve:16}],lsd:3,wanted:charge,
+  welcome:welcomeState({phase:'kuba',kuba:{called:135,picked:true},next:{won:true}})});
+
+async function pursuitGame(t) {
+  simulation(t);
+  const c=await import('../js/career.js?pursuit');
+  const w=await import('../js/wanted.js');
+  const vitals=await import('../js/vitals.js');
+  const advance=seconds=>{for(let i=0;i<seconds*4;i++) w.update(.25,{});};
+  function enter(choice,h=host()) {
+    const p=find('a'.repeat(32));
+    c.choose(choice??freeChoice(p,p.code,'resume'));
+    c.attach(h);
+    c.update(.02);
+    return h;
+  }
+  t.after(()=>{w.reset(); vitals.reset(); useSaves(null);});
+  return {c,w,vitals,advance,enter};
+}
+
+test('Frank keeps a live pursuit on reload, then loses just that pursuit after a full unseen minute',async t=>{
+  const {c,w,advance,enter}=await pursuitGame(t);
+  const store=browserStore(frankSlot);
+  store.save(frank(),5123);
+  const before=store.peek().state;
+  enter();
+  assert.equal(w.lastStarEvent().source,'restore');
+  advance(61);
+  assert.ok(w.searching());
+  assert.equal(w.stars(),1);
+  assert.deepEqual(store.peek().state,before);
+  const h=enter();
+  assert.equal(w.stars(),1);
+  advance(55);
+  w.confirmSight({},null,true);
+  advance(10);
+  assert.ok(w.stars());
+  setMoney(99999);
+  h.player.pos.x=4200;
+  c.kubaCampaign().next.won=false;
+  c.freeBagStorage().setItem(c.freeBagKey(),'{"lockpick":1}');
+  w.add('zabiti');
+  assert.ok(w.stars()>1);
+  advance(63);
+  const after=store.peek().state;
+  assert.equal(w.stars(),0);
+  assert.ok(after.savedAt>before.savedAt);
+  assert.deepEqual(after,{...before,wanted:clean,savedAt:after.savedAt});
+  assert.equal(balance(),99999);
+  assert.equal(c.kubaCampaign().next.won,false);
+  assert.equal(c.freeBagStorage().snapshot().lockpick,1);
+  enter();
+  assert.equal(w.stars(),0);
+  assert.equal(balance(),7480);
+  assert.ok(c.kubaCampaign().next.won);
+  w.add('kradez');
+  assert.ok(c.autosave('equipment'));
+  assert.equal(store.peek().state.wanted.heat,24);
+  assert.ok(c.reloadLast());
+  assert.equal(w.stars(),1);
+  advance(63);
+  assert.deepEqual(store.peek().state.wanted,clean);
+  assert.ok(c.reloadLast());
+  assert.equal(w.stars(),0);
+  assert.ok(c.autosave('mission'));
+});
+
+test('a different character, reset, relaxed rules, denied write or another tab cannot pardon Frank',async t=>{
+  const {w,enter,advance}=await pursuitGame(t);
+  const original=JSON.stringify(frank());
+  localStorage.setItem(frankSlot,original);
+  const other=add('Hana');
+  enter();
+  assert.equal(w.stars(),1);
+  enter(other);
+  assert.equal(w.stars(),0);
+  w.add('kradez');
+  advance(63);
+  enter();
+  w.reset();
+  w.add('strelba');
+  advance(63);
+  const p=find('a'.repeat(32));
+  enter(freeChoice(p,hg,'resume',false));
+  assert.equal(w.stars(),0);
+  assert.equal(localStorage.getItem(frankSlot),original);
+  enter();
+  const put=localStorage.setItem;
+  localStorage.setItem=()=>{throw Error('quota');};
+  advance(63);
+  localStorage.setItem=put;
+  assert.equal(localStorage.getItem(frankSlot),original);
+  enter();
+  const changed=JSON.stringify({...frank(),money:510, savedAt:6200});
+  localStorage.setItem(frankSlot,changed);
+  advance(63);
+  assert.equal(localStorage.getItem(frankSlot),changed);
+});
+
+test('a pending account checkpoint queues its resolution on the same revision and survives an offline reopen',async t=>{
+  const {c,w,enter,advance}=await pursuitGame(t);
+  const guest=JSON.stringify(frank());
+  localStorage.setItem(frankSlot,guest);
+  const saves={[frankSlot]:{revision:'first',state:{...frank(),wanted:clean}}};
+  const calls=[];
+  const send=(_,row)=>new Promise(resolve=>calls.push({row,resolve}));
+  useSaves(accountSaves({uid:'A',saves},send,assert.fail));
+  enter();
+  w.add('kradez');
+  assert.ok(c.autosave('mission'));
+  advance(63);
+  const key='A:'+frankSlot+':pending';
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].row.state.wanted,charge);
+  assert.deepEqual(JSON.parse(localStorage.getItem(key)).state.wanted,clean);
+  calls[0].resolve();
+  await tick();
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].row.base,calls[0].row.revision);
+  assert.deepEqual(calls[1].row.state.wanted,clean);
+  useSaves(accountSaves({uid:'A',saves},send,assert.fail));
+  enter();
+  assert.equal(w.stars(),0);
+  assert.equal(calls[2].row.revision,calls[1].row.revision);
+  calls[2].resolve();
+  await tick();
+  assert.equal(localStorage.getItem(key),null);
+  assert.equal(localStorage.getItem(frankSlot),guest);
+  useSaves(null);
+  enter();
+  useSaves(accountSaves({uid:'B'},assert.fail,assert.fail));
+  advance(63);
+  assert.equal(localStorage.getItem(frankSlot),guest);
+});
+
+test('release updates the local welcome revision and permits the next normal save',async t=>{
+  const {c,w,enter}=await pursuitGame(t);
+  const store=welcomeStore();
+  assert.ok(store.save(frank(),5123));
+  const before=find('welcome');
+  enter(freeChoice(before,hg,'resume'));
+  w.clear('released');
+  assert.deepEqual(store.peek().state.wanted,clean);
+  assert.notEqual(find('welcome').state.welcome.revision,before.state.welcome.revision);
+  assert.ok(c.saveWelcome());
+});
+
+test('a v2 pursuit stays active unless the old hospital card already charges for it',async t=>{
+  const {w,enter,advance}=await pursuitGame(t);
+  const {PRICE}=await import('../js/prices.js');
+  const old=JSON.stringify({...frank(),v:2,prologue:'done'});
+  localStorage.setItem(SAVE_KEY,old);
+  enter({mode:'single'});
+  assert.equal(w.stars(),1);
+  assert.equal(localStorage.getItem(SAVE_KEY),old);
+  advance(63);
+  assert.deepEqual(browserStore().peek().state,{...parse(old).state,wanted:clean});
+  const legacy=JSON.stringify({...frank(),v:2,prologue:'done',owed:{stars:1}});
+  localStorage.setItem(SAVE_KEY,legacy);
+  for(let i=0;i<2;i++) {
+    enter({mode:'single'});
+    assert.equal(w.stars(),0);
+    assert.equal(balance(),7480-PRICE.hospital.fee-PRICE.fine.perStar);
+    assert.equal(localStorage.getItem(SAVE_KEY),legacy);
+  }
+});
+
+test('a death card leaves the pursuit intact, revival fines the live player before clearance',async t=>{
+  const {w,enter,vitals}=await pursuitGame(t);
+  const {PRICE}=await import('../js/prices.js');
+  const store=browserStore(frankSlot);
+  store.save(frank(),5123);
+  enter();
+  vitals.damage(9999,'test');
+  assert.deepEqual(store.peek().state.wanted,charge);
+  vitals.revive();
+  assert.equal(balance(),7480-PRICE.fine.perStar);
+  assert.equal(w.stars(),0);
+  assert.deepEqual(store.peek().state.wanted,clean);
+});
+
+test('multiplayer pursuit updates only the local record for the same player and world',async t=>{
+  const {w,enter,advance}=await pursuitGame(t);
+  const original=JSON.stringify(frank());
+  const slot='atc-mp-A-realistic';
+  const others=[frankSlot,SAVE_KEY,'atc-mp-A-relaxed','atc-mp-B-realistic'];
+  for (const key of [slot,...others]) localStorage.setItem(key,original);
+  useSaves(accountSaves({uid:'A'},assert.fail,assert.fail));
+  enter({mode:'server',uid:'A',world:'relaxed'});
+  assert.equal(w.stars(),0);
+  enter({mode:'server',uid:'A',world:'realistic'});
+  assert.equal(w.stars(),1);
+  advance(63);
+  assert.deepEqual(browserStore(slot).peek().state.wanted,clean);
+  for (const key of others) assert.equal(localStorage.getItem(key),original);
+});
+
+test('menu transfer keeps the saved weapons and pursuit, a live crossing continues that pursuit',async t=>{
+  const {c,w,enter,advance}=await pursuitGame(t);
+  const {enterRegion,setCarryHook,_resetArrivalForTest}=await import('../js/regions.js');
+  const {arrivalChoice}=await import('../js/regionboot.js');
+  t.after(()=>{setCarryHook(null);_setRegionForTest('cz');_resetArrivalForTest();});
+  const store=browserStore(frankSlot);
+  const pos={x:302,z:-94000,h:1,rg:'mahe'};
+  store.save({...frank(),pos},5123);
+  const choice=freeChoice(find('a'.repeat(32)),hg,'resume');
+  enterRegion('mahe',pos,{resume:true,live:{choice}},{sessionStorage});
+  _setRegionForTest('mahe');
+  _resetArrivalForTest();
+  const weapons=[];
+  const h=host();
+  h.footCombat={restoreWeapons:guns=>weapons.push(guns),arms:{snapshot:()=>weapons.at(-1)}};
+  enter(arrivalChoice(),h);
+  assert.deepEqual(weapons,[frank().guns]);
+  assert.equal(w.stars(),1);
+  setMoney(5000);
+  w.add('zabiti');
+  const stars=w.stars();
+  setCarryHook(c.live);
+  enterRegion('cz',{x:25,z:-122},{},{sessionStorage});
+  _setRegionForTest('cz');
+  _resetArrivalForTest();
+  enter(arrivalChoice());
+  assert.equal(balance(),5000);
+  assert.equal(w.stars(),stars);
+  advance(63);
+  assert.deepEqual(store.peek().state.wanted,clean);
+  assert.equal(store.peek().state.money,7480);
+});

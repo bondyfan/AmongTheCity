@@ -6,6 +6,8 @@ import { Batch } from './batch.js';
 import { Fittings } from './fittings.js';
 import { Fragments } from './fragments.js';
 import { exterior } from './facade.js';
+import { drawBridge } from './bridge.js';
+import { bridgeClearance } from './bridge-plan.js';
 import { deck } from './gallery.js';
 import { MOBILE } from '../mobile.js';
 import { Approach,openFloors } from './approach.js';
@@ -41,7 +43,7 @@ export function streamPalac(sim,focus) {
 
 class Palac {
   constructor(scene,world) {
-    this.bb={...bb,minZ:-806};
+    this.bb={...bb,minZ:-806,maxZ:-436};
     this.f={_id:'palac-pardubice'};
     this.plan={name:'Palác Pardubice',label:'Nákupní galerie',use:'mall',sH:H,y0:BASE-H,top:BASE+3*H,
       fr:{cx:788.6,cz:-484.3,ux:C,uz:-S,vx:-S,vz:-C},
@@ -60,6 +62,9 @@ class Palac {
     exterior(this.k);
     deck(this.k,3);
     this.k.flush('Plášť',3);
+    drawBridge(this.k,this.solid.bridge);
+    const bridge=this.k.flush('Lávka přes Palackého třídu',3);
+    for(const mesh of bridge.children)mesh.castShadow=!mesh.material.transparent;
     ramp(this.k,road);
     this.k.flush('Vjezd z nábřeží');
     this.todo=new Map();
@@ -125,7 +130,11 @@ class Palac {
   driveY(x,z,y) {
     if(this.ready)return driveY(x,z,y,this.solid.street);
   }
-  approachContact(x,z) {return this.ready&&approachContact(x,z);}
+  approachContact(x,z) {
+    if(!this.ready)return false;
+    if(x>838&&x<948&&z> -510&&z< -436&&bridgeClearance(x,z,2.4))return true;
+    return approachContact(x,z);
+  }
   garageView(x,z,y) {return this.ready&&garageView(x,z,y);}
   garageCamera(x,z,y) {return this.ready?garageCamera(x,z,y):0;}
   cameraY(x,z,y,near,amount=1) {

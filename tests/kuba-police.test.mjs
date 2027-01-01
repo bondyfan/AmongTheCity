@@ -89,7 +89,7 @@ function first(t, replay = false) {
   return {ctx,state,ride,car,frame,accept,board,arrive};
 }
 
-test('M1 ignores police on the phone and catches a pursuit at pickup, then allows a clean retry',async t=>{
+test('M1 postpones both acceptance and pickup under pursuit, then allows one clean callback',async t=>{
   const {ctx,state,ride,frame,accept,board,arrive} = first(t);
   wanted.add(18);
   assert.ok(ride.begin());
@@ -99,9 +99,11 @@ test('M1 ignores police on the phone and catches a pursuit at pickup, then allow
   assert.equal(state.phase,'explore');
   assert.equal(ctx.saved.kuba.outcome,undefined);
   assert.equal(ride.startPickup(),false);
-  assert.equal(ctx.saved.kuba.outcome,'missed');
+  assert.equal(ctx.saved.kuba.awaitClean,true);
+  assert.equal(ctx.saved.kuba.origin,undefined);
   assert.equal(wanted.stars(),1);
   wanted.clear();
+  frame();
   accept();
   wanted.add(1);
   board();
@@ -136,7 +138,7 @@ test('M1 catches even a short star while paused and waiting for the driver',asyn
   assert.deepEqual(ctx.earnings,[]);
 });
 
-test('M1 returns on foot to the pickup, after the player and car have both moved',async t=>{
+test('M1 stores the clean pickup without transferring the driver before a choice',async t=>{
   const {ctx,state,car,accept} = first(t);
   car.heading = 0;
   car.wid = 2;
@@ -144,15 +146,16 @@ test('M1 returns on foot to the pickup, after the player and car have both moved
   car.z = 140;
   ctx.storyCars = {exitCar() { ctx.game.car = ctx.player.inCar = null; }};
   accept();
-  const origin = {x:717.9,z:140,y:0,h:0};
-  assert.deepEqual(ctx.saved.kuba.origin,origin);
+  const {x,z,y,h,driver} = ctx.saved.kuba.origin;
+  assert.deepEqual({x,z,y,h},{x:717.9,z:140,y:0,h:0});
+  assert.deepEqual([driver.x,driver.z],[720,140]);
   car.x = ctx.player.pos.x = 910;
   car.z = ctx.player.pos.z = 180;
   wanted.add(18);
   await Promise.resolve();
-  assert.equal(ctx.game.car,null);
-  assert.equal(ctx.player.inCar,null);
-  assert.deepEqual([ctx.player.pos.x,ctx.player.pos.z],[origin.x,origin.z]);
+  assert.equal(ctx.game.car,car);
+  assert.equal(ctx.player.inCar,car);
+  assert.deepEqual([ctx.player.pos.x,ctx.player.pos.z],[910,180]);
   assert.equal(car.x,910);
   assert.equal(state.kuba.origin,undefined);
   assert.equal(ctx.saved.kuba.outcome,'missed');
@@ -265,7 +268,7 @@ test('M2 ignores police during navigation and protects the actual start and pend
   assert.equal(f.game.marker,null);
   assert.equal(f.card().stage,'train');
   assert.deepEqual(f.events,[]);
-  assert.equal(f.host.player.pos.z,PALAC.z);
+  assert.equal(f.host.player.pos.z,PALAC.z+60);
   assert.deepEqual(f.saves.map(s=>s.next.transfer),['train','train']);
 });
 
@@ -290,7 +293,7 @@ test('M2 no transition on a star during train dialogue or a pending platform exi
   assert.deepEqual(f.saves.map(s=>s.next.transfer),['train','train']);
 });
 
-test('M2 a star aboard restores ordinary boarding and puts the player back at the station',async t=>{
+test('M2 a star stops a running express skip without moving the player to the departure',async t=>{
   const f = campaign(t,{realTrain:true});
   const train = {express:true,stopName:ORIGIN,halted:true,closed:0,dwellLeft:15,dwellT:15,
     frames:[{spec:{seats:[2],doors:[6]}}]};
@@ -315,14 +318,13 @@ test('M2 a star aboard restores ordinary boarding and puts the player back at th
   assert.equal(f.card().stage,'train');
   assert.equal(f.host.trains.riding,null);
   assert.equal(f.host.trains.seated,false);
-  assert.equal(f.host.player.pos.x,second.start.x);
-  assert.equal(f.host.player.pos.z,second.start.z);
+  assert.deepEqual(f.host.player.pos,board);
   assert.equal(f.host.express.connection,undefined);
   assert.deepEqual(opts,ordinary);
   assert.deepEqual(f.saves.map(s=>s.next.transfer),['train']);
 });
 
-test('M2 failure after the train restores the original departure and clears the interim save',async t=>{
+test('M2 failure after the train clears the interim save and keeps the current position',async t=>{
   const f = campaign(t);
   await f.start();
   f.alight();
@@ -331,16 +333,16 @@ test('M2 failure after the train restores the original departure and clears the 
   await Promise.resolve();
   assert.ok(!f.card().returning);
   assert.equal(f.game.marker,null);
-  assert.equal(f.host.player.pos.x,second.start.x);
-  assert.equal(f.host.player.pos.z,second.start.z);
+  assert.deepEqual(f.host.player.pos,{x:-12994.85,z:-861.06});
   assert.deepEqual(f.saves.map(s=>s.next.transfer),['drive','train']);
   f.host.paused = false;
   wanted.clear();
+  f.host.player.pos = {...second.start};
   await f.start();
   assert.equal(f.events.at(-1),'train');
 });
 
-test('M2 resumed at the cars returns there even on the last line, and can be retried',async t=>{
+test('M2 resumed at the cars keeps this leg for another attempt even on the last line',async t=>{
   const f = campaign(t);
   f.state.next.transfer = 'drive';
   f.host.player.pos = {...cars};
@@ -350,8 +352,9 @@ test('M2 resumed at the cars returns there even on the last line, and can be ret
   wanted.add(18);
   assert.equal(f.game.use(),false);
   assert.equal(f.events.at(-1),'dispose drive');
-  assert.equal(f.host.player.pos.x,cars.x);
+  assert.equal(f.host.player.pos.x,cars.x+180);
   wanted.clear();
+  f.host.player.pos = {...cars};
   await f.start();
   f.host.onStep = mission => { mission.complete(); wanted.add(18); };
   f.frame();
@@ -370,7 +373,7 @@ test('M2 resumed at the cars returns there even on the last line, and can be ret
   assert.ok(f.state.kuba.paid);
 });
 
-test('M2 replay keeps its ending, and a later chapter can still run while wanted',async t=>{
+test('M2 replay keeps its ending, and a later chapter also requires a clean start',async t=>{
   const f = campaign(t,{replay:true});
   const saved = structuredClone(f.state.next);
   await f.start();
@@ -384,12 +387,16 @@ test('M2 replay keeps its ending, and a later chapter can still run while wanted
   assert.deepEqual(f.state.next,saved);
   assert.equal(f.card().continuation.ending,'save');
   assert.ok(!f.card().returning);
-  assert.equal(f.host.player.pos.x,second.start.x);
-  assert.equal(f.host.player.pos.z,second.start.z);
+  assert.equal(f.host.player.pos.x,cars.x);
+  assert.equal(f.host.player.pos.z,cars.z);
+  assert.equal(await f.card().continuation.select(4),false);
+  assert.equal(f.card().continuation.number,undefined);
+  wanted.clear();
+  f.host.player.pos = {...second.start};
   assert.ok(await f.card().continuation.select(4));
   f.frame();
   wanted.add(80);
   await Promise.resolve();
-  assert.equal(f.card().continuation.number,4);
+  assert.equal(f.card().continuation.number,undefined);
   assert.equal(f.events.at(-1),'four');
 });

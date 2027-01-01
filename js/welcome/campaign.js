@@ -1,6 +1,7 @@
 import { STATION_HOST } from './station-meet.js';
 import { progress } from './story/chapters.js';
 import { trainPending } from './organizer-bet.js';
+import { cleanStart } from './police-rule.js';
 
 // Older welcomes treated a missed call as the end of the ride and walking
 // away from the organizer as the end of the race. Both are still playable.
@@ -20,7 +21,8 @@ export function restoreKuba(state) {
     state.phase = 'explore';
     kuba.outcome = 'missed';
   }
-  if (state.phase === 'explore' && Number.isFinite(kuba.called) && !kuba.outcome) {
+  if (state.phase === 'explore' && Number.isFinite(kuba.called) && !kuba.outcome &&
+      !kuba.awaitClean && !kuba.enRoute) {
     kuba.outcome = 'missed';
   }
 }
@@ -37,7 +39,7 @@ function stageOf(state, trip) {
 
 // Called only by the interaction at the Palác, never by the phone.
 export function replayKuba(ctx) {
-  if (!ctx.active) return false;
+  if (!ctx.active || !cleanStart(ctx)) return false;
   if (ctx.phase === 'explore') return ctx.startPickup();
   if (ctx.phase !== 'life') return false;
   ctx.state.kuba = { paid: true };

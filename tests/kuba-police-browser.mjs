@@ -92,13 +92,13 @@ async function fail(leg) {
   },before);
   console.log(leg,result);
   assert.match(result.text,/Mise selhala[\s\S]*policie/);
-  assert.match(result.text,leg==='ride'?/Mise 1/:/Mise 2/);
+  assert.match(result.text,leg==='ride'?/Mise 1/i:/Mise 2/i);
   assert.ok(result.fits);
-  assert.ok(await button('Opakovat misi').isDisabled());
+  assert.ok(await button('Opakovat misi').isEnabled());
   assert.ok(await button('Pokračovat ve volné hře').isEnabled());
   assert.equal(result.stars,1);
   assert.equal(result.money,before.money);
-  assert.ok(result.gap<.5 && result.onFoot);
+  assert.ok(Math.abs(result.gap-18)<.5 && result.onFoot);
   assert.equal(result.phone,false);
   assert.equal(result.phase,leg==='ride'?'explore':'station');
   assert.equal(result.outcome,leg==='ride'?'missed':'delivered');
@@ -107,10 +107,12 @@ async function fail(leg) {
   assert.equal(result.cars,0);
   await wait(()=>__atc.career.welcomeReady());
   assert.equal(await page.locator('.kb-trip,.kb-objective,.kb-subtitle').count(),0);
-  await page.evaluate(()=>__atc.wanted.clear());
   await button('Opakovat misi').click();
   await alert.waitFor({state:'detached'});
   await page.locator(leg==='ride'?'.kb-trip':'.kb-objective').waitFor();
+  await wait(()=>!document.querySelector('.kb-rewind') && __atc.failureSpeed===1);
+  assert.ok(await page.evaluate(({x,z})=>!__atc.wanted.stars() &&
+    Math.hypot(__atc.player.pos.x-x,__atc.player.pos.z-z)<.6,before));
   assert.equal(await page.evaluate(()=>__atc.phone.isOpen),false);
 }
 
@@ -138,7 +140,7 @@ try {
     const pos = leg==='drive' ? cars : leg==='train' ? station : pavement;
     const mission = leg==='ride' ? {phase:'explore'} :
       {phase:'station',kuba:{paid:true,outcome:'delivered'},next:{transfer:leg}};
-    localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',mouseLook:false,preset:'low',
+    localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',mouseLook:false,
       season:'summer',weather:'clear',volume:0,chatVoice:false,v:2}));
     localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2500,played:50,savedAt:10,
       freeCharacter:{name:'Marek Test',initial:true},pos:{...pos,h:1.55},look:'1-m06-m06',

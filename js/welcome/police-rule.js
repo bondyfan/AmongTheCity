@@ -1,3 +1,14 @@
+// A blinking search is still a pursuit. Heat below the first star isn't.
+export function isPursued(wanted) {
+  return (wanted?.stars?.() ?? 0) > 0 || !!wanted?.searching?.();
+}
+
+export function cleanStart(ctx) {
+  if (!isPursued(ctx.wanted)) return true;
+  ctx.hint?.('Hledá tě policie. Počkej, až hvězdy úplně zmizí.');
+  return false;
+}
+
 // onStars lasts for the whole game. Keep just one listener per wanted
 // system, and drop each mission's callback when that attempt ends.
 const watchers = new WeakMap();
@@ -14,11 +25,13 @@ function subscribers(wanted) {
   return active;
 }
 
-export function watchPolice(wanted, fail) {
+export function watchPolice(wanted, fail, allowed = () => false) {
   const active = subscribers(wanted);
   let caught = false, disposed = false;
   function catchStar() {
-    if (caught) return;
+    // Sample the scene at the instant of the report. An alarm later in
+    // the same step cannot excuse an earlier, unrelated offence.
+    if (caught || allowed()) return;
     caught = true;
     // A crime can be reported while the world is iterating over vehicles.
     // Defer removal until that step ends, even if the game is now paused.
@@ -30,7 +43,7 @@ export function watchPolice(wanted, fail) {
   }
   function check() {
     // Also cover a restored pursuit and callbacks before the microtask.
-    if (disposed || (!caught && (wanted?.stars?.() ?? 0) < 1)) return false;
+    if (disposed || (!caught && (!isPursued(wanted) || allowed()))) return false;
     dispose();
     fail();
     return true;

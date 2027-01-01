@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { finishesByName,lighting } from './lighting.js';
-import { lettering,paving } from './street-finishes.js';
+import { lettering,paving,grating } from './street-finishes.js';
 import { streetGlass } from './street-glass.js';
 import { BASE,C,S,H,sides } from './plan.js';
 import { indoorProfile } from '../indoor-light/profiles.js';
@@ -73,7 +73,7 @@ export class Batch {
     this.atlas=atlas();
     const flags={vertexColors:true,side:THREE.DoubleSide};
     this.materials={
-      brand:lettering(),paving:paving(),
+      brand:lettering(),paving:paving(),grating:grating(),
       enamel:new THREE.MeshStandardMaterial({...flags,metalness:.22,roughness:.34,emissive:0x0b0c28}),
       stone:new THREE.MeshLambertMaterial(flags),
       mirror:new THREE.MeshStandardMaterial({...flags,metalness:.67,roughness:.13,envMapIntensity:1.04}),
@@ -150,7 +150,7 @@ export class Batch {
       if(m==='light'||m==='coco')this.lighting.fixtures.flush(m,g.attributes.color);
       if(o.uv.length)g.setAttribute('uv',m==='in'?new THREE.Uint8BufferAttribute(o.uv,2):new THREE.Float32BufferAttribute(o.uv,2));
       g.setIndex(o.i);
-      if(m==='stone'||m==='mirror'||m==='paving'||m==='enamel')g.computeVertexNormals();
+      if(m==='stone'||m==='mirror'||m==='paving'||m==='enamel'||m==='grating')g.computeVertexNormals();
       if(m==='resin')garageFloor(this);
       const key=level<0 ? (m==='sign'?'parkingSign':m) : level===3&&m==='sign'?m:(interior[m]??m);
       const mesh=new THREE.Mesh(g,this.materials[key]);

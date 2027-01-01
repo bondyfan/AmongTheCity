@@ -6,6 +6,8 @@ import { setDoor, setPassenger } from '../../cardoor.js';
 import { sfx } from '../../audio.js';
 import { distance } from './route.js';
 import { STATION_HOST as host } from '../station-meet.js';
+import { walkAway } from './walk-away.js';
+import { parkMotion } from '../../carcontrol.js';
 
 const shut = () => sfx('door_close',.57);
 
@@ -55,13 +57,50 @@ export function passenger(ctx, spot) {
     input.moveZ = -Math.min(.88,left-1);
     walk.camYaw = Math.atan2(-dx,-dz);
   }
+  let released = false;
+  function dispose() {
+    const car = body.inCar ?? body.boarding?.veh ?? body.exiting?.veh;
+    if (body.inCar && car.seats?.[1]===body) setPassenger(car,null);
+    if (car?._door?.seat===1) setDoor(car,1,0);
+    body.dispose();
+  }
+  function departure() {
+    let age = 0, heading;
+    return {
+      start() {
+        const car = body.inCar ?? body.exiting?.veh ?? body.boarding?.veh;
+        if (!car || car.sinking || car.gone || body.ragdoll) return false;
+        if (body.boarding) body.cancelBoarding();
+        if (body.inCar) {
+          if (car === ctx.game.car) parkMotion(car);
+          if (!body.beginExit({onShut:shut})) return false;
+        }
+        heading = car.heading-Math.PI/2;
+        body.mesh.name = 'Kuba · odchod';
+        return true;
+      },
+      step(dt) {
+        if (!age && body.exiting) sfx('door_open',.48);
+        age += dt;
+        if (!body.exiting) {
+          walk.camYaw = heading;
+          input.moveZ = -.76;
+          const x = body.pos.x, z = body.pos.z;
+          body.update(dt,walk);
+          if (dt>.01 && Math.hypot(body.pos.x-x,body.pos.z-z)<dt*.15) heading += dt*2;
+        } else body.update(dt,walk);
+        return age>7 || distance(body.pos,ctx.player.pos)>45;
+      },
+      dispose,
+    };
+  }
   return {
     body,
     // The convoy advances the car after Player.update. Walking, boarding
     // and the train aisle already update body.pos in world coordinates.
     position: () => body.mesh.parent && !body.inCar?.gone ? body.inCar ?? body.pos : null,
-    board(car) {
-      if (!clearDoor(ctx.world,car,true)) return false;
+    board(car,requireDoor = false) {
+      if (!car || car.seats?.[1] || (requireDoor && !entryDoor(car,1)) || !clearDoor(ctx.world,car,true)) return false;
       return body.boardVehicle(car,1,{ onDoor:()=>sfx('door_open',.55), onShut:shut });
     },
     leave() {
@@ -77,10 +116,9 @@ export function passenger(ctx, spot) {
       return greeting>=5;
     },
     dispose() {
-      const car = body.inCar ?? body.boarding?.veh ?? body.exiting?.veh;
-      if (body.inCar && car.seats?.[1]===body) setPassenger(car,null);
-      if (car?._door?.seat===1) setDoor(car,1,0);
-      body.dispose();
+      if (released) return;
+      released = true;
+      if (!walkAway(ctx,departure())) dispose();
     },
   };
 }

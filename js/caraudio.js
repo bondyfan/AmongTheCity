@@ -68,6 +68,9 @@ function boot() {
     node.connect(out); out.connect(g.motors);
     voices = new CarVoices((m) => node.port.postMessage(m));
     setCrashSynth((k) => { if (stage !== 2 || forceOld) return false; voices.hit(k); return true; });
+    // During addModule the fallback pool follows nearby traffic. Once the
+    // worklet takes over, no more frames will update or evict those cars.
+    if (!forceOld) engineVoicesStop();
     stage = 2;
     if (kind) startVoice();          // the player got in while it was loading
   }).catch(() => { stage = -1; if (kind) startVoice(); });
@@ -212,7 +215,10 @@ export function carHorn(model = kind) {
 }
 
 /** For the renderer and for tests: run the old engine voice on purpose. */
-export function carAudioForceOld(on) { forceOld = !!on; }
+export function carAudioForceOld(on) {
+  if (forceOld && !on && stage === 2) engineVoicesStop();
+  forceOld = !!on;
+}
 /** 'loading' | 'ready' | 'none' | 'off', and the player's drivetrain when ready. */
 export function carAudioState() {
   return { stage: ['off', 'none', 'loading', 'ready'][stage + 1], drivetrain: driftDrive ?? startingDrive ?? (onNew ? voices?.player : null), voices };

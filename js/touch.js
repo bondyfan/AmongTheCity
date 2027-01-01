@@ -74,13 +74,17 @@ export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, 
 
   const held = new Map();
   let mode = '';
-  function allowed() {
-    return !needsLandscape && !document.hidden && !document.body.dataset.panelOpen && !blocked();
+  const inCall = () => !!document.body.dataset.phoneCall;
+  const steering = node => node === pad ||
+    (['car','tank','tactical','army'].includes(mode) && node.dataset.control === 'Space');
+  function allowed(node) {
+    if (needsLandscape || document.hidden || blocked()) return false;
+    return inCall() ? !node || steering(node) : !document.body.dataset.panelOpen;
   }
   // Each finger owns a single control until release, even if it leaves it.
   function bind(node, start, move, end) {
     node.addEventListener('pointerdown', e => {
-      if ((e.pointerType === 'mouse' && node === canvas) || e.button !== 0 || !allowed() || held.has(node)) return;
+      if ((e.pointerType === 'mouse' && node === canvas) || e.button !== 0 || !allowed(node) || held.has(node)) return;
       e.preventDefault();
       node.setPointerCapture(e.pointerId);
       held.set(node, { id: e.pointerId, end });
@@ -103,8 +107,8 @@ export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, 
     node.classList.remove('pressed');
     finger.end(cancel);
   }
-  function reset() {
-    for (const node of held.keys()) release(node, true);
+  function reset(except) {
+    for (const node of held.keys()) if (node !== except) release(node, true);
     input.dragX = input.dragY = 0;
     input.touch.jump = false;
   }
@@ -113,8 +117,14 @@ export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, 
   window.screen?.orientation?.addEventListener('change', reset);
   document.addEventListener('visibilitychange', reset);
   document.addEventListener('atc:orientation', reset);
-  const observe = new MutationObserver(() => { if (!allowed()) reset(); });
-  observe.observe(document.body, { attributes: true, attributeFilter: ['data-panel-open', 'class'] });
+  const observe = new MutationObserver(() => {
+    if (!allowed()) return reset();
+    if (inCall()) {
+      for (const node of held.keys()) if (!steering(node)) release(node,true);
+      input.touch.jump = false;
+    }
+  });
+  observe.observe(document.body, { attributes: true, attributeFilter: ['data-panel-open', 'data-phone-call', 'class'] });
 
   let cx, cy, radius;
   function steer(e) {
@@ -146,7 +156,7 @@ export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, 
   }, () => {});
 
   function tap(node, fn) {
-    node.onclick = () => { if (allowed()) fn(); };
+    node.onclick = () => { if (allowed(node)) fn(); };
   }
   tap(button(tools, 'KeyC', 'Kamera', 'camera'), () => input.trigger('KeyC'));
   tap(button(tools, 'more', 'Další', 'more'), () =>
@@ -182,7 +192,8 @@ export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, 
   }
   let armedDriver=false, fill, door;
   function layout(next, ready) {
-    reset();
+    // The phone stows a gun, but the same finger is still walking.
+    reset(inCall() && mode==='armed' && next==='foot' ? pad : null);
     fill = door = null;
     mode = next;
     armedDriver = ready;
@@ -234,7 +245,8 @@ export function installTouch({ hud, canvas, input, ignition, releaseHorn, arms, 
     }
     if (root.hidden) root.hidden = false;
     const ready=(next==='car'||next==='passenger') && !!arms?.gun && !arms.gun.rocket;
-    if (next !== mode || ready!==armedDriver) layout(next,ready);
+    // Do not replace a held brake to redraw hidden weapon controls.
+    if (next !== mode || (!inCall() && ready!==armedDriver)) layout(next,ready);
     if (door && door.hidden!==!atDoor) door.hidden=!atDoor;
     if (fill && fill.hidden !== !atPump) {
       if (!atPump && held.has(fill)) release(fill, true);

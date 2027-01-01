@@ -133,7 +133,9 @@ let stationFailure;
 function rememberFailure(row) {
   const result = row.result;
   if (row.stage === 'station' && row.bet?.mission && result?.mission &&
-      ['loss','forfeit'].includes(result.outcome)) stationFailure = result;
+      ['loss','forfeit'].includes(result.outcome)) {
+    stationFailure = row.pursuit ? {...result,pursuit:row.pursuit} : result;
+  }
 }
 
 export function takeRaceFailure() {
@@ -220,12 +222,18 @@ export function retryOrganizerBet(stake) {
   return acceptBet(next, saved.state, { organizerBet }) && saveTicket(next) ? organizerBet : null;
 }
 
-export function returnToWelcome(finished, racers) {
+export function returnToWelcome(finished, racers, wanted) {
   const row = ticket();
   if (!row || row.stage !== 'race' || location.hash) return false;
   const atFinish = finished === true && !row.guest && ((!row.bet && !row.visit) || row.completed);
   if (atFinish && row.result?.mission && row.result.outcome === 'win' && racers)
     row.racers = raceCars(racers);
+  // The race world unloads before the player can choose. Keep only the
+  // exit coordinates and police report on this single-use receipt.
+  if (!atFinish && row.result?.mission && row.result.outcome === 'forfeit' && wanted?.heat > 0) {
+    const {x,y,z,heading:h} = racers?.[0] ?? {};
+    row.pursuit = {wanted,at:{x,y,z,h}};
+  }
   return route({ ...row, stage: atFinish ? 'life' : 'station' }, '');
 }
 

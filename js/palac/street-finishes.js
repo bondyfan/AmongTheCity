@@ -1,6 +1,26 @@
 import * as THREE from 'three';
 import { climate } from '../climate.js';
 
+// Expanded metal. A repeating diamond cell lets the street show through
+// without putting thousands of individual wires into the bridge mesh.
+export function grating(){
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=32;
+  const ctx=canvas.getContext('2d');
+  ctx.strokeStyle='#fff';
+  ctx.lineWidth=5;
+  ctx.beginPath();
+  ctx.moveTo(-2,-2);ctx.lineTo(34,34);
+  ctx.moveTo(-2,34);ctx.lineTo(34,-2);
+  ctx.stroke();
+  const map=new THREE.CanvasTexture(canvas);
+  map.wrapS=map.wrapT=THREE.RepeatWrapping;
+  const material=new THREE.MeshLambertMaterial({map,vertexColors:true,transparent:true,
+    depthWrite:false,side:THREE.DoubleSide,forceSinglePass:true});
+  material.addEventListener('dispose',()=>map.dispose());
+  return material;
+}
+
 // Lettering only. The glazing, sign brackets and the panels of the canopy
 // remain independent geometry, including the view between the letters.
 export function lettering(){

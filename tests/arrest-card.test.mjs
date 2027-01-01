@@ -210,7 +210,7 @@ test('main.js runs the card on this clock, lets go on a death, and guards the re
   assert.match(pump, /o\.transfer = stationTransfer\(o\.origin,regionId\(\)\)/);
   assert.doesNotMatch(pump, /reloadLast|wallet\.|vitals\.revive|startHospitalExit/);
   assert.match(pump, /if \(arrestLift\(o, ready\)\)/);
-  assert.ok(pump.indexOf('wanted.clear()') > pump.indexOf('if (arrestLift(o, ready))'));
+  assert.ok(pump.indexOf("wanted.clear('released')") > pump.indexOf('if (arrestLift(o, ready))'));
   assert.ok(!/o\.t \+= dt|o\.t > /.test(pump), 'no second clock beside it');
   assert.match(main, /arrest = arrestCard\(\{ veil, cuffs, origin \}\);/);
   assert.match(main, /function dropArrest\(\) \{\s+if \(!arrest\) return;\s+clearTimeout\(arrest\.cuffs\);\s+arrest\.veil\.remove\(\);\s+arrest = null;\s+player\.held = null;\s+\}/);

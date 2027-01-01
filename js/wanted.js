@@ -274,9 +274,9 @@ function ladder(h, prev) {
  *  fires its own callbacks the same way and for the same reason: one TypeError
  *  raised inside stepGame froze co-op on the last drawn frame, every frame. A
  *  HUD that fails to update is a bug; a dead renderer is a dead game. */
-function fire(stars, prev) {
+function fire(stars, prev, reason) {
   for (let i = 0; i < _starFns.length; i++) {
-    try { _starFns[i](stars, prev); } catch (e) { console.warn('[wanted] listener:', e); }
+    try { _starFns[i](stars, prev, reason); } catch (e) { console.warn('[wanted] listener:', e); }
   }
 }
 
@@ -295,7 +295,7 @@ function relevel(reason, source = 'direct', occurredAt = _now) {
       source:REPORT_SOURCES.has(source) ? source : 'direct',
       occurredAt:Number.isFinite(occurredAt) ? occurredAt : _now, awardedAt:_now }));
   }
-  fire(s, prev);
+  fire(s, prev, reason);
 }
 
 /** Read a unit's world position. police.units may hold cars directly or hold
@@ -418,6 +418,8 @@ export function heat() { return _heat; }
 
 /** Regular heat reaches five. Leaving the proving ground is a separate alert. */
 export function stars() { return _stars; }
+// Check a handover before a scene loads, without restoring into live play.
+export function savedStars(record) { return Number.isFinite(record?.heat) && record.heat >= STAR_AT[1]; }
 export function searchId() { return _searchId; }
 export function victims() { return _victims; }
 
@@ -609,7 +611,7 @@ export function update(dt, ctx) {
   // _heardAt), the stars have been blinking since then, and LOST_T after it
   // they have lost you: every star at once. A residue under the first star
   // goes the same way.
-  if (_heat > 0 && _now >= (_seenAt > _heardAt ? _seenAt : _heardAt) + LOST_T) { clear(); return; }
+  if (_heat > 0 && _now >= (_seenAt > _heardAt ? _seenAt : _heardAt) + LOST_T) { clear('escaped'); return; }
   relevel();
 }
 
@@ -617,9 +619,10 @@ export function update(dt, ctx) {
  * You lost them, you were arrested, or you paid the fine: the record goes to
  * zero and the pursuit is told to stand down through the same onStars edge it
  * was started on. The clock and the listeners survive — this is an event in the
- * session, not the end of it.
+ * session, not the end of it. Only a gameplay outcome can settle a saved
+ * pursuit. A reset, profile change or restore calls clear without a reason.
  */
-export function clear() {
+export function clear(reason) {
   _searchId++;
   radioReports.clear();
   _heat = 0;
@@ -631,7 +634,7 @@ export function clear() {
   _injuries = new WeakMap();
   _collisions = new WeakMap();
   _crime = '';
-  relevel();
+  relevel(reason);
 }
 
 /**
@@ -651,7 +654,7 @@ export function reset() {
   _warned.clear();         // a fresh session gets to hear about its wiring again
 }
 
-/** fn(stars, prev) — fired once per CHANGE, never per frame, and never twice
+/** fn(stars, prev, reason) fires once per change, never per frame, and never twice
  *  for one lump of heat even when it crosses two thresholds at once. */
 export function onStars(fn) { if (typeof fn === 'function') _starFns.push(fn); }
 

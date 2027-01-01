@@ -292,5 +292,5 @@ export function mount(ctx, mission) {
     if (!disposed && !ended && ctx.active) trunk.shot(search,shutter);
   }
   try { begin(); } catch (e) { dispose(); throw e; }
-  return {update,use,afterCamera,dispose};
+  return {update,use,afterCamera,dispose,allowsPursuit:()=>alarm && phase!=='service'};
 }

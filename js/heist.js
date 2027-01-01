@@ -2,6 +2,7 @@ import { makeCitizen } from './citizen.js';
 import { storyRecording } from './audio.js';
 import { voiceToMouth } from './characters/mouth.js';
 import * as wanted from './wanted.js';
+import { isPursued } from './welcome/police-rule.js';
 import { unlock } from './carlocks.js';
 import { storyHud } from './prologue-hud.js';
 import { storyLights } from './prologue-lights.js';
@@ -179,7 +180,7 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       hud.phone('Vašek', 'Probíhá hovor');
       talk.run(cityCall, { phone: true, done: () => hud.phone() });
     }
-    const hot = wanted.stars() > 0;
+    const hot = isPursued(wanted);
     hud.guide(
       'Pardubice',
       hot ? 'Setřes policii' : left < 30 ? 'Zajeď před otevřenou garáž' : 'Odvez auto do garáže',
@@ -219,7 +220,6 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
     if (fading >= 0 && (fading += dt) > 1.0) {
       fading = -1;
       host.exitCar();
-      wanted.clear();
       police?.dispose();
       police = null;
       storyClock.to(hours.garage);
@@ -277,7 +277,7 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       if (over || failed) return;
       // The villa is the covert part. After the engine catches, the plate
       // camera and the roadblock are supposed to trigger a real pursuit.
-      if (stage === 'theft' && wanted.stars() > 0) return host.fail('spotted');
+      if (stage !== 'run' && isPursued(wanted)) return host.fail(stage==='theft' ? 'spotted' : 'police');
       if ((stage === 'theft' || stage === 'run') && unavailable(job.car.car)) return host.fail('wreck');
       if ((stage === 'wake' || stage === 'tofarm') && unavailable(estate)) return host.fail('estate');
       age += dt;
@@ -398,6 +398,7 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
       const head = {
         camera: 'Natočila tě kamera', laser: 'Spustil jsi alarm', plate: 'Dostali tě',
         spotted: 'Policie tě odhalila u vily', busted: 'Zatkli tě', death: 'Zemřel jsi',
+        police: 'Hledá tě policie.',
         wreck: 'Mercedes je na odpis', left: 'Nechal jsi Mercedes za sebou',
         estate: 'Vaškův kombík je na odpis', abandoned: 'Opustil jsi Vaškův kombík',
         van: 'Jardova dodávka je na odpis', jarda: 'Ztratil jsi Jardu s dodávkou',

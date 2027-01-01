@@ -10,6 +10,7 @@ import { shouldEject } from '../js/ejection.js';
 import { FINISH, distance } from '../server-city/races/course.js';
 import { finishOrder } from '../js/race/timing.js';
 import { betResult } from '../js/welcome/organizer-bet.js';
+import { isPursued, watchPolice } from '../js/welcome/police-rule.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
 const {organizerFinishMs}=await import('../js/race/organizer-driver.js');
@@ -28,6 +29,7 @@ vitals.onDown(()=>active?.onDown());
 
 async function fixture(t,{go=true,mission=true}={}) {
   const game={}, player={}, panels=[], ledger=[], actions={};
+  const wanted={stars:()=>game.stars||0,searching:()=>game.searching,onStars:fn=>{game.report=fn;}};
   const racer=()=>({x:FINISH.x-9,z:FINISH.z,speed:38,_lat:11,_vy:3,yaw:.7,
     vGround:39.56,_drift:{},_hbPrev:true,damage:.2,driveLoad:1});
   const driver={car:racer(),finishMs:null,step:noop,reset:noop,dispose:noop};
@@ -41,7 +43,7 @@ async function fixture(t,{go=true,mission=true}={}) {
     document:{body:{...el(),dataset:{}}},el,kc:String,button:(name,fn)=>{actions[name]=fn;},
     racePanel:()=>panel,raceWorld:()=>noop,ghostLabels:()=>noop,createOrganizerDriver:()=>driver,
     organizerWaypoint:()=>({start:noop,clear:noop}),warmSpeech:noop,resultLine:noop,
-    distance,finishOrder,organizerFinishMs,hasWelcomeRace:()=>true,
+    distance,finishOrder,organizerFinishMs,hasWelcomeRace:()=>true,isPursued,watchPolice,
     returnToWelcome(finished) { (game.returns ??= []).push(finished); return true; },
     setMoney:n=>{game.money=n;},
     settleOrganizerBet(outcome) { ledger.push(outcome); return betResult(bet,outcome); },
@@ -54,6 +56,7 @@ async function fixture(t,{go=true,mission=true}={}) {
   };
   const begin=runInNewContext(lock+controller+'\nstartOrganizerRace',ctx);
   const session=begin({organizerBet:bet},{
+    wanted,cancel(error){game.cancelled=error.message;},
     game,worldMap,starter:{start,countdown:el()},radio:{stop:noop},traffic:{reset:noop,advance:noop},
     lockFinish:ctx.lockFinish,spawn() {
       vitals.reset();
@@ -115,6 +118,27 @@ for (const [result,rivalMs,money] of [['win',25.01,5782],['loss',24.99,0],['draw
     assert.deepEqual(ledger,[result]);
   });
 }
+
+test('a blinking search cancels the grid before the stake is at risk',async t=>{
+  const {game,session,ledger}=await fixture(t,{go:false});
+  game.searching=true;
+  session.update();
+  assert.match(game.cancelled,/policie/);
+  assert.ok(session.locked);
+  assert.deepEqual(ledger,[]);
+});
+
+test('a transient report during the crossing step wins over a pending victory',async t=>{
+  const {game,driver,tick,ledger}=await fixture(t);
+  driver.finishMs=40;
+  game.car.x+=2;
+  game.report(1);
+  game.report(0);
+  tick();
+  await Promise.resolve();
+  assert.deepEqual(ledger,['forfeit']);
+  assert.deepEqual(game.returns,[false]);
+});
 
 test('a lethal velocity loss on the crossing step still counts as a crash',async t=>{
   const {game,tick,panels,ledger}=await fixture(t);

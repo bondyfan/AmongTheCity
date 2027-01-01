@@ -42,6 +42,7 @@ import { surveySquares } from './town-squares.js';
 import { finishLawn, roundLawnEnds } from './lawn-ends.js';
 import { gateWings, gateWalks } from './zelena-brana.js';
 import { stationSquare } from './pardubice-square.js';
+import { bridgeOutline, bridgeWay } from './palac/bridge-site.js';
 import { serviceBay } from './k-silu.js';
 import { courtGround, courtFences } from './pardubice-court.js';
 import { mapShelters } from './stop-shelters/map.js';
@@ -2892,7 +2893,8 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   const stamp = (list) => { for (const f of list ?? []) f._id = ++next; return list ?? []; };
   const stage = new Map();
   let landJ = null;            // indexJunctions' landing half, run when the roads land
-  const buildings = stamp(data.buildings).filter(b => !carParcel(b) && !replacesHotel(b));
+  const palackeho = region().czech && data.tx === 0 && data.tz === -1;
+  const buildings = stamp(data.buildings).filter(b => !carParcel(b) && !replacesHotel(b) && !(palackeho && bridgeOutline(b)));
   const fuelWalks = [];
   if (region().czech) yield* stampFuelShops(data, buildings, fuelWalks);
   const driveways = [];
@@ -2959,6 +2961,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
 
   // ids for the resident layers continue past the heavy ones in the same slot
   let roads = stamp(data.roads), rails = stamp(data.rails), paved = stamp(data.paved);
+  if (palackeho && !kept) roads = roads.filter(r => !bridgeWay(r));
   // Keep the IDs of all mapped features stable across streaming and reloads.
   if (region().id==='cz' && data.tx===0 && data.tz===0 && roads.some(r=>r.n==='K Silu'))
     paved = paved.concat(serviceBay((slot+1)*IDS_PER_TILE-1027));

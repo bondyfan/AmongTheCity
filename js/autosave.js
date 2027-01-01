@@ -5,6 +5,8 @@
 // between two points loses what happened since the last one, which is the
 // whole idea: a reload returns the game to the last completed mission, never
 // to the street where somebody closed the tab.
+// If the checkpoint contains an active pursuit, its resolution clears only
+// that police record. It does not create a new point or move the player.
 //
 // The points, and what the notice under "Uloženo" says at each:
 //   clothing a confirmed purchase or change of outfit, including payment

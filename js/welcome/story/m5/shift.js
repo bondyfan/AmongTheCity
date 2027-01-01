@@ -1,6 +1,7 @@
 import { CABINET, DESK, DOOR, KEYS, LOOKOUT, dist, exposed, inside, local, sweep } from './layout.js';
 import { HIDEOUT } from './site.js';
 import { dialogue } from './lines.js';
+import { isPursued } from '../../police-rule.js';
 
 const ESCAPE_TIME = 50;
 const USE = 'E / Akce · ';
@@ -25,7 +26,7 @@ export function nightShift(ctx,mission,view) {
   let inspected=null, overhead=false, shot=null;
   const alert=()=>stage==='flee' || stage==='drive' || stage==='end';
   const open=()=>stage!=='meet' && stage!=='sneak';
-  const clear=()=>!(wanted?.stars?.()>0);
+  const clear=()=>!isPursued(wanted);
   // The right key triggers a police report. A star before that is a
   // blown approach, including a report just before pressing E at the keys.
   function compromised() {
@@ -266,6 +267,7 @@ export function nightShift(ctx,mission,view) {
     view.frame({dt,time,beam,seen:risk>0,open:open(),alarm:alert(),overhead,d,stage});
   }
   return {
+    allowsPursuit: () => stage==='flee' || stage==='drive',
     update,use,
     afterCamera() {
       if (!ended && ctx.active && shot) view.camera(player.pos,shot,age);

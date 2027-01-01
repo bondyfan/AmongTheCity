@@ -57,7 +57,7 @@ function trial() {
   const pos={...LOOKOUT}, car={...CAR,mesh:{parent:{}},speed:0};
   const ctx={player:{pos,seat:0},active:true,game:{},storyCars:{offer:c=>assert.equal(c,car)}};
   let heat=0;
-  ctx.wanted={stars:()=>heat,searching:()=>true};
+  ctx.wanted={stars:()=>heat,searching:()=>heat>0};
   const state={say:[],papers:[],results:[],frames:0,car,pos,ctx};
   const mission={
     say(id,who,words,done) {

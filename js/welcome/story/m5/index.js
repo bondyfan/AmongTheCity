@@ -46,17 +46,6 @@ function redBMW(ctx,free,mission,car) {
   return car;
 }
 
-function report(wanted,free) {
-  if (!wanted || wanted.heat()>0) return;
-  if (!wanted.add('vniknuti')) return;
-  const search=wanted.searchId(), heat=wanted.heat(), crime=wanted.lastCrime();
-  // Cancelling in the phone must not erase a later, unrelated offence.
-  free.push(()=>{
-    if (wanted.searchId()===search && wanted.heat()===heat && wanted.lastCrime()===crime)
-      wanted.clear();
-  });
-}
-
 function createView(ctx,free,mission) {
   const waiting=mission.waiting?.take();
   if (waiting) free.push(()=>waiting.kuba.dispose());
@@ -98,7 +87,8 @@ function createView(ctx,free,mission) {
     },
     alarm() {
       siren=storyRecording('villa-alarm',{level:.39,loop:true});
-      report(ctx.wanted,free);
+      // The alarm is a real report. Leaving the mission cannot retract it.
+      ctx.wanted?.add('vniknuti');
     },
     lock() {
       if (!kuba.leave()) return false;

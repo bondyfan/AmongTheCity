@@ -1,38 +1,66 @@
-.kb-banner, .kb-trip, .kb-pin {
+.kb-trip, .kb-pin {
   position:fixed; z-index:23; top:max(16px,env(safe-area-inset-top)); left:50%;
   transform:translateX(-50%); color:#f8fafc; background:#0b1c28ee;
   border:1px solid #ffffff30; box-shadow:0 6px 24px #020e1a45;
   border-radius:17px; box-sizing:border-box; font:600 14px/1.28 system-ui,sans-serif;
 }
-.kb-banner, .kb-trip:not([hidden]), .kb-actions {
+.kb-trip:not([hidden]) {
   display:flex; align-items:center; gap:10px;
 }
-.kb-banner, .kb-trip { max-width:calc(100vw - 18px); padding:9px 12px; }
-.kb-banner { width:max-content; pointer-events:auto; }
-.kb-who { padding-right:8px; }
-.kb-banner strong, .kb-line strong { display:block; font-size:17px; }
-.kb-banner small, .kb-line small { color:#bcd3de; font-size:12px; font-weight:500; }
-.kb-avatar {
-  display:grid; place-items:center; background:linear-gradient(145deg,#5b97ac,#275570);
-  width:40px; height:40px; flex:none; border-radius:50%; font-size:20px; font-weight:700;
+.kb-trip { max-width:calc(100vw - 18px); padding:9px 12px; }
+/* Keep the caller on the player's own themed handset and dashboard. */
+body[data-phone-call] .atc-phone-back {
+  background:transparent; justify-content:flex-end;
+  padding:12px max(24px,env(safe-area-inset-right)) 0;
 }
+body[data-phone-call] .atc-phone-back .atc-phone {
+  width:min(304px,100%); height:min(512px,86vh); max-height:100%;
+  border:5px solid #10151b; border-bottom:0; border-radius:33px 33px 0 0;
+  background:linear-gradient(180deg,#091724ad,#0b1722a8 42%,var(--ph-base) 97%),
+    var(--ph-wall) var(--ph-crop) center/cover,var(--ph-surface);
+  box-shadow:0 0 0 2px var(--ph-shell), 0 14px 40px #03081180;
+}
+body[data-phone-call] :is(.atc-phone .atc-pn-head,.atc-phone .ph-nav,#action-hint,.car-camera-hint) { display:none; }
+body[data-phone-call] .atc-phone .atc-pn-body { padding:10px 14px max(14px,env(safe-area-inset-bottom)); }
+body[data-phone-call] .ph-mounted .atc-phone-bar { display:flex; justify-content:space-between; }
+.kb-banner, .kb-line {
+  display:flex; flex-direction:column; min-height:100%; align-items:center;
+  text-align:center; font:500 17px/1.35 system-ui,sans-serif; color:white;
+}
+.kb-banner { justify-content:center; }
+.kb-status {
+  margin:clamp(12px,4vh,30px) 0 auto; font-size:15px; font-weight:550;
+  display:flex; gap:9px; align-items:center;
+}
+.kb-status::before { content:""; width:8px; height:8px; background:#81ffce; border-radius:50%; }
+.kb-avatar {
+  display:grid; place-items:center; flex:none; border-radius:50%;
+  font-size:36px; font-weight:600; color:var(--ph-base);
+  background:linear-gradient(145deg,#fff,var(--ph-mint));
+  width:74px; height:74px; margin:9px auto; border:1px solid #ffffff50;
+}
+.kb-banner .kb-avatar { width:92px; height:92px; font-size:46px; margin:20px auto 16px; }
+.kb-banner strong { font-size:34px; letter-spacing:-.03em; margin-bottom:auto; }
+.kb-actions { display:flex; align-items:center; width:100%; gap:10px; }
 .kb-action {
-  min-height:44px; padding:9px 16px; border:0; border-radius:14px; cursor:pointer;
-  font:700 14px/1.25 system-ui,sans-serif; touch-action:manipulation; white-space:nowrap;
+  flex:1; min-height:50px; border:0; border-radius:26px; cursor:pointer;
+  display:flex; justify-content:center; align-items:center; gap:7px; padding:6px;
+  font:700 15px/1.25 system-ui,sans-serif; white-space:nowrap;
+}
+.kb-action > * { pointer-events:none; }
+.kb-action kbd {
+  font:650 13px/1.25 system-ui,sans-serif; min-width:21px; padding:2px 6px;
+  border-radius:6px; border:1px solid currentColor;
 }
 .kb-yes { background:#80efd1; color:#073f36; }
-.kb-no { color:#ffcbc7; background:#582d39; }
-.kb-action:hover, .kb-action:focus-visible { filter:brightness(1.13); }
-.kb-line {
-  display:flex; flex-direction:column; min-height:100%;
-  text-align:center; font:500 18px/1.36 system-ui,sans-serif; color:white;
-}
-.kb-line .kb-avatar {
-  width:82px; height:82px; margin:clamp(8px,3vh,24px) auto 10px;
-  font-size:38px; border:1px solid #ffffff36; box-shadow:0 6px 20px #02131c50;
-}
+.kb-no { color:#ffe8e5; background:#873543; }
+.kb-banner .kb-actions { margin-top:12px; }
+.kb-banner .kb-action { flex-direction:column; color:#fff; background:transparent; }
+.kb-banner kbd { color:#d5e0eb; border-color:#ffffff60; background:#ffffff0d; }
+.kb-action svg { width:60px; height:60px; padding:15px; border-radius:50%; background:#20b277; }
+.kb-no svg { transform:rotate(135deg); background:#e14753; }
 .kb-line strong { font-size:28px; letter-spacing:-.03em; }
-.kb-line .kb-clock { font-size:14px; font-variant-numeric:tabular-nums; }
+.kb-line .kb-clock { color:var(--ph-muted); font-size:14px; font-variant-numeric:tabular-nums; }
 .kb-dialogue {
   flex:1; display:flex; flex-direction:column; justify-content:center;
   gap:7px; padding:12px 4px; text-wrap:balance;
@@ -45,8 +73,7 @@
   margin-bottom:14px; color:#c8dce8; font-size:14px;
 }
 .kb-route b { color:#ffd082; white-space:nowrap; }
-.kb-actions button { flex:1; min-height:50px; font-size:16px; border-radius:26px; }
-.kb-keys { display:block; white-space:pre; margin-top:12px; }
+.kb-keys { color:var(--ph-muted); font-size:12px; margin-top:10px; }
 .kb-trip, .kb-pin { pointer-events:none; }
 /* Keep the first driving tip readable while following Kuba's pin. */
 body:has(> .kb-pin:not([hidden])) .car-camera-hint { top:calc(env(safe-area-inset-top,0px) + 108px); }
@@ -54,33 +81,65 @@ body:has(> .kb-pin:not([hidden])) .car-camera-hint { top:calc(env(safe-area-inse
 .kb-trip.kb-waiting { border-color:#ffb85a; font-variant-numeric:tabular-nums; }
 .kb-pin { padding:5px 10px; white-space:nowrap; color:#ffdf9a; font-size:13px; transform:translate(-50%,-100%); }
 @media (max-width:560px) {
-  .kb-banner, .kb-trip { top:max(64px,calc(env(safe-area-inset-top) + 52px)); padding:7px; gap:7px; }
+  .kb-trip { top:max(64px,calc(env(safe-area-inset-top) + 52px)); padding:7px; gap:7px; }
   .kb-trip { width:max-content; font-size:12px; }
-  .kb-who { padding:0; }
-  .kb-banner .kb-action { padding:8px 11px; font-size:13px; }
-  .kb-banner .kb-avatar { display:none; }
 }
 @media (max-height:630px) {
   .kb-line .kb-avatar { width:52px; height:52px; margin:0 auto 4px; font-size:26px; }
   .kb-line strong { font-size:22px; }
 }
 @media (max-height:530px) {
-  .kb-line .kb-avatar, .kb-line strong, .kb-line .kb-keys { display:none; }
+  .kb-banner .kb-avatar { width:58px; height:58px; margin:10px auto; font-size:29px; }
+  .kb-banner strong { font-size:25px; }
+  .kb-action svg { width:48px; height:48px; padding:11px; }
+  .kb-status { margin-top:0; }
+  .kb-line .kb-avatar { display:none; }
+  .kb-keys { margin-top:4px; }
   .kb-dialogue { gap:3px; padding:6px 0; font-size:16px; }
   .kb-route { margin-bottom:8px; }
   .kb-actions button { min-height:44px; }
-  .kb-trip, .kb-banner { top:max(6px,env(safe-area-inset-top)); font-size:12px; padding:5px 10px; }
+  .kb-trip { top:max(6px,env(safe-area-inset-top)); font-size:12px; padding:5px 10px; }
 }
 @media (max-height:365px) {
-  .kb-line .kb-clock { display:none; }
+  .kb-line .kb-clock, .kb-keys { display:none; }
+  .kb-banner .kb-actions { margin-top:2px; }
+  .kb-dialogue { font-size:15px; }
+  .kb-action { gap:4px; }
 }
-.mobile .kb-trip, .mobile .kb-banner {
+.mobile body[data-phone-call] {
+  --kb-width:254px;
+  --kb-side:calc(var(--edge-r) + var(--key) + 10px);
+  --kb-clear:calc(var(--kb-side) + var(--kb-width) + 12px);
+}
+.mobile body[data-phone-call] #hud { position:absolute; z-index:auto; }
+.mobile body[data-phone-call] .touch-controls { z-index:39; }
+.mobile body[data-phone-call] .touch-controls button { display:none; }
+.mobile body[data-phone-call] .touch-controls:is([data-mode="car"],[data-mode="army"],[data-mode="tank"],[data-mode="tactical"]) [data-control="Space"] {
+  display:flex; grid-column:2;
+}
+.mobile body[data-phone-call] .atc-phone-back {
+  justify-content:flex-end; padding-right:var(--kb-side);
+}
+.mobile body[data-phone-call] .atc-phone-back .atc-phone { width:min(var(--kb-width),100%); height:min(448px,95vh); }
+.mobile .kb-trip {
   --kb-radio:0px;
   top:calc(var(--edge-t) + var(--kb-radio));
 }
-.mobile body:has(#radio:not(.hidden)) :is(.kb-banner,.kb-trip) { --kb-radio:54px; }
-.mobile body:has(#radio.compact:not(.hidden)) :is(.kb-banner,.kb-trip) { --kb-radio:91px; }
+.mobile body:has(#radio:not(.hidden)) .kb-trip { --kb-radio:54px; }
+.mobile body:has(#radio.compact:not(.hidden)) .kb-trip { --kb-radio:91px; }
 @media (orientation:landscape) {
+  .mobile body[data-phone-call] #status-hud {
+    left:calc(var(--edge-l) + var(--radar-size) + 10px); right:auto; align-items:flex-start;
+  }
+  .mobile body[data-phone-call] #fps-meter { left:calc(var(--edge-l) + var(--radar-size) + 120px); }
+  .mobile body[data-phone-call] #toasts {
+    right:var(--kb-clear); max-width:calc(100vw - var(--kb-clear) - var(--edge-l));
+  }
+  .mobile body[data-phone-call] #hud :is(#speedo,#fuel) {
+    right:auto; left:min(50%,100vw - var(--kb-clear) - 48px); transform:translateX(-50%);
+  }
+  .mobile body[data-phone-call] #hud:has(#fuel) #speedo { bottom:calc(var(--edge-b) + 48px); }
+  .mobile body[data-phone-call] #fuel { bottom:var(--edge-b); }
   .mobile .kb-trip {
     left:var(--edge-l); top:calc(var(--edge-t) + var(--radar-size) + 12px);
     transform:none; max-width:32vw; font-size:12px; gap:7px; padding:6px 9px;
@@ -92,9 +151,7 @@ body:has(> .kb-pin:not([hidden])) .car-camera-hint { top:calc(env(safe-area-inse
   .mobile body:has(> .kb-trip:not([hidden])) #nav-hud .nv-eta { font-size:16px; }
 }
 @media (orientation:portrait) {
-  .mobile .kb-banner {
-    top:calc(var(--edge-t) + var(--radar-size) + 48px + min(1.5 * var(--kb-radio), 105px));
-  }
+
   /* Use the gap above the radio, whose station name can wrap to three lines. */
   .mobile .kb-trip {
     top:calc(var(--edge-t) + var(--radar-size) + 10px); left:var(--edge-l);

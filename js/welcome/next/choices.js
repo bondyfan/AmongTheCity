@@ -1,5 +1,6 @@
 import { STATION_HOST as hostSpot, STATION_DROPOFF } from '../station-meet.js';
 import { trainPending } from '../organizer-bet.js';
+import { isPursued } from '../police-rule.js';
 import { gates, worldAt } from '../../palac/plan.js';
 import { DOG } from '../../clubs/plan.js';
 import { villa } from '../../heist-route.js';
@@ -39,7 +40,7 @@ export function choices(ctx, host = () => hostSpot) {
   };
   function nearby() {
     const p = host();
-    return !!p && !ctx.game.car && !ctx.player.inCar && grounded() &&
+    return !!p && !isPursued(ctx.wanted) && !ctx.game.car && !ctx.player.inCar && grounded() &&
       metres(ctx.player.pos,p) <= 2.8 && sameLevel(ctx.player.y,p.y ?? ctx.world.walkY(p.x,p.z));
   }
   function start(choice) {

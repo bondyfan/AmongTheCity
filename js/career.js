@@ -29,8 +29,8 @@ import { changedHouses, restoreHouses } from './building-changes.js';
 //
 // THE GAME IS WRITTEN ONLY AT AUTOSAVE POINTS (Frank, 20 Nov 2026: "To se musí
 // ukládat jenom jako na autosavy"; js/autosave.js lists them). No timer, no
-// save on the way out, none on the death card: autosave(point) is the one
-// writer, and a reload goes back to the last point that was reached. The
+// save on the way out, none on the death card. Resolving a saved pursuit
+// amends just its police record. Reload still goes back to the last point. The
 // campaign, the free roam after it and co-op all follow the same rule.
 
 import * as wallet from './wallet.js';
@@ -52,6 +52,7 @@ import { characterBag } from './free-bag.js';
 import { welcomeStore, welcomeKey, takeRaceParking } from './welcome/return.js';
 import { missionParking } from './welcome/mission-parking.js';
 import { currentMemory, leaveMemory } from './welcome/memories/index.js';
+import { isPursued } from './welcome/police-rule.js';
 import { freeFilm } from './welcome/free-menu.js';
 import { STATION_HOST } from './welcome/station-meet.js';
 import { restoreKuba } from './welcome/campaign.js';
@@ -109,6 +110,7 @@ export const returningFromMission = () => parkOnReturn;
 export const memoryPart = () => memory?.part;
 let welcomeOwner = null;
 let freeGuard = null;
+let savedPursuit = null;
 let bagStorage = null;
 export const freeBagStorage = () => bagStorage;
 let freeIntro = null, meetSlot = null;
@@ -121,6 +123,8 @@ export const kubaCampaign = () => meetSlot ? state.welcome : welcome();
 export const freeBagKey = () => welcomeOwner ? welcomeOwner + '-bag'
   : freeGuard?.id ? regionKey(freeGuard.owner) + '-bag' : regionKey(soloKey(FREE_BAG_KEY));
 export const welcomeReady = () => applied && !pendingStand;
+// Settle just the streamed floor during an otherwise suspended retry.
+export const settleMissionGround = dt => standSaved(dt,true);
 export const isFreePlay = () => freeroam;
 export const ownedVehicle = () => garage?.car ?? null;
 let progress = null, onb = null, introBeacon = null, introPin = null, garage = null;
@@ -184,7 +188,10 @@ export function choose(choice) {
     && (regionId() === 'cz' || arrival()?.carry?.live?.choice?.welcome) ? welcomeKey() : null;
   if (welcomeOwner) startPick = null; // a continuation may be far from Pardubice
   setPlayRules(choice);
-  if (relaxed) wanted.clear();
+  // A clean slot has nothing to restore. Never inherit another character's
+  // stars, even when the next choice is made in this same document.
+  savedPursuit = null;
+  wanted.clear();
   // Keep the paid and free economies separate, including across accounts.
   // Neither a race nor a film replay can load or write an actual career.
   store = memory || choice?.race || freeIntro === 'replay' ? makeStore({ getItem:()=>null, setItem(){}, removeItem(){} })
@@ -259,6 +266,10 @@ export function choose(choice) {
   if (memory?.part === 2) state.prologue = 'done';
   let story = freeroam ? null : storyStart(solo, startPick, state.prologue, res.reason === 'empty');
   if (!story && choice?.campaign && campaignHere()) story = 'bridge';
+  // The live wanted module only receives the checkpoint later, in apply().
+  if (story && story !== 'done' && !relaxed && !state.owed && wanted.savedStars(state.wanted)) {
+    story = state.prologue = null;
+  }
   if (story && story !== 'done') {
     state.onb.done = true;
     beginStory();
@@ -284,6 +295,7 @@ function beginStory() {
   if (!memory) try { localStorage.setItem('atc-last-platform', state.storyTrip.platform); } catch {}
 }
 export function checkpointStory(stage) {
+  if (isPursued(wanted)) return;
   if (memory && (memory.part !== 1 || !partOneRunning())) return;
   if (stage === 'done' && state.prologue === 'done') return;
   state.prologue = stage;
@@ -320,6 +332,7 @@ export function heistPending() {
   return heistOn && heistDue();
 }
 export function completeHeist() {
+  if (isPursued(wanted)) return;
   if (state.heist === 'done' || (memory && (memory.part !== 2 || !heistPending()))) return;
   retry.clear();
   if (memory) {
@@ -398,6 +411,7 @@ export const waitingPart = () => selectedReplay ?? nextPart();
  * the player there under the black card, as for a replay.
  */
 export function beginPart(part) {
+  if (isPursued(wanted)) return null;
   if (canReplay(part)) return beginReplay(part);
   if (nextPart()?.id !== part) return null;
   selectedReplay = null;
@@ -432,6 +446,7 @@ export function canReplay(part) {
  * player there and starts the part the way it starts after a failure.
  */
 export function beginReplay(part) {
+  if (isPursued(wanted)) return null;
   if (!canReplay(part)) return null;
   selectedReplay = null;
   replaying = part;
@@ -489,7 +504,7 @@ export async function spawn(player, city) {
 // groundReady). Until then they are held where the save was taken (or, for an
 // old save with no height, kept from falling), so a restore that runs before
 // the bridge's tile exists does not drop them into the river under it.
-function standSaved(dt) {
+function standSaved(dt, mission = false) {
   const ps = pendingStand, p = h?.player, world = h?.world;
   if (!ps || !p || !world) return;
   // anything else moved them (a teleport, a car, the death card): not ours now
@@ -504,7 +519,12 @@ function standSaved(dt) {
   const deck = Number.isFinite(ps.y) && mall?.covered?.(ps.x, ps.z)
     ? mall.floor(ps.x, ps.z, ps.y + .3) : NaN;
   const onDeck = Math.abs(deck - ps.y) < .05;
-  if (!onDeck && !groundReady(world, ps.x, ps.z) && ps.t < STAND_WAIT) {
+  // A paved square without indexed roads can fail groundReady even
+  // after streaming. For a live retry, match the recorded walkable floor
+  // across a fully built neighbourhood before releasing the player.
+  const sameFloor = mission && Number.isFinite(ps.y) && world.ready(p.pos) &&
+    world.terrain.ready(ps.x,ps.z) && Math.abs(world.supportY(ps.x,ps.z,ps.y+.3)-ps.y)<.3;
+  if (!onDeck && !sameFloor && !groundReady(world, ps.x, ps.z) && ps.t < STAND_WAIT) {
     if (Number.isFinite(ps.y)) p.y = ps.y;
     p.vy = 0;
     return;
@@ -580,7 +600,8 @@ export function attach(host) {
   // The police settle up at the hospital: a fine per star, then a clean sheet.
   // Paid as far as the wallet goes, because pay() is all-or-nothing and being
   // broke must not be the way to keep the stars AND the money.
-  vitals.onRevive(() => {
+  vitals.onRevive(reason => {
+    if (reason === 'mission') return;
     const stars = wanted.stars();
     // main.js has stood the body up at the hospital before reviving it: that
     // is where the next autosave point finds you, whether or not the feet have
@@ -592,7 +613,7 @@ export function attach(host) {
     // hung up at the death itself, js/crimelaw.js)
     if (stars <= 0) { if (wanted.heat() > 0) wanted.clear(); return; }
     const fine = payFine(stars);
-    wanted.clear();
+    wanted.clear('hospital');
     toast('Pokuta ' + kc(fine), { icon: '🚓', kind: 'warn', sub: 'Hledanost smazána' });
   });
   // Going down writes nothing, and neither does closing the tab (there is no
@@ -646,6 +667,11 @@ function tellUnsaved() {
 function apply() {
   applied = true;
   const s = state;
+  const came = arrival();
+  const live = came?.carry?.live;
+  // Menu resumes on another map and some test drives carry only the choice.
+  // A full handover always includes the wallet, even when it is empty.
+  const useLive = Number.isFinite(live?.money);
   if (s.savedAt > 0) {
     wallet.setMoney(s.money);
     h.footCombat?.restoreWeapons(s.guns, h.player);
@@ -655,9 +681,8 @@ function apply() {
     garage.restore(s.car, solo, s.fleet);
     if (solo && s.tod !== null) setSoloTime(s.tod);
     if (s.pos) h.camReset?.();
-    // still wanted for what you did before the reload (the star edge this
-    // raises is what sends the police out again)
-    if (s.wanted.heat > 0) wanted.restore(s.wanted);
+    // A live handover supplies its own search. Dispatch only once.
+    if (!useLive && s.wanted.heat > 0) restorePursuit(s);
     if (s.owed && !relaxed) settleOwed(s.owed.stars);
     else if (memoryResult === undefined && !s.freeCharacter?.initial && activeStory() !== 'forecourt' && !arrival() && !storyRunning())
       toast('Vítej zpět', { icon: '💾', sub: kc(s.money) + ' · pokračuješ od posledního uložení', ms: 7000 });
@@ -665,12 +690,7 @@ function apply() {
   // Arrived from another region (js/regions.js): the game as it was the moment
   // you left beats the last save (the ticket is paid), but it is NOT written,
   // saves stay autosave-only. The flight's landing hour too, alone only.
-  const came = arrival();
-  // A test drive between independent saves, or back to the original
-  // checkpoint, carries only the player choice. Restoring missing items
-  // would empty the inventory that was just loaded above.
-  const live = came?.carry?.live;
-  if (live && (!came.carry.testDrive || Number.isFinite(live.money))) applyLive(live);
+  if (useLive) applyLive(live);
   const landTod = came?.carry?.flight?.tod;
   if (solo && Number.isFinite(landTod)) setSoloTime(((landTod % 1) + 1) % 1);
   if (loadNote === 'corrupt')
@@ -700,6 +720,7 @@ export function live() {
     guns: h?.footCombat?.arms.snapshot() ?? [],
     vitals: { hp: vitals.hp(), armour: vitals.armour(), energy: vitals.energy() },
     wanted: wanted.snapshot(),
+    ...(savedPursuit && { pursuitCheckpoint:savedPursuit.ref }),
     choice: { mode: solo ? 'single' : 'server', start: startPick, freeroam, ...online,
       ...(freeGuard && { freeOwner:freeGuard.owner, freeId:freeGuard.id }),
       ...(freeGuard?.id && { freeLook:state.look || loadMyLook() }),
@@ -712,8 +733,8 @@ function applyLive(l) {
   h.footCombat?.restoreWeapons(l.guns, h.player);
   h.world?.stores?.traders?.pocket.restore(l.lsd);
   if (l.vitals) vitals.restore(l.vitals);
-  wanted.clear();
-  if (l.wanted?.heat > 0) wanted.restore(l.wanted);
+  wanted.restore(l.wanted);
+  if (l.pursuitCheckpoint) trackPursuit(state.savedAt, l.pursuitCheckpoint);
 }
 
 // ---- saving -------------------------------------------------------------------
@@ -769,7 +790,7 @@ function snapshot() {
 /**
  * An autosave point has been reached (js/autosave.js POINTS: 'mission' now,
  * 'sleep' once there is a flat): write the game as it is this frame and say
- * "Uloženo". The ONLY writer of the save. Refused (false, nothing written)
+ * "Uloženo". Refused (false, nothing written)
  * for a point that is not one, while down (the body is mid-teleport), before
  * the loaded save has been applied (that would overwrite it blank) and while
  * a campaign part runs (its end is the point: checkpointStory, completeHeist).
@@ -862,7 +883,7 @@ function savePassed({held = false, quiet = false, returning = false}) {
 }
 // Hand over the revision we actually wrote, never a later tab's checkpoint.
 export function saveForMemory() {
-  if (!freeroam || !welcomeReady() || !saveWelcome()) return null;
+  if (!freeroam || !welcomeReady() || isPursued(wanted) || !saveWelcome()) return null;
   return welcomeOwner ? { welcome:true, owner:welcomeOwner, realistic:true, revision:state.welcome.revision }
     : { owner:freeGuard.owner, freeId:freeGuard.id, realistic:!relaxed, revision:freeGuard.savedAt };
 }
@@ -914,6 +935,46 @@ function checkpointCurrent() {
   return current.ok ? current.state.savedAt === freeGuard.savedAt
     : current.reason === 'empty' && freeGuard.savedAt === null;
 }
+
+// The old death card already bills the player for these stars.
+function restorePursuit(checkpoint) {
+  wanted.restore(checkpoint.owed ? null : checkpoint.wanted);
+  trackPursuit(checkpoint.savedAt);
+}
+
+// Bind only a pursuit actually restored from, or written to, this checkpoint.
+// One pursuit may escalate many times. Any reset breaks the association.
+function trackPursuit(savedAt, carried = null) {
+  savedPursuit = null;
+  if (!wanted.stars() || memory || !savedAt) return;
+  const {ok, state:s} = store.peek();
+  if (!ok || s.savedAt !== savedAt || s.owed || !s.wanted.heat) return;
+  // A live crossing may carry more stars than the original checkpoint.
+  // Keep the link only if both maps share that very same save.
+  const owner = soloKey('');
+  const ref = JSON.stringify([owner, store.key, savedAt, s.welcome?.revision, s.wanted]);
+  if (carried ? ref !== carried : s.wanted.heat !== +wanted.heat().toFixed(1)) return;
+  savedPursuit = { owner, ref, stamp:JSON.stringify(s) };
+}
+
+wanted.onStars((stars, prev, reason) => {
+  if (stars || !savedPursuit) return;
+  const pursuit = savedPursuit;
+  savedPursuit = null;
+  if (reason !== 'escaped' && reason !== 'released' && reason !== 'hospital') return;
+  if (!applied || !h || vitals.down() || pursuit.owner !== soloKey('') || !checkpointCurrent()) return;
+  const {ok, state:checkpoint} = store.peek();
+  if (!ok || JSON.stringify(checkpoint) !== pursuit.stamp) return;
+  // Never take a live snapshot here. Keep the saved position, mission,
+  // wallet, bag and time. Free slots use savedAt as their revision token.
+  checkpoint.wanted = { heat:0, crime:'' };
+  const savedAt = checkpoint.savedAt + (freeGuard ? 1 : 0);
+  if (!store.save(checkpoint, savedAt)) { tellUnsaved(); return; }
+  if (freeGuard) freeGuard.savedAt = savedAt;
+  if (welcomeOwner && regionId() === 'cz') state.welcome.revision = checkpoint.welcome.revision;
+  state.wanted = checkpoint.wanted;
+});
+
 // `held`: a story still running holds the write back. The end of part one
 // passes only partOneRunning() (false by then): part two is not running.
 function write(point, held, changes, quiet = false) {
@@ -922,10 +983,11 @@ function write(point, held, changes, quiet = false) {
   // where you stand NOW: a mission's end may have just put you somewhere
   // (part one stands you at Vašek's door), and update() has not seen it yet
   markSafe(true);
-  const savedAt = freeGuard ? Math.max(Date.now(), (freeGuard.savedAt ?? 0) + 1) : undefined;
+  const savedAt = freeGuard ? Math.max(Date.now(), (freeGuard.savedAt ?? 0) + 1) : Date.now();
   const ok = store.save({ ...snapshot(), ...changes, point }, savedAt);
   if (ok) {
     if (freeGuard) freeGuard.savedAt = savedAt;
+    trackPursuit(savedAt);
     if (quiet) return true;
     const n = notice(point);
     toast(n.text, { icon: n.icon, sub: n.sub, ms: n.ms });
@@ -941,9 +1003,8 @@ export function transferred(stand = null) {
 }
 
 /**
- * Restore the last state written to disk. Money and health
- * are read back, the player stands where the save stood
- * them, and the record is clean. Returns the saved spot, or null when there is
+ * Restore the last state written to disk, including the same police record
+ * as on a full page reload. Returns the saved spot, or null when there is
  * nothing to go back to (then nothing was touched).
  */
 export function reloadLast() {
@@ -960,7 +1021,8 @@ export function reloadLast() {
   h.world?.stores?.traders?.pocket.restore(s.lsd);
   tickets.restore(s.tickets);
   vitals.restore(s.vitals);
-  wanted.clear();
+  restorePursuit(s);
+  if (s.owed && !relaxed) settleOwed(s.owed.stars);
   const p = h.player;
   p.pos.x = s.pos.x; p.pos.z = s.pos.z;
   if (Number.isFinite(s.pos.h)) p.heading = s.pos.h;

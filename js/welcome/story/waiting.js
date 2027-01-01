@@ -1,6 +1,8 @@
 import { sameLevel } from '../../levelsep.js';
 import { tilesReady } from '../../startplace.js';
 import { canInteract } from '../activity.js';
+import { isPursued } from '../police-rule.js';
+import { pickupHint } from '../kuba/pickup.js';
 import { distance } from '../kuba/route.js';
 import { chapter } from './chapters.js';
 
@@ -100,18 +102,22 @@ export function meeting(ctx,n,start,load) {
   function offer() {
     if (!canInteract(ctx) || ctx.finishingRide) return;
     const at = scene?.at ?? start;
-    const gap = distance(ctx.player.pos,at);
+    const driving = n === 1 && !!ctx.game.car;
+    const gap = distance(driving ? ctx.game.car : ctx.player.pos,at);
     if (gap > 48) { later = false; return; }
     // At Pardubice the pedestrian waits on the kerb 4.3 m from the
     // drop-off pin. A player standing right on that pin has arrived.
     const near = gap < radius || (n === 2 && gap < 5 && distance(ctx.player.pos,start) < 1.5);
-    const ready = (failed || !!scene?.at) && near && onFoot(ctx,at);
+    const hunted = isPursued(ctx.wanted);
+    const stop = driving && pickupHint(ctx,at);
+    const ready = !hunted && (failed || !!scene?.at) && (driving ? !stop : near && onFoot(ctx,at));
     if (later && !ready) return;
     const action = failed ? 'Zkusit znovu' : 'Začít';
     const blocked = !scene && retry > 0;
-    const hint = failed ? 'Příprava se nezdařila' : blocked ? 'Uvolni místo u srazu' :
+    const hint = hunted ? 'Počkej, až tě policie přestane hledat' :
+      failed ? 'Příprava se nezdařila' : blocked ? 'Uvolni místo u srazu' :
       !scene?.at ? 'Načítám místo setkání…' :
-      ctx.game.car || ctx.player.inCar ? 'Vystup a dojdi na místo' : 'Dojdi blíž';
+      driving ? stop : ctx.game.car || ctx.player.inCar ? 'Vystup a dojdi na místo' : 'Dojdi blíž';
     return { n, name, at, who:who[n], gap, hint, action, ready };
   }
 

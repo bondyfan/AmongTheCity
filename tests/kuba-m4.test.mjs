@@ -247,15 +247,15 @@ test('Kuba only asks for switches still on at the bay and stays quiet as the pat
   }
 });
 
-test('one police star or losing the passenger ends the tail once',()=>{
-  for (const reason of ['star','seat']) {
+test('one police star, a blinking search or losing the passenger ends the tail once',()=>{
+  for (const reason of ['star','search','seat']) {
     const {ctx,van,tick,mission,until}=play();
     until(()=>mission.voices.includes('bmw'));
-    if (reason==='star') ctx.wanted={stars:()=>1};
+    if (reason!=='seat') ctx.wanted={stars:()=>Number(reason==='star'),searching:()=>reason==='search'};
     else van.seats[1]=null;
     tick();tick();
     assert.equal(mission.failures.length,1);
-    assert.match(mission.failures[0],reason==='star'?/Policie/:/Kuba/);
+    assert.match(mission.failures[0],reason==='seat'?/Kuba/:/Policie/);
     assert.equal(mission.wins,0);
   }
 });

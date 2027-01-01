@@ -34,9 +34,15 @@ export function makePhone({ clock = () => '', mount = () => null } = {}) {
   const panel = makePanel({ title: 'Mobil', narrow: true, onClose: () => {
     dock = null;
     cancelLaunch();
-    screen?.leave?.();
     clearInterval(timer);
     timer = 0;
+    const previous = screen;
+    if (previous?.call) {
+      // Calls belong to exactly one invitation, even after a timeout.
+      screen = null;
+      panel.body.replaceChildren();
+    }
+    previous?.leave?.();
   } });
   const display = localDisplay(panel);
   panel.root.classList.add('atc-phone-back');
@@ -70,7 +76,7 @@ export function makePhone({ clock = () => '', mount = () => null } = {}) {
 
   panel.card.addEventListener('keydown', (event) => {
     // Let Space activate a phone button without also reaching the player.
-    if (event.code === 'Space') event.stopPropagation();
+    if (event.code === 'Space' && !screen?.call) event.stopPropagation();
     if (event.key !== 'Tab') return;
     const buttons = [...panel.card.querySelectorAll('button:enabled')].filter(b => b.getClientRects().length);
     const first = buttons[0], last = buttons.at(-1);

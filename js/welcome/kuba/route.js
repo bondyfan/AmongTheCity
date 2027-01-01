@@ -5,7 +5,9 @@ export const FARE = 850;
 // Czech world coordinates in metres, tile 0_-1. Palackého třída by the
 // Palác entrance. The footway runs from (846,-487.9) to (873.7,-497.5).
 export const PALAC = { x: 861, z: -484.5 };
-export const PAVEMENT = { x: 861.6, z: -493.3 };
+// Wait on the kerb side of the footway. The snapped end of a route to
+// PALAC is at (861.64,-482.78), still inside the ten-metre pickup range.
+export const PAVEMENT = { x: 861.6, z: -492.6 };
 // The router ends the fastest trip from the mall at the terminal junction.
 // Follow the low-speed service road south before routing along its bend.
 export const TURN = { x:110.6, z:-135 };

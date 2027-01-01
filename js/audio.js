@@ -1330,6 +1330,7 @@ export function engineStop() {
  *  voice's are the same shape, so they die the same way. */
 function engineStopGraph(e) {
   if (!e || !ctx) return;
+  e.stopped = true; // a pending texture must not start a loop after teardown
   const t = ctx.currentTime;
   e.out.gain.cancelScheduledValues(t);
   e.out.gain.setTargetAtTime(0, t, 0.05);
@@ -2285,7 +2286,7 @@ const TEX_FOR = { 3: 'eng_petrol_mid', 4: 'eng_petrol_mid', 5: 'eng_diesel_mid',
 function addTexture(e, P, dest) {
   const name = P.diesel ? 'eng_diesel_mid' : (TEX_FOR[P.cyl] ?? 'eng_petrol_mid');
   loadBuffer(name).then((buf) => {
-    if (!buf || !e || !ctx || ctx.state !== 'running' || !e.srcs) return;
+    if (!buf || !e || e.stopped || !ctx || ctx.state !== 'running' || !e.srcs) return;
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = buf; src.loop = true;

@@ -1,4 +1,5 @@
 import { balconyEdges, codeFor, homeAt } from './households.js';
+import { galleryEdge } from './palac/bridge-site.js';
 import { railFittings, dressFloor } from './front-detail.js';
 import { furnishRoom as furnishHouse } from './room-detail/house.js';
 import { furnishRoom as furnishOffice } from './room-detail/office.js';
@@ -1574,9 +1575,10 @@ export function emitBalconies(out, plan, rows = plan.rows, cheap = false) {
   const roles = edgeRoles(ring, rows, plan.entrance?.i);
   for (const ed of balconyEdges(ring,roles)) {
     const e = edgeFrame(ring, sgn, ed.i);
+    const gallery = galleryEdge(e.a, ring[(ed.i+1)%ring.length]);
     e.i=ed.i;
     const cols = Math.max(1, Math.round(ed.L / 2.7)), pw = ed.L / cols;
-    for (let fi = 1; fi < plan.storeys; fi++) {
+    for (let fi = gallery ? 3 : 1; fi < plan.storeys; fi++) {
       // Only where the facade row is the loggia row. The top storey samples
       // rows.top, a cell painted with plain silled windows under the attic
       // band, so boxes hung there appeared over windows with no loggia front

@@ -123,11 +123,7 @@ async function setup(t, n = 4) {
     assert.deepEqual(saved[0].next,state.next);
     assert.equal(host.game.car,null);
     assert.ok(!host.player.inCar && !host.player.exiting && !host.player.boarding && !host.player.doorAnim);
-    assert.deepEqual(host.player.pos,{x:4,z:2});
-    assert.deepEqual(host.transferred,{x:4,z:2,y:32});
-    assert.equal(host.camera,.8);
-    assert.equal(host.player.speed,0);
-    assert.equal(host.player.vy,0);
+    assert.equal(host.transferred,undefined);
   }
   return {host,flow,car,removed,saved,tick,select,alert,sit,visible};
 }
@@ -145,6 +141,7 @@ test('failure removes a moving mission car and restores the actual start before 
   tick();
   stale();
   f.alert(/^Odtahovka vám ujela\.$/);
+  assert.deepEqual(host.player.pos,{x:1000,z:-400});
   assert.equal(car.seats[0],null);
   assert.equal(car.ctl,null);
   assert.equal(car.speed,0);
@@ -159,10 +156,14 @@ test('failure removes a moving mission car and restores the actual start before 
   assert.notEqual(host.mission,first);
   assert.equal(f.flow.campaign().continuation.number,4);
   assert.deepEqual(host.player.pos,{x:4,z:2});
+  assert.deepEqual(host.transferred,{x:4,z:2,y:32});
+  assert.equal(host.camera,.8);
+  assert.equal(host.player.speed,0);
+  assert.equal(host.player.vy,0);
   assert.equal(document.body.dataset.panelOpen,undefined);
   host.mission.complete();
   tick();
-  assert.equal(f.saved.length,2);
+  assert.equal(f.saved.length,3);
   assert.equal(f.visible('status').length,1);
 });
 
@@ -176,26 +177,24 @@ test('a short police star wins over the M2 final line with the phone open',async
   f.host.star(3);
   await Promise.resolve();
   f.alert(/^Hledá tě policie/);
+  assert.equal(f.host.player.pos.x,900);
   assert.deepEqual(f.removed,[f.car]);
 });
 
-test('police cannot cause a retry loop, M2 remains playable when the search ends',async t=>{
-  t.mock.timers.enable({apis:['setInterval']});
+test('M2 clears only on explicit retry, even while the star is live',async t=>{
   const f = await setup(t,2);
   let stars = 1;
   f.host.wanted.stars = () => stars;
+  f.host.wanted.clear = () => { stars = 0; };
   f.host.star(1);
   await Promise.resolve();
   const again = f.visible.button('Opakovat misi');
-  assert.ok(again.disabled);
-  again.click();
+  assert.ok(!again.disabled);
   f.tick();
   f.alert(/policie/);
   assert.equal(stars,1);
-  stars = 0;
-  t.mock.timers.tick(250);
-  assert.equal(again.disabled,false);
   again.click();
+  assert.equal(stars,0);
   await Promise.resolve();
   f.tick();
   assert.equal(f.flow.campaign().continuation.number,2);
@@ -351,6 +350,7 @@ for (const part of [1,2]) for (const action of ['retry','escape','free']) {
     let closed = 0, quits = 0, restarts = 0;
     const scene = {
       document, missionFailed, partOf, overCard, dueMove, dueLift, MOVE_AT,
+      failureHost:()=>({}), chapterPolice:null, police:null, vehicles:null,
       storyOver:null, retry:{mark:nop}, storyClock:{release:nop}, setTimeout:nop,
       player:{pos:{x:80,z:56},mesh:{position:{set:nop}}}, statusbar:{hideBanner:nop},
       vitals:{down:()=>false,revive:nop}, crimeLaw:null, wanted:{clear:nop}, resetMissionPlayer:nop,
@@ -364,7 +364,7 @@ for (const part of [1,2]) for (const action of ['retry','escape','free']) {
     };
     runInNewContext(handlers+'\nfailStory("death"); pumpStoryOver(.05);',scene);
     const {x,z} = partOf('part'+part).at;
-    assert.deepEqual(scene.player.pos,{x,z});
+    assert.deepEqual(scene.player.pos,{x:80,z:56});
     assert.equal(closed,1);
     scene.pumpStoryOver(50);
     assert.equal(restarts+quits,0);
@@ -377,6 +377,7 @@ for (const part of [1,2]) for (const action of ['retry','escape','free']) {
     else visible.button('Pokračovat ve volné hře').click();
     again.click();
     scene.pumpStoryOver(4);
+    assert.deepEqual(scene.player.pos,action==='retry'?{x,z}:{x:80,z:56});
     assert.equal(failureOpen(),false);
     assert.equal(closed,1);
     assert.equal(quits,action==='retry'?0:1);
@@ -407,13 +408,16 @@ for (const local of [false,true]) for (const action of ['retry','escape','change
     const bet = {organizerBet:{mission:true,stake:1301}};
     assert.ok(local ? startWelcomeRace(welcome.revision,bet,()=>true) : startVisit(visit,()=>true,bet));
     assert.equal(settleOrganizerBet(local?'loss':'forfeit').balance,0);
-    assert.ok(returnToWelcome(false));
+    const road = {x:472,z:190,y:204,heading:.8};
+    assert.ok(returnToWelcome(false,[road],local ? null : {heat:18}));
     assert.ok(local ? welcomeRoute()==='resume' : resumeVisit());
     const saved = store.load().state;
     assert.deepEqual(saved.pos,station);
     assert.equal(saved.money,0);
     const launches = [], hints = [];
-    const host = {game:{},player:{pos:station},hint:m=>hints.push(m),wallet:{money:()=>action==='changed'?11:0}};
+    let stars=0;
+    const wanted={clear(){stars=0;},restore({heat}){stars=heat===18 ? 1 : 0;},stars:()=>stars};
+    const host = {wanted,game:{},player:{pos:{...station}},hint:m=>hints.push(m),wallet:{money:()=>action==='changed'?11:0}};
     const launchRace = pick => { launches.push(pick.organizerBet); return true; };
     const flow = createWelcome(host,{
       state:saved.welcome,modules:{},ready:()=>true,active:()=>!failureOpen(),
@@ -423,6 +427,11 @@ for (const local of [false,true]) for (const action of ['retry','escape','change
     t.after(()=>flow.dispose());
     flow.update(.04);
     assert.ok(failureOpen());
+    if (!local) {
+      assert.equal(stars,1);
+      assert.equal(host.player.pos.x,road.x);
+      assert.match(visible('alert')[0].textContent,/policie/);
+    }
     assert.equal(takeRaceFailure(),null);
     assert.equal(launches.length,0);
     assert.equal(settleOrganizerBet('win'),null);
@@ -433,6 +442,9 @@ for (const local of [false,true]) for (const action of ['retry','escape','change
     flow.update(.04);
     assert.equal(failureOpen(),false);
     assert.deepEqual(launches,action==='retry'?[{stake:0,mission:true}]:[]);
+    const pursued = !local && action==='escape';
+    assert.equal(stars,pursued ? 1 : 0);
+    assert.equal(host.player.pos.x,pursued ? road.x : station.x);
     assert.equal(hints.length,action==='changed'?1:0);
     if (action==='retry') {
       assert.equal(settleOrganizerBet('win').delta,0);

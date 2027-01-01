@@ -533,7 +533,7 @@ export function onRevive(fn) { if (typeof fn === 'function') _reviveFns.push(fn)
  * before calling this, and a stale sample would bill the teleport as the crash
  * that killed you all over again.
  */
-export function revive() {
+export function revive(reason = null) {
   if (!_down) return;
   _down = false;
   _hp = REVIVE_HP;
@@ -542,7 +542,7 @@ export function revive() {
   _calmAt = _now;
   forgetRide();
   _foot.valid = false;
-  fire(_reviveFns, null);
+  fire(_reviveFns, reason);
 }
 
 /**

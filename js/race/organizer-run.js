@@ -3,6 +3,7 @@ import { kc } from '../prices.js';
 import { setMoney } from '../wallet.js';
 import { distance } from '../../server-city/races/course.js';
 import { hasWelcomeRace, retryOrganizerBet, settleOrganizerBet, returnToWelcome } from '../welcome/return.js';
+import { isPursued, watchPolice } from '../welcome/police-rule.js';
 import { warmSpeech } from '../welcome/kuba/speech.js';
 import { button, racePanel } from './panels.js';
 import { ghostLabels } from './labels.js';
@@ -14,6 +15,7 @@ import { createOrganizerFinale } from './organizer-finale.js';
 import { resultLine } from './organizer-speech.js';
 
 export function startOrganizerRace(choice, env) {
+  if (isPursued(env.wanted)) throw Error('Hledá tě policie.');
   const {scene,world,game,worldMap,spawn,traffic,camera,radio,starter,lockFinish,cancel}=env;
   const {start,countdown}=starter;
   const driver=createOrganizerDriver({scene,world,game,traffic,camera});
@@ -27,7 +29,7 @@ export function startOrganizerRace(choice, env) {
   hud.append(readout,button('Závod · E',menu));
   const before={};
   let stage, car, opponent, finale, bet=choice.organizerBet, elapsed, generation=0;
-  let pending=null, disposed=false;
+  let pending=null, disposed=false, police;
 
   function menu() {
     if (document.body.dataset.panelOpen || stage==='finale' || stage==='leaving') return;
@@ -51,6 +53,13 @@ export function startOrganizerRace(choice, env) {
   function reset() {
     const turn=++generation;
     stage='wait';
+    police?.dispose();
+    if (bet.mission) police=watchPolice(env.wanted,()=>{
+      // Before the starting shot the bet is cancellable without a loss.
+      // Once racing, use the same receipt and return path as a forfeit.
+      if (stage==='drive') finish('forfeit');
+      else if (stage==='wait' || stage==='count') cancel(Error('Hledá tě policie.'));
+    });
     pending=null;
     finale?.dispose();
     finale=null;
@@ -71,7 +80,7 @@ export function startOrganizerRace(choice, env) {
     opponent=[{name:'Pořadatel',pose:driver.car,personal:false}];
     traffic.advance(0,car);
     Promise.resolve(choice.soundtrack).catch(()=>null).then(track=>{
-      if (turn!==generation || stage!=='wait') return;
+      if (turn!==generation || stage!=='wait' || police?.check()) return;
       try { start.tune(car,track); }
       catch { radio.stop(true); }
       stage='count';
@@ -79,7 +88,8 @@ export function startOrganizerRace(choice, env) {
   }
   function leave(finished) {
     if (stage!=='finale') return false;
-    if (!returnToWelcome(finished, [car, driver.car])) {
+    const pursuit = !finished && bet.mission && isPursued(env.wanted) ? env.wanted.snapshot?.() : null;
+    if (!returnToWelcome(finished, [car, driver.car], pursuit)) {
       if (hasWelcomeRace()) return false;
       // Another tab changed the save. Do not overwrite it or trap the
       // driver behind a receipt that can no longer resume this checkpoint.
@@ -90,7 +100,7 @@ export function startOrganizerRace(choice, env) {
     return true;
   }
   function retry(amount) {
-    if (stage!=='finale') return false;
+    if (stage!=='finale' || isPursued(env.wanted)) return false;
     const next=retryOrganizerBet(amount);
     if (!next) return false;
     choice.organizerBet=bet=next;
@@ -106,6 +116,7 @@ export function startOrganizerRace(choice, env) {
   }
   function finish(outcome) {
     if (stage!=='drive') return;
+    police?.dispose();
     stage='finale';
     panel.close();
     lockFinish(car,driver.car);
@@ -131,6 +142,7 @@ export function startOrganizerRace(choice, env) {
   function dispose() {
     if (disposed) return;
     disposed=true;
+    police?.dispose();
     generation++;
     stage='leaving';
     waypoint.clear();
@@ -194,7 +206,7 @@ export function startOrganizerRace(choice, env) {
       }
     },
     update() {
-      if (this.finished) return;
+      if (this.finished || police?.check()) return;
       if (pending && game.car===car) return finish(pending);
       if (game.car!==car || car.damage>=1) {
         if (stage==='drive') finish('forfeit');

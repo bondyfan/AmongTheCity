@@ -115,7 +115,10 @@ export function streetGlass(batch,world){
     streetNight:{value:0},streetWet:{value:0},streetSkyReady:{value:false}
   };
   const make=side=>{
-    const mat=new THREE.MeshBasicMaterial({side,transparent:true,depthWrite:false});
+    // WebGPU uses the base tint directly, including the panes at the
+    // bridge door. Opaque white would hide the displays and the street.
+    const mat=new THREE.MeshBasicMaterial({side,transparent:true,depthWrite:false,
+      color:0x688393,opacity:side===THREE.FrontSide?.32:.17});
     // Same 128 px PMREM sky as the rest of the city (SkyEnv).
     mat.defines={ENVMAP_TYPE_CUBE_UV:'',CUBEUV_TEXEL_WIDTH:1/384,CUBEUV_TEXEL_HEIGHT:1/512,CUBEUV_MAX_MIP:'7.0'};
     mat.onBeforeCompile=shader=>{

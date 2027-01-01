@@ -1,6 +1,7 @@
 import { directions, distance } from '../kuba/route.js';
-import { watchPolice } from '../police-rule.js';
-import { missionStart, returnToStart } from '../mission-return.js';
+import { cleanStart, watchPolice } from '../police-rule.js';
+import { missionStart, returnToStart, stopMissionDeath } from '../mission-return.js';
+import { clearWalk, releaseFailed } from '../kuba/walk-away.js';
 import { missionCredit, missionPassed } from '../../mission-passed.js';
 import { clearFailure, missionFailed } from '../../mission-failed.js';
 import { chapter, memories, progress } from './chapters.js';
@@ -78,7 +79,8 @@ export function createStory(ctx, loaders = files) {
   function approach(dt) {
     if (pickup && ctx.phase !== 'kuba') { pickup.dispose(); pickup = null; }
     if (chosen && !unlocked(chosen)) chosen = null;
-    const n = chosen ?? nextStory(ctx);
+    const going = ctx.phase === 'explore' && ctx.state.kuba?.enRoute;
+    const n = going ? 1 : chosen ?? nextStory(ctx);
     const pos = ctx.player?.pos;
     if (!pos || !n || !unlocked(n)) return clearMeeting();
     if (paused) {
@@ -94,11 +96,13 @@ export function createStory(ctx, loaders = files) {
       if (load) pending = meeting(ctx,n,start,load);
     }
     pending?.update(dt);
+    // Only an accepted lift is automatic. A map pin alone still asks for E.
+    if (going && ctx.game.car && pending?.offer()?.ready) beginHere();
   }
 
   function beginHere() {
     const offer = pending?.offer();
-    if (!offer?.ready || !unlocked(offer.n)) return false;
+    if (!offer?.ready || !unlocked(offer.n) || !cleanStart(ctx)) return false;
     const { n, at } = offer;
     if (n === 1 || n === '7A' || n === '7B') {
       if (n === 1) {
@@ -146,10 +150,14 @@ export function createStory(ctx, loaders = files) {
     const { n, result } = run;
     let amount = 0;
     run.passed = !result.failure;
-    release();
+    if (run.passed) release();
+    else releaseFailed(ctx,release);
     const next = ctx.state.next;
     if (result.failure) {
-      paused = run.origin ?? { ...ctx.player.pos };
+      paused = { ...ctx.player.pos };
+      // An express skip has an asynchronous jump and a position pin.
+      // Releasing this ride invalidates both before the panel opens.
+      if (n === 2 && ctx.express?.skipping && ctx.trains?.riding) ctx.trains.eject();
       // The train writes a mid-mission save. Undo only this attempt's
       // transfer, preserving a previously resumed leg or completed replay.
       if (run.transfer) {
@@ -158,8 +166,24 @@ export function createStory(ctx, loaders = files) {
           else next[key] = run.transfer[key];
         }
       }
-      if (returnToStart(ctx,run.origin) && !ctx.save()) ctx.hint('Návrat se nepodařilo uložit.');
-      return missionFailed(n, result.failure, { ctx, retry:() => select(n, true) });
+      stopMissionDeath(ctx);
+      if (!ctx.save()) ctx.hint('Konec pokusu se nepodařilo uložit.');
+      let restarting;
+      return missionFailed(n, result.failure, {
+        ctx,
+        restore() {
+          clearWalk(ctx);
+          if (returnToStart(ctx,run.origin) && !ctx.save()) ctx.hint('Návrat se nepodařilo uložit.');
+        },
+        retry() {
+          const loading = select(n,true,run.here ? run.origin : null);
+          restarting = current;
+          return loading;
+        },
+        cancel() {
+          if (current && current === restarting && !current.scene) release();
+        },
+      });
     }
     const replay = n === 2 ? next.transfer === 'done' :
       n === 'garage' ? !!next.returned : progress(ctx.state).through >= n;
@@ -186,7 +210,7 @@ export function createStory(ctx, loaders = files) {
   function controls(run) {
     const live = () => current === run && !run.result;
     return {
-      waiting:run.waiting,
+      get waiting() { return run.waiting; },
       deferCar(car, remove, handOver) {
         if (run.passed) return handOver(ctx, run.n, car);
         if (disposed || !run.cancelled) return false;
@@ -245,21 +269,21 @@ export function createStory(ctx, loaders = files) {
   }
 
   async function select(n,retry = false,at = null) {
-    if (current || !unlocked(n) || !loader(n)) return false;
+    if (current || !unlocked(n) || !loader(n) || !cleanStart(ctx)) return false;
     ctx.phone.close();
-    clearFailure();
+    if (!cleanStart(ctx) || current || !unlocked(n)) return false;
+    if (!retry) clearFailure();
+    clearWalk(ctx);
     const waiting = pending?.n === n ? pending.take() : null;
     clearMeeting();
     chosen = paused = null;
     const run = current = { n, display:objective(n), marker:null, waiting, here:!!at };
-    if (n === 2) {
-      run.police = watchPolice(ctx.wanted, () => {
-        // A star on the completion frame takes precedence over a payout.
-        run.result = { failure:'Hledá tě policie.' };
-        settle(run);
-      });
-      if (run.police.check()) return false;
-    }
+    run.police = watchPolice(ctx.wanted, () => {
+      // A star on the completion frame takes precedence over a payout.
+      run.result = { failure:'Hledá tě policie.' };
+      settle(run);
+    }, () => !!run.scene?.allowsPursuit?.());
+    if (run.police.check()) return false;
     // A refused start must not save or move the player.
     run.origin = missionStart(ctx);
     run.api = controls(run);
@@ -274,6 +298,14 @@ export function createStory(ctx, loaders = files) {
       // The speaker or a free bay can be well away from the nominal pin.
       run.start = at ?? (retry && run.origin ? run.origin : start);
       run.module = module;
+      // Rebuild the encounter under cover. The normal handoff takes
+      // these same actors on the first live frame, with no second cast.
+      if (retry && ctx.scene && !run.waiting && module.stage) {
+        run.waiting = module.stage(ctx);
+        run.waiting?.update?.(0);
+        // The two cars in Přelouč are prepared one bay at a time.
+        if (run.waiting?.takeCars) run.waiting.update(0);
+      }
       if (at || retry) return true;
       run.api.target(start, start.label);
       run.api.hint('Zastav na místě · ' + start.label);
@@ -311,11 +343,12 @@ export function createStory(ctx, loaders = files) {
         run.api.target(null);
         run.api.hint('');
         run.scene = run.module.mount(ctx, run.api);
+        if (run.police.check()) return false;
         if (!run.scene) run.api.fail('Misi se nepodařilo spustit.');
         // The same press talks to Kuba or Tereza, or knocks on the door.
         else if (run.here && !run.result && [5,7,'garage'].includes(run.n)) run.scene.use?.();
       }
-      if (!run.result) used = run.scene?.[method]?.(dt) === true;
+      if (!run.result && !run.police.check()) used = run.scene?.[method]?.(dt) === true;
     } catch (err) {
       console.warn('[welcome] mission', run.n, method, err);
       run.api.fail('Misi se nepodařilo dokončit.');
@@ -348,7 +381,7 @@ export function createStory(ctx, loaders = files) {
         return navigate(part === 1 ? '7A' : '7B');
       },
       skip() {
-        if (!allowed()) return false;
+        if (!allowed() || !cleanStart(ctx)) return false;
         const completed = memories(ctx.state).completed;
         const seen = known();
         if (![1,2].includes(seen) || seen <= completed) return false;
@@ -391,6 +424,7 @@ export function createStory(ctx, loaders = files) {
 
   return {
     get active() { return !!current; },
+    checkAttempt: () => current?.police?.check() ?? false,
     get marker() { return current?.marker ?? null; },
     get kubaPosition() { return current?.result ? null : current?.scene?.kubaPosition?.() ?? null; },
     update(dt) {
@@ -406,6 +440,13 @@ export function createStory(ctx, loaders = files) {
     offer: () => pending?.offer(),
     dismiss: () => pending?.dismiss(),
     takePickup() { const actor = pickup; pickup = null; return actor; },
+    finishPickup() {
+      pickup?.dispose();
+      pickup = null;
+      if (pending?.n === 1) clearMeeting();
+      nav.clear();
+      chosen = null;
+    },
     takePassenger: () => current?.waiting?.takeKuba?.(),
     prepare,
     select,
