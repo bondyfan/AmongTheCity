@@ -40,9 +40,9 @@ export function waymark(scene, hud) {
       // the column thins out as he arrives, so it never fills the screen
       const near = Math.min(1, Math.max(0, (metres - 5) / 22));
       beam.material.opacity = 0.2 * near;
-      ring.scale.setScalar(1 + 0.12 * Math.sin(age * 3.2));
+      ring.scale.setScalar((target.compact ? .32 : 1) * (1 + 0.12 * Math.sin(age * 3.2)));
       ring.material.opacity = 0.35 + 0.5 * near;
-      point.set(target.x, target.y + 3.4, target.z).project(camera);
+      point.set(target.x, target.y + (target.compact ? 1.35 : 3.4), target.z).project(camera);
       const behind = point.z > 1;
       let x = behind ? -point.x : point.x,
         y = behind ? -point.y : point.y;

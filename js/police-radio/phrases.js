@@ -5,6 +5,27 @@ const models = new Set([
   'van', 'truck', 'semi', 'bus', 'trolleybus', 'miniHatch', 'compactSUV', 'short4x4',
 ]);
 
+// Patrols share the same model, paint and sometimes even the same plate
+// with civilian cars. The ambulance keeps its service after the crew leaves.
+const patrol = { clip:'patrolOctavia', name:'policejní Škoda Octavia', stolen:'stolenPatrol' };
+const otherPatrol = { clip:'patrolCar', name:'policejní vůz' };
+const ambulance = { clip:'ambulance', name:'sanitka záchranné služby', stolen:'stolenAmbulance' };
+const tactical = { clip:'tactical', name:'vůz zásahové jednotky' };
+
+export function serviceVehicle(car) {
+  if (car.armourKind === 'tactical') return tactical;
+  if (car.armourKind === 'army') return { clip:'army', name:'vojenský transportér' };
+  if (car.armourKind === 'tank') return { clip:'tank', name:'tank' };
+  if (car.service === 'ambulance') return ambulance;
+  if (car.service === 'funeral') return { clip:'funeral', name:'vůz pohřební služby' };
+  if (car.police) return car.kind === 'octavia' || car.kind === 'octaviaCombi' ? patrol : otherPatrol;
+  return null;
+}
+
+export function theftDescription(vehicle) {
+  return vehicle.stolen ? [[vehicle.stolen, 0]] : [['theft', 0], [vehicle.clip, 120]];
+}
+
 // Use the fleet's own names first. Resolve the mixed 'bright' pool, island
 // vehicles and custom paint from the actual sRGB body colour.
 export function paintName(hex) {
@@ -44,10 +65,17 @@ export function registration(text) {
   return parts;
 }
 
-export function description(car, lead, island) {
+export function vehiclePlate(car) {
+  // The replacement body hides the donor Octavia, including its number.
+  return registration(car.armourKind ? null : car.mesh?.userData?.registration);
+}
+
+export function description(car, lead, island, plate = vehiclePlate(car)) {
+  const service = serviceVehicle(car);
+  if (service) return [[lead, 0], [service.clip, 100]].concat(plate);
   const model = island && car.kind === 'bus' ? 'islandBus' : models.has(car.kind) ? car.kind : 'noModel';
   const paint = paintName(car.color);
   const parts = [[lead, 0], [model, 100]];
   if (paint) parts.push([paint, 60]);
-  return parts.concat(registration(car.mesh?.userData?.registration));
+  return parts.concat(plate);
 }

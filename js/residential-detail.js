@@ -124,14 +124,34 @@ function fixtures(p, floor, lid, walls, s, items, lights) {
   if (!top || top-floor.y < 2.24) return;
   const under = lid.map(b=>({...local(p.fr,b.x,b.z),w:b.hx,d:b.hz}));
   const inCore = (u,v)=>p.core && (contains(p.core.shaft,u,v) || (p.lift && contains(p.lift.shaft,u,v)));
-  for (const room of floor.rooms) {
+  // Dražkovická 119. Its rear wing is much narrower than the room rectangles.
+  // Use the ceiling bays beside the stairs and keep the porch outside the wall.
+  const vasek=s.house && p.id===164627345 && p.entrance?.i===0;
+  const ground=floor===p.floors[0];
+  if (vasek && ground) {
+    const {u,v}=local(p.fr,p.entrance.x,p.entrance.z);
+    const porch=box(p,u,floor.y+2.25,v-.66,.27,.12,.27,0xffe6bf,0,'diffuser');
+    porch.room={kind:'porch',u0:u-3,u1:u+3,v0:v-4,v1:v+.04};
+    items.push(box(p,u,floor.y+2.34,v-.36,.19,.075,.82,s.ink,0,'brushed'),porch);
+    lights.push(porch);
+  }
+  // Place the stairwell fixture on the solid ceiling above the landing.
+  const stair=vasek && p.core?.land && {...p.core.shaft,kind:'stair'};
+  for (const room of stair ? [...floor.rooms,stair] : floor.rooms) {
     if (room.kind==='cellar') continue;
     const lobby=room.kind==='lobby', passage=room.kind==='corridor';
     const w=room.u1-room.u0, d=room.v1-room.v0, along=w>d;
     const n=passage || lobby ? Math.max(1,Math.round(Math.max(w,d)/4.3)) : 1;
     for (let i=0;i<n;i++) {
-      const u=room.u0+w*(along?(i+.5)/n:.5), v=room.v0+d*(along?.5:(i+.5)/n);
-      if (inCore(u,v) || !under.some(b=>Math.abs(u-b.u)<=b.w && Math.abs(v-b.v)<=b.d)) continue;
+      let u=room.u0+w*(along?(i+.5)/n:.5), v=room.v0+d*(along?.5:(i+.5)/n);
+      if (vasek) {
+        if (room===stair) v=(p.core.land.v0+p.core.land.v1)/2;
+        if (room.kind==='kitchen') [u,v]=[3.5,2];
+        if (room.kind==='bath') [u,v]=ground ? [-1.5,2.75] : [-5.5,1];
+        if (room.kind==='bedroom' && room.v0>0) [u,v]=[2,2];
+      }
+      if (room!==stair && inCore(u,v)) continue;
+      if (!under.some(b=>Math.abs(u-b.u)<=b.w && Math.abs(v-b.v)<=b.d)) continue;
       const make = (y, width, height, depth, colour, key) =>
         box(p,u,top-y,v,width,height,depth,colour,along?0:Math.PI/2,key);
       const old = s.historic && (passage || lobby), long=s.office || (passage && !old);

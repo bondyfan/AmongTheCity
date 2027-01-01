@@ -39,21 +39,29 @@ export function traceCar(car, o, d, limit, eye, inside = false) {
   ray.ray.origin.copy(o);
   ray.ray.direction.copy(d);
   ray.far = limit;
+  const check=car.ai?.roadside;
+  const lowered=check?.open>0;
   let best, entry = Infinity;
   function test(m, wheel = -1) {
     if (!m.visible || !m.isMesh) return;
     hits.length = 0;
     // Direct raycast also sees the source meshes on the instancing layer.
     const side=m.material.side;
-    if ((inside || car.panes) && wheel<0) m.material.side=THREE.DoubleSide;
+    if ((inside || car.panes || lowered) && wheel<0) m.material.side=THREE.DoubleSide;
     try { m.raycast(ray,hits); } finally { m.material.side=side; }
     hits.sort((a,b)=>a.distance-b.distance);
     // The paint shell and the black surround immediately under a window
     // are not armour. Ignore only their coincident intersections, on entry
     // or exit, and only if this ray actually crossed an open pane.
     const cpbr=m.geometry.attributes.cpbr;
-    const openings=car.panes && (m===carState?.body || m===carState?.far)
-      ? hits.filter(h=>cpbr.getZ(h.face.a)===0) : null;
+    const openings=(car.panes || lowered) && (m===carState?.body || m===carState?.far)
+      ? hits.filter(h=>{
+        if (cpbr.getZ(h.face.a)===0) return true;
+        if (!lowered || partOf(m,h.face.a,wheel)[0]!=='glass') return false;
+        m.worldToLocal(local.copy(h.point));
+        return local.x*check.side>0 && local.y>check.glassTop &&
+          carPane(car,local,m,h.face.a)?.i===check.pane;
+      }) : null;
     for (const h of hits) {
       if (h.distance>limit || (best && h.distance>best.distance+.042)) continue;
       const [type,i] = partOf(m,h.face.a,wheel);
@@ -64,7 +72,7 @@ export function traceCar(car, o, d, limit, eye, inside = false) {
         if (m === carState.body && inDoor(carState.door,local)) continue;
       }
       if (openings?.length) {
-        if (cpbr.getZ(h.face.a)===0) {
+        if (openings.includes(h)) {
           entry = Math.min(entry,h.distance);
           continue;
         }

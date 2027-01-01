@@ -221,11 +221,11 @@ export function createStory(ctx, loaders = files) {
           run.pinned = run.marker;
         }
       },
-      say(id, who, words, done) {
+      say(id, who, words, done, { meter = false } = {}) {
         if (!live()) return { stop() {} };
         const bank = run.n === 'garage' ? 7 : run.n;
         run.line = ctx.speakClip('dubina/m' + bank + '/' + id, [[0, who, words]], {
-          transient:true,
+          transient:true, meter,
           done() { if (live() && !run.police?.check()) done?.(); },
         });
         return run.line;

@@ -189,7 +189,8 @@ export class CrimeLaw {
   takeVehicle(car, handover) {
     if (emergencyVehicle(car)) {
       const incident = this.emergency.take(car, handover);
-      if (incident) this.observeTheft(car, 0, incident);
+      if (incident?.reported) this.emergency.announce(incident, this, 'Dispečink vyhlásil pátrání');
+      else if (incident) this.observeTheft(car, 0, incident);
     } else if (handover.theft && !car.theftAccess) this.report('kradez', car.x, car.z);
   }
 
@@ -208,6 +209,7 @@ export class CrimeLaw {
       }
       incident.reported = true;
       this.wanted?.add(kind,undefined,null,'police');
+      this.emergency.announce(incident, this);
       return;
     }
     if (!(radius > 0) || incident.call) return;
@@ -238,7 +240,10 @@ export class CrimeLaw {
       if (c.incident) c.incident.reported = true;
       const before = this.wanted.stars?.();
       this.wanted.add(c.kind, undefined, c.identity, 'call', c.occurredAt, c.collision);
-      if (this.wanted.stars?.() > before) {
+      if (c.incident?.vehicle) {
+        this.emergency.announce(c.incident, this, c.kind === 'prepadeni' ?
+          'Svědek ohlásil přepadení řidiče' : 'Svědek ohlásil krádež');
+      } else if (this.wanted.stars?.() > before) {
         const reason = c.kind === 'strelba' ? 'střelbu' : this.wanted.CRIMES?.[c.kind]?.noun;
         if (reason) this.toast?.('Svědek ohlásil ' + reason, { icon:'📞', kind:'warn', ms:3200 });
       }

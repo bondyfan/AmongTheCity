@@ -26,9 +26,10 @@ const shots = {
   price: [[-0.3, 1.2, -0.32], [0, 1.14, 0.78], 30, [-0.25, 1.19, -0.2]],
   mask: [[1.05, 1.45, 0.0], [0, 0.8, 0.02], 36, [0.95, 1.4, 0.0]],
   sms: [[0.32, 1.16, 0.06], [0, 1.08, -0.78], 32, [0.28, 1.16, 0.0]],
-  yes: [[0.22, 1.18, -0.04], [0, 1.14, -0.78], 28, [0.18, 1.18, -0.1]],
+  yes: [[0.22, 1.18, -0.04], [0, 1.14, -0.78], 32, [0.18, 1.18, -0.1]],
 };
 const byLine = ['ask', 'him', 'me', 'him', 'me', 'price', 'mask', 'yes'];
+const TV_LIGHT = 2.4;
 const ease = (t) => t * t * (3 - 2 * t);
 const mix = (a, b, t) => a + (b - a) * t;
 
@@ -48,6 +49,7 @@ export function tableScene({ scene, world, player, hud, lights, set, friend, don
     live = true,
     shot = '',
     shotAge = 0,
+    faceY = 0,
     sat = 0, // 0 standing … 1 seated (the player)
     hisSeat = 0, // the same for Vašek
     walk = 0,
@@ -118,27 +120,28 @@ export function tableScene({ scene, world, player, hud, lights, set, friend, don
     hud.action();
     hud.phone();
     act.release();
-    set.show(false);
+    set.hide();
     storyDuck(0);
-    lights.off();
     hud.cinema(false);
     hud.veil(false);
     done();
   }
   // Vašek leaves the car's seat for the room
   scene.add(friend.group);
-  set.show(true);
   storyDuck(0.9);
   hud.cinema(true);
   hud.veil(false);
   set.room(0, 1.78, 0, lights.a.position);
   set.room(-2.0, 0.8, 1.1, lights.b.position);
-  lights.a.color.setHex(0xffd9a0);
+  lights.a.color.setHex(0xffdfb5);
+  lights.a.intensity = 9;
   lights.a.distance = 7.5;
   lights.a.decay = 1.4;
-  lights.b.color.setHex(0x7c9fd0);
+  lights.b.color.setHex(0x89afe1);
+  lights.b.intensity = TV_LIGHT;
   lights.b.distance = 4.5;
   lights.b.decay = 2;
+  set.show(lights);
   return {
     get running() {
       return live;
@@ -164,8 +167,7 @@ export function tableScene({ scene, world, player, hud, lights, set, friend, don
     update(dt) {
       age += dt;
       tv += dt;
-      lights.a.intensity = 6.5;
-      lights.b.intensity = 1.1 + 0.5 * Math.sin(tv * 7.3) * Math.sin(tv * 2.1);
+      lights.b.intensity = TV_LIGHT + 0.5 * Math.sin(tv * 7.3) * Math.sin(tv * 2.1);
       if (beat === 'enter') {
         if (age > 1.5 && line === 0 && token === 0) say(0);
         if (age > 3.4) enter('ask');
@@ -227,15 +229,20 @@ export function tableScene({ scene, world, player, hud, lights, set, friend, don
     camera(camera, dt) {
       if (!live) return false;
       const name = beat === 'talk' ? byLine[line] : beat === 'end' ? 'yes' : beat;
+      const closeUp = name === 'yes' || name === 'sms';
       if (name !== shot) {
         shot = name;
         shotAge = 0;
+        // Frame the seated father's eyes once per close-up. His height varies
+        // with the avatar, and the subtitle needs space below his mouth.
+        if (closeUp) faceY = act.eyes().y - 0.045;
       }
       shotAge += dt;
       const [from, at, fov, to] = shots[name],
         t = 1 - Math.exp(-shotAge * 0.3);
       set.room(mix(from[0], to[0], t), mix(from[1], to[1], t), mix(from[2], to[2], t), eye);
       set.room(at[0], at[1], at[2], look);
+      if (closeUp) look.y = faceY;
       camera.position.copy(eye);
       camera.lookAt(look);
       camera.near = 0.05;
@@ -248,7 +255,7 @@ export function tableScene({ scene, world, player, hud, lights, set, friend, don
       voice?.stop();
       storyDuck(0);
       act.dispose();
-      set.show(false);
+      set.hide();
     },
   };
 }

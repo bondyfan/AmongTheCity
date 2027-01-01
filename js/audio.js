@@ -41,6 +41,7 @@ let volume = 1;      // remembered so setVolume() before initAudio() sticks
 // carries the volume too, so volume 0 is silence whichever way a sound went.
 let cabinLp = null, cabinShelf = null, dry = null, cabinK = -1;
 let exterior = null, streetGain = null, room = null;
+let motors = null, wheels = null, passengerMix = false;
 let worldOutput = null, film = null, openingActive = false, loadingActive = false;
 
 // Gameplay continues under the opening. Silence both the cabin path and
@@ -98,6 +99,12 @@ export function initAudio() {
     exterior.frequency.value = ctx.sampleRate / 2;
     streetGain = ctx.createGain();
     exterior.connect(streetGain); streetGain.connect(master);
+    // Keep the car layers separate from music, dialogue and other effects.
+    // Only a scripted passenger ride requests headroom for spoken directions.
+    motors = ctx.createGain();
+    motors.connect(exterior);
+    wheels = ctx.createGain();
+    wheels.connect(master);
     dry = ctx.createGain();
     dry.gain.value = volume;
     dry.connect(worldOutput);
@@ -130,7 +137,7 @@ export function setVolume(v) {
 /** Media must connect synchronously during the gesture, even while resume() is pending. */
 export function audioGraph(allowResuming = false) {
   return ctx && (ctx.state === 'running' || (allowResuming && ctx.state !== 'closed'))
-    ? { ctx, master, dry, exterior, film, worldOutput } : null;
+    ? { ctx, master, dry, exterior, motors, wheels, film, worldOutput } : null;
 }
 const CABIN = { open: 20000, shut: 1700, shelf: 1.5 };   // Hz, Hz, dB at 150 Hz
 /** 0 = outside, 1 = in the driver's seat with the doors shut. */
@@ -740,7 +747,8 @@ export function railAmbience(amount) {
   duckUpdate();
 }
 function duckUpdate() {
-  let d = duckDrive > duckHeli ? duckDrive : duckHeli;
+  const drive = passengerMix ? Math.min(.5, duckDrive) : duckDrive;
+  let d = drive > duckHeli ? drive : duckHeli;
   if (duckTrain > d) d = duckTrain;
   if (duckRail > d) d = duckRail;
   if (duckStory > d) d = duckStory;
@@ -1122,7 +1130,7 @@ export function engineStart(kind = 'octavia') {
   if (!ctx || ctx.state !== 'running' || eng) return;
   const key = ENG_KINDS[kind] ? kind : (ENG_ALIAS[kind] ?? 'octavia');
   const P = ENG_KINDS[key];
-  eng = P.ev ? buildEV(P) : buildPiston(P, key);
+  eng = P.ev ? buildEV(P) : buildPiston(P, key, passengerMix ? motors : master);
   if ((key === 'rx7' || key === 'silvia') && typeof document !== 'undefined') {
     // Load the same standalone module as the worklet. A failed module
     // request still leaves the basic Web Audio graph operational.
@@ -2035,9 +2043,12 @@ function bandLayer(defs, rate, dest) {
 function bandBuild(L) {
   if (L.asked) return;
   L.asked = true;
+  const ride = passengerMix;
   L.defs.forEach(([name], i) => {
     loadBuffer(name).then((buf) => {
-      if (!ctx || ctx.state !== 'running' || L.b[i]) return;
+      // A phone can suspend audio in the middle of a fetch. Still install
+      // this ride's silent loop so it will be available on resume.
+      if (!ctx || ctx.state === 'closed' || (!ride && ctx.state !== 'running') || L.b[i]) return;
       const src = ctx.createBufferSource();
       src.buffer = buf || noiseBuffer();
       src.loop = true;
@@ -2047,6 +2058,9 @@ function bandBuild(L) {
       // wrap together too, and three simultaneous seams read as one click.
       src.start(ctx.currentTime, Math.random() * src.buffer.duration);
       L.b[i] = { src, g, real: !!buf };
+      // The scripted car can already be cruising when a late tyre clip
+      // decodes. Re-apply its envelope even if the speed stays constant.
+      if (passengerMix && (L === rollA || L === rollD)) rollV = -1;
     });
   });
 }
@@ -2120,13 +2134,14 @@ let rubber = 1;
  * redline). offroad01 is driveStep's own eased 0..1.
  */
 export function tireSet(speedMS, offroad01 = 0, cobble01 = 0, snow = 0, slip = 0) {
-  if (!ctx || ctx.state !== 'running') return;
+  // Schedule the stop even when visibilitychange follows audio suspension.
+  if (!ctx || (ctx.state !== 'running' && !(passengerMix && speedMS === 0))) return;
   const v = Math.abs(speedMS) || 0;
   const o = offroad01 < 0 ? 0 : offroad01 > 1 ? 1 : offroad01;
   // On setts the smooth hiss of tarmac gives way to the knocking that
   // caraudio.js synthesises; folded into the level so the gate below sees it.
   const sett = 1 - 0.4 * (cobble01 > 0 ? (cobble01 < 1 ? cobble01 : 1) : 0);
-  snowRoll.set(ctx, master, v, snow, slip);
+  snowRoll.set(ctx, wheels, v, snow, slip);
   const dry = 1 - Math.sqrt(Math.min(1, Math.max(0, snow)));
   // Change gate: this is called every frame and every setTargetAtTime is a
   // scheduled event the audio thread has to walk.
@@ -2136,8 +2151,8 @@ export function tireSet(speedMS, offroad01 = 0, cobble01 = 0, snow = 0, slip = 0
   rollV = v; rollO = o; rollS = sett;
   if (!rollA) {
     if (v < ROLL.gate) return;                   // parked: build nothing
-    rollA = bandLayer(ROLL_ASPH, ROLL.rate, master);
-    rollD = bandLayer(ROLL_DIRT, ROLL.rate, master);
+    rollA = bandLayer(ROLL_ASPH, ROLL.rate, wheels);
+    rollD = bandLayer(ROLL_DIRT, ROLL.rate, wheels);
   }
   const t = ctx.currentTime;
   const on = Math.min(1, Math.max(0, (v - ROLL.gate) / ROLL.rise));
@@ -2336,7 +2351,7 @@ function voicePool() {
     lp.type = 'lowpass'; lp.frequency.value = VOICE_LP[1]; lp.Q.value = 0.5;
     const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
     gain.connect(lp);
-    if (pan) { lp.connect(pan); pan.connect(exterior); } else lp.connect(exterior);
+    if (pan) { lp.connect(pan); pan.connect(motors); } else lp.connect(motors);
     voices.push({ gain, lp, pan, dest: gain, id: null, kind: null, e: null });
   }
   return voices;
@@ -2398,10 +2413,10 @@ export function engineVoices(cars) {
   }
 }
 
-/** Silence every traffic voice — leaving a car, opening the menu. */
-export function engineVoicesStop() {
+/** Silence the given traffic voices, or the whole pool when leaving the game. */
+export function engineVoicesStop(ids) {
   if (!voices) return;
-  for (const v of voices) voiceRelease(v);
+  for (const v of voices) if (!ids || ids.has(v.id)) voiceRelease(v);
 }
 
 // ---- the wind at the window ------------------------------------------------
@@ -2479,7 +2494,7 @@ function rwindBuild() {
       o.start(t + Math.random() * 3);       // out of phase with each other
     }
     depth.connect(gain.gain);
-    src.connect(hp); hp.connect(lp); lp.connect(gain); gain.connect(master);
+    src.connect(hp); hp.connect(lp); lp.connect(gain); gain.connect(wheels);
     src.start(t, Math.random() * src.buffer.duration);
     rwind = { src, lp, gain, depth };
     if (rwindLvl > 0) roadWindSet(-1);      // catch up to the speed we are at
@@ -2507,7 +2522,7 @@ export function roadWindSet(speed) {
   // gate and neither needs tearing down — the level simply falls to zero.
   const wl = Math.min(1, Math.max(0, (wbandV - WBAND.from) / (WBAND.full - WBAND.from)));
   if (wl > 0 || wband) {
-    if (!wband) wband = bandLayer(WBAND.defs, WBAND.rate, master);
+    if (!wband) wband = bandLayer(WBAND.defs, WBAND.rate, wheels);
     // ^1.5 rather than the bed's ^2: air arrives sooner than pressure does
     bandSet(wband, wbandV, WBAND.vol * wl * Math.sqrt(wl), t, WBAND.tau);
   }
@@ -2727,6 +2742,22 @@ export function jetSet(throttle01, speed01, reheat) {
 // (0 = not at all, 1 = as far as the bed ducks for anything).
 export function storyDuck(k) {
   duckStory = k < 0 ? 0 : k > 1 ? 1 : k;
+  if (passengerMix) mixRide();
+  duckUpdate();
+}
+
+// Follow the recording's actual start/end. Subtitles alone never duck the car.
+function mixRide() {
+  const speaking = passengerMix && duckStory > 0;
+  const tau = speaking || !passengerMix ? .035 : .21;
+  motors.gain.setTargetAtTime(speaking ? .52 : 1, ctx.currentTime, tau);
+  wheels.gain.setTargetAtTime(speaking ? .72 : passengerMix ? 1.26 : 1, ctx.currentTime, tau);
+}
+
+export function passengerLevels(active) {
+  if (!ctx || passengerMix === active) return;
+  passengerMix = active;
+  mixRide();
   duckUpdate();
 }
 // Every story sound goes through one limiter, so a line can be asked for well

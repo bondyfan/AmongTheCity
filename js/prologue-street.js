@@ -15,7 +15,7 @@ const lerp = THREE.MathUtils.lerp;
 const shots = {
   ring: { cam: [-1.7, -0.5, 13], to: [-1.3, -0.38, 9.5], look: [0, -0.45, 0], fov: 30, fixed: true },
   profile: { cam: [-3.7, -0.12, 1.5], to: [-3.2, -0.1, 1.0], look: [0, -0.12, 0.45], fov: 36 },
-  front: { cam: [-0.42, -0.02, 1.5], to: [-0.34, 0, 1.22], look: [0.02, -0.04, 0], fov: 34 },
+  front: { cam: [-0.42, -0.02, 1.46], to: [-0.34, 0, 1.16], look: [-0.07, -0.078, 0], fov: 34 },
   push: { cam: [-1.05, -0.12, 2.5], to: [-0.72, -0.08, 1.65], look: [0.05, -0.1, 0], fov: 36 },
   close: { cam: [-0.2, 0.02, 0.86], to: [-0.15, 0.03, 0.66], look: [0.015, -0.01, 0], fov: 32 },
   behind: { cam: [-1.25, 0.42, -2.9], to: [-1.05, 0.5, -3.4], look: [0.5, -0.1, 6], fov: 40 },
@@ -63,13 +63,23 @@ export function streetScene(world, player, act) {
       const p = at(s);
       act.place(p.x, world.heightAt(p.x, p.z), p.z, streetHeading);
       if (speed > 0) act.cit.walk(gait, speed / 5.6, 0, speed);
-      else player._stand();
+      else {
+        player._stand();
+        if (act.cit.human) act.cit.state.kind = 'proc';
+        const j = act.cit.parts, breath = Math.sin(act.age*1.52);
+        j.chest.rotation.x = -.025 + .014*breath;
+        j.chest.rotation.y = .036*Math.sin(act.age*.83);
+        j.armL.rotation.z = -.095;
+        j.elbowL.rotation.x = .18 + .04*breath;
+        j.armR.rotation.z = .095;
+        j.elbowR.rotation.x = .14;
+      }
       act.perform(dt, {
         gesture: line < 0 ? (ringing > 1.9 ? 'read' : null) : line >= 6 ? null : 'ear',
         emotion: line >= 3,
         speech,
         light: line >= 1 ? 0.75 : 0,
-        bow: line >= 6 ? 0.22 : 0,
+        bow: line >= 6 ? .24 : line > 1 ? .085 + .043*Math.sin(act.age*1.9) : .016,
       });
     },
     camera(camera, dt, line) {

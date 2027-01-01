@@ -61,7 +61,8 @@ export function actor(player, lights) {
         // face; at the ear the phone turns flat against his head
         j.armR.rotation.set(0.28 * up + 0.87 * ear, 0.5 * up - 0.36 * ear, -0.06 * up - 0.25 * ear);
         j.elbowR.rotation.x = 1.7 * up + 0.9 * ear;
-        prop.position.set(-0.028 * ear, -0.068, -0.026 * (1 - ear));
+        // Slide the earpiece up beyond the fingertips as the wrist turns.
+        prop.position.set(-.04 * ear, -.068 - .037 * ear, -.026 * (1 - ear));
         prop.rotation.set(0, (Math.PI / 2) * ear, 0);
       }
       const read = gesture === 'read' ? 1 : 0;

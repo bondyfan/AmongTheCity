@@ -2,7 +2,7 @@ import { nearestLane, policeNear } from '../../../../roadlaw.js';
 import { pedestrianAtLevel, sameLevel } from '../../../../levelsep.js';
 import { bodyGap } from '../../../../traffic-clearance.js';
 import { distance } from '../../../kuba/route.js';
-import { offset } from './site.js';
+import { departure, offset } from './site.js';
 
 export function held(other) {
   const ai=other?.ai;
@@ -11,14 +11,14 @@ export function held(other) {
 
 // Extra road users during manoeuvres. Parked cars are already
 // in vehicles.cars, and the traffic system also lists the Nissan itself.
-export function* obstacles(ctx,lead,range,manoeuvre) {
+export function* obstacles(ctx,lead,range,manoeuvre,gradeReach=14) {
   const t=ctx.traffic;
   function near(c) {
     return Math.abs(c.x-lead.x)<range && Math.abs(c.z-lead.z)<range;
   }
   for (const c of ctx.vehicles.cars) {
     if (c!==lead && !c.gone && c.mesh?.visible!==false && near(c) &&
-        sameLevel(c.y,lead.y,Math.min(14,distance(c,lead)))) yield c;
+        sameLevel(c.y,lead.y,Math.min(gradeReach,distance(c,lead)))) yield c;
   }
   if (!manoeuvre || !t) return;
   for (const group of [t.people,t.busPassengers?.people,t.walkers,t.blockers,t.actors]) {
@@ -60,8 +60,15 @@ function freePath(lead,other,at,reach) {
   return Infinity;
 }
 
+// Leave 0.4 s for the next scan and the pedal response. Ease out the
+// last few metres so the hard distance guard never has to stop the car.
+function stopSpeed(metres) {
+  return Math.min(metres,Math.sqrt(8*metres+1.6**2)-1.6);
+}
+
 export function traffic(ctx,lead,car,road) {
   const near=ctx.traffic?.edgesNear?.bind(ctx.traffic);
+  const exit=departure(road,lead);
   const lane={};
   let age=0, signal=null, limit=Infinity, room=Infinity, passing=false, police=false;
   let blockedBy=null, posted=0, scannedPath;
@@ -98,7 +105,13 @@ export function traffic(ctx,lead,car,road) {
         break;
       }
     }
-    for (const other of obstacles(ctx,lead,passing?420:reach+15,!!path)) {
+    const entering=!path && s<=exit.stop;
+    let yieldToTraffic=false;
+    // Jaselská rises by five metres on this approach. A short deck
+    // check would hide the oncoming driver until the last braking metre.
+    const range=entering ? 200 : passing ? 420 : reach+15;
+    for (const other of obstacles(ctx,lead,range,!!path,entering ? range : 14)) {
+      if (entering && other!==car && exit.conflict(s,other)) yieldToTraffic=true;
       const x=other.x-lead.x, z=other.z-lead.z;
       const ahead=x*fx+z*fz, side=z*fx-x*fz;
       if (other!==car && passing && ahead> -80 && ahead<410 && side<1.6 && side> -8 &&
@@ -117,9 +130,14 @@ export function traffic(ctx,lead,car,road) {
       if (target<limit) { limit=target; blockedBy=other; }
       room=Math.min(room,Math.max(0,gap-1));
     }
-    if (signal!=null) {
-      limit=Math.min(limit,Math.sqrt(9*signal));
-      room=Math.min(room,signal);
+    if (signal!=null || yieldToTraffic) {
+      const stop=Math.min(signal ?? Infinity,yieldToTraffic ? exit.stop-s : Infinity);
+      const speed=stopSpeed(stop);
+      if (speed<limit) {
+        limit=speed;
+        blockedBy=null;
+      }
+      room=Math.min(room,stop);
     }
   }
   return {

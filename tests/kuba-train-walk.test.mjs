@@ -141,11 +141,16 @@ for (const early of [false,true]) test(early ? 'player alights before Kuba' : 'K
   kuba.leave(exit);
   f.x += 120;
   const goal = {x:-24,z:-3.4};
-  const tick = () => step(()=>kuba.follow(dt,goal));
+  const tick = () => step(()=>kuba.toCars(dt));
   repeat(4,tick);
   waiting(mesh,ctx.player.pos,tick);
   assert.equal(light(),null,'outside again after leaving the coach');
   assert.equal(mesh.position.y,.15,'feet on the raised platform');
+  if (early) {
+    // Standing on his waiting spot must not pin both actors together.
+    Object.assign(ctx.player.pos,pos);
+    waiting(mesh,ctx.player.pos,tick);
+  }
   advance(ctx.player,goal,tick);
   waiting(mesh,ctx.player.pos,tick);
   kuba.dispose();
@@ -176,6 +181,7 @@ test('one actor across checkpoint, walk, drive and cancellation, including saved
     drive(_,api,kuba) {
       handoffs++;
       assert.equal(kuba.passenger.body.mesh,actor);
+      assert.ok(distance(kuba.passenger.body.pos,ctx.player.pos)<3);
       return {update(){},dispose(){}};
     },
   };
@@ -201,6 +207,7 @@ test('one actor across checkpoint, walk, drive and cancellation, including saved
       assert.equal(cast(ctx.scene).length,1);
       assert.equal(ctx.scene.getObjectByName('Kuba'),actor);
       assert.ok(distance(old,actor.position)<.3);
+      assert.equal(distance(run.kubaPosition(),actor.position),0,'map follows his body, not the player or pin');
     };
     waiting(actor,ctx.player.pos,tick);
     const end = {x:-13034.1,z:-878.9};
@@ -209,14 +216,24 @@ test('one actor across checkpoint, walk, drive and cancellation, including saved
     const frozen = actor.position.clone();
     repeat(6,tick);
     assert.equal(distance(actor.position,frozen),0);
+    ctx.phone.openingMap = true;
+    repeat(.4,tick);
+    assert.ok(distance(actor.position,frozen)>.1,'Kuba keeps catching up with the map open');
+    ctx.phone.openingMap = false;
     ctx.phone.isOpen = false;
     waiting(actor,ctx.player.pos,tick);
     for (let i=0;i<5 && towardsCars(ctx.player.pos)!==lot;i++)
-      advance(ctx.player,towardsCars(ctx.player.pos),tick);
-    repeat(2,tick);
+      advance(ctx.player,towardsCars(ctx.player.pos),tick,restart ? 8.8 : 2.3);
+    if (restart) {
+      assert.equal(towardsCars(ctx.player.pos),lot);
+      assert.equal(handoffs,1,'wait for Kuba when the player sprints ahead to the cars');
+      assert.ok(distance(actor.position,ctx.player.pos)>3);
+    }
+    repeat(6,tick);
     assert.equal(handoffs,restart ? 2 : 1);
     run.dispose();
     run.dispose();
+    assert.equal(run.kubaPosition(),null);
     assert.equal(pins.size,0);
     assert.equal(cast(ctx.scene).length,0);
   }

@@ -64,6 +64,13 @@ export class CarVoices {
     this.playerOn = 0; this.state[0] = null; this.post({ t: 'free', slot: 0 });
   }
 
+  releaseTraffic(s) {
+    this.slots[s] = null;
+    this.state[s + 1] = null;
+    this.freedAt[s + 1] = this.t;
+    this.post({ t: 'free', slot: s + 1 });
+  }
+
   /** The player's revs and gear, for the HUD or a test. Null on foot. For a
    *  thruster kind it is the thrust drive: rpm, load, thrust, tank. */
   get player() { return this.state[0]?.dt ?? this.state[0]?.td ?? null; }
@@ -137,9 +144,7 @@ export class CarVoices {
       }
     }
     const { taken, dropped } = assignVoices(cands, this.slots, MAX_DIST, this._blocked);
-    for (const s of dropped) {
-      this.state[s + 1] = null; this.freedAt[s + 1] = this.t; this.post({ t: 'free', slot: s + 1 });
-    }
+    for (const s of dropped) this.releaseTraffic(s);
     for (const [s, cand] of taken) this._voice(s + 1, cand.c.kind, 2 + ((this.t * 977) | 0) + s);
     // ---- and what each of them is doing
     for (const cand of cands) {

@@ -77,7 +77,7 @@ export function createPrologue({ chapter, scene, world, player, map, trip, train
     if (guideTarget?.x === target?.x && guideTarget?.z === target?.z) return;
     guideTarget = target;
     map.setWaypoint(target ? target.x : null, target?.z);
-    mark.set(target && label ? { x: target.x, y: target.y ?? world.heightAt(target.x, target.z), z: target.z } : null, label);
+    mark.set(target && label ? { ...target, y: target.y ?? world.heightAt(target.x, target.z) } : null, label);
   }
   function place() {
     pose = railPose(metres);
@@ -357,6 +357,9 @@ export function createPrologue({ chapter, scene, world, player, map, trip, train
     // a film has the camera and the body (js/main.js: no fists meanwhile)
     get filming() {
       return !!film?.running && !driving;
+    },
+    get onRoof() {
+      return roofCtl.state !== 'off';
     },
     // The film owns the camera; afterwards it is the game's own again, seated or not.
     frameCamera(camera, dt) {

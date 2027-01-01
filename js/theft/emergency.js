@@ -1,3 +1,5 @@
+import { serviceVehicle } from '../police-radio/phrases.js';
+
 // Only an actual handover can start the clock. Patrol paint and a light bar
 // are also used by scripted vehicles. A reservation, even in seat 0, can fail.
 export function emergencyVehicle(car) {
@@ -30,9 +32,19 @@ export class EmergencyThefts {
     const t = this.incident(car);
     if (t.duration) return;
     t.duration = ambulance ? 150 : 120;
+    t.vehicle = serviceVehicle(car);
+    t.target = new WeakSet([car]);
     t.elapsed = t.scan = 0;
     t.passes = new WeakSet();
     return t;
+  }
+
+  // Both the handover and the report must have happened, in either order.
+  // A delayed witness may be calling about a vehicle the player left behind.
+  announce(t, law, title = 'Hlídka poznala odcizené vozidlo') {
+    if (!t?.vehicle || !t.reported || !law.wanted?.stars?.()) return;
+    law.wanted.radioReports?.reportTheft(t.vehicle, t.target, law.wanted.time());
+    law.toast?.(title, { kind:'warn', icon:'🚓', ms:3500, sub:'Hledá se ' + t.vehicle.name + '.' });
   }
 
   update(dt, car, police, law) {
@@ -66,8 +78,6 @@ export class EmergencyThefts {
     this.progress = null;
     if (!wanted?.stars?.()) wanted?.add('kradez', undefined, null, overdue ? 'call' : 'police');
     police?.recognition?.remember(car);
-    const vehicle = car.police ? 'policejní vůz' : 'sanitku';
-    law.toast?.(overdue ? 'Dispečink ohlásil krádež' : 'Hlídka poznala odcizené vozidlo',
-      { kind:'warn', icon:'🚓', ms:3500, sub:'Policie hledá ' + vehicle + '.' });
+    this.announce(t, law, overdue ? 'Dispečink ohlásil krádež' : undefined);
   }
 }

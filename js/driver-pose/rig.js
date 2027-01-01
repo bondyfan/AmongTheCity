@@ -127,6 +127,8 @@ function solveArm(arm, fig, wheel, origin, scale, lift, rig) {
   // A low outward pole keeps the elbows off the console and inside the door.
   // Keep the high arm draped in front of the ribs during a lateral fall.
   pole.set(side*(.29-.18*release+1.36*drape), -1, .14+.66*release-1.42*drape);
+  // Keep the elbow inside the door when presenting a card at the window.
+  if (weight && action.tuck) pole.x-=side*action.tuck*weight;
   pole.addScaledVector(axis,-pole.dot(axis)).normalize();
   elbow.copy(shoulder).addScaledVector(axis,along).addScaledVector(pole,bend);
   if (arm.collar>=0) {

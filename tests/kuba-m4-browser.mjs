@@ -10,6 +10,7 @@ if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium }=await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const errors=[];
 const checkpoints=!!process.env.CHECKPOINTS;
+const rider=process.argv.includes('--rider');
 const wanted=process.argv.includes('--wanted');
 const fatal=process.argv.includes('--fatal');
 assert.ok([checkpoints,wanted,fatal].filter(Boolean).length<=1);
@@ -36,6 +37,16 @@ const api=()=>page.evaluate(()=>__atc.graphicsApi==='webgpu' &&
 async function shot(name) {
   assert.ok(await api(),'Active WebGPU required');
   if (process.env.CAPTURE_DIR) await page.screenshot({path:process.env.CAPTURE_DIR+'/'+name+'.jpg',quality:86});
+}
+async function lookAtKuba() {
+  await press('c');
+  await wait(()=>__atc.cam().fpView && __atc.cam().cabin);
+  await page.evaluate(()=>{ __atc.input.dragX+=1.46/(__atc.input.locked ? .0026 : .004); });
+  await wait(()=>Math.abs(__atc.cam().camYaw-testVan.heading+1.46)<.05);
+}
+async function chaseCamera() {
+  await press('c');
+  await wait(()=>!__atc.cam().cabin);
 }
 async function park(point,mark) {
   await page.evaluate(async ({x,z})=>{
@@ -112,6 +123,29 @@ try {
   await wait(()=>__atc.game.car?.story && __atc.game.car.kind==='van' && __atc.game.car.seats[1]?.inCar===__atc.game.car);
   await wait(()=>document.querySelector('.kb-subtitle')?.textContent.includes('červený'));
   await shot('m4-tow');
+  if (rider) {
+    await lookAtKuba();
+    await wait(()=>{
+      const {camera,game}=__atc, c=game.car, a=c.seats[1]._cit;
+      return camera.position.distanceTo(c.mesh.position)<3 &&
+        a.parts.head.rotation.y>.65 && a.state.mouthSet>.15;
+    });
+    await shot('m4-rider-talk');
+    await wait(()=>{
+      const a=testVan.seats[1]._cit;
+      return !document.querySelector('.kb-subtitle') && a.parts.head.rotation.y<.35 && !a.state.mouthSet;
+    });
+    await shot('m4-rider-road');
+    const cabin=await page.evaluate(()=>{
+      const {seats,mesh}=testVan, kuba=seats[1], a=kuba._cit;
+      return {avatar:a.avatar.id,seat:kuba.seat,driver:seats[0]===__atc.player,
+        parent:kuba.mesh.parent===mesh.userData.body,visible:a.parts.cluster.visible && kuba.mesh.visible,
+        mouth:a.state.mouthSet, yaw:a.parts.head.rotation.y};
+    });
+    console.log('M4 driver view',cabin);
+    assert.ok(cabin.parent && cabin.driver && cabin.seat===1 && cabin.visible);
+    await chaseCamera();
+  }
   if (checkpoints) {
     await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('Sleduj odtahovku'));
     const [x,z]=bayPoint(-7.8,28);
@@ -129,6 +163,14 @@ try {
   await wait(()=>__atc.game.car?.ignition==='off');
   await page.keyboard.up('f');
   if (checkpoints) {
+    if (rider) {
+      await lookAtKuba();
+      await wait(()=>testVan.seats[1]._cit.parts.torso.rotation.x<-.06 &&
+        document.querySelector('.kb-objective')?.textContent.includes('potichu') &&
+        !document.querySelector('.kb-subtitle'));
+      await shot('m4-rider-patrol');
+      await chaseCamera();
+    }
     await wait(()=>[...__atc.vehicles.cars].some(c=>c.story && c.police && c.z<488));
     await shot('m4-patrol');
     await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('Nastartuj'));

@@ -75,7 +75,7 @@ export function mount(ctx, mission, legs = { train, drive }) {
       mission.hint(hint);
     }
     if (!dt || ctx.player.inCar || ctx.game.car || ctx.player.bike || ctx.trains?.riding) return false;
-    if (kuba && !kuba.follow(dt,goal)) return false;
+    if (kuba && !kuba.toCars(dt)) return false;
     return cars && Math.hypot(ctx.player.pos.x-goal.x,ctx.player.pos.z-goal.z) <= 12;
   }
   function launch(key) {

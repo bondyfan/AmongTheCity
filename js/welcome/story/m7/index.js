@@ -12,6 +12,7 @@ import { garageVisit } from './garage.js';
 import { meetingSpot, jarda, tails, bays, deckHeight, ground, beside } from './route.js';
 import { actor, crossing, defence, photograph } from './scenes.js';
 import { pursuit } from './pursuit.js';
+import { rideAudio } from './ride-audio.js';
 
 export const start = { ...SERVICE };
 
@@ -133,6 +134,7 @@ export function mount(ctx,mission) {
   function startRide() {
     props = defence(ctx,road.own);
     chase = pursuit(ctx,bay,mechanicCar,suvs,deck,props,speech.play,hint,fail);
+    road.own(rideAudio(ctx,mechanicCar,suvs,() => directing));
     enter('ride','Sleduj černá SUV za sebou');
     speech.play('shortcut','switch');
   }

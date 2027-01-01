@@ -1,7 +1,7 @@
 import { updateBlink } from '../../../../semitrailer.js';
 import { stopped } from '../../../../ignition.js';
 import { distance, STATION, toStation } from '../../../kuba/route.js';
-import { speedKmh, warningSpeed } from '../../../kuba/speed.js';
+import { speedKmh, speedLine, warningSpeed } from '../../../kuba/speed.js';
 import { course } from './road.js';
 import { held, parking, rejoin, traffic } from './traffic.js';
 import { recovery } from './recovery.js';
@@ -79,7 +79,7 @@ export function convoy(ctx,mission,voice,lead,car,action) {
       v=lead.speed=lead.blink=0;
     }
     jam=!parked && !avoid.active && Math.abs(v)<.4 && flow.limit<.5 && !flow.red &&
-      flow.blocker!==car && !held(flow.blocker) ? jam+dt:0;
+      flow.blocker && flow.blocker!==car && !held(flow.blocker) ? jam+dt:0;
   }
   function signal(side,duration) {
     lamps.blink=side;
@@ -105,7 +105,10 @@ export function convoy(ctx,mission,voice,lead,car,action) {
     }
     if (!behind && gap<55) lost=false;
     if (!voice.busy && quiet<=0 && !behind && danger && !warned) {
-      voice.say('wait');
+      voice.say('wait', speedLine(limit, {
+        tail:close && gap<14 && away<2,
+        ahead:gap< -45 && away<6 && car.speed>lead.speed,
+      }));
       quiet=50;
       warned=true;
     }

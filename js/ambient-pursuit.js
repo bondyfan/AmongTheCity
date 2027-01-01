@@ -1,3 +1,4 @@
+import { RoadsideCheck, doorsClear } from './roadside-check.js';
 import { laneAt } from './ailane.js';
 import { crewPresent } from './police-presence.js';
 import { sameLevel } from './levelsep.js';
@@ -14,7 +15,7 @@ function candidates({traffic,player}) {
     const p = car.ai;
     if (!p?.route?.length || !crewPresent(car,p) || car.police || p.fixed || p.police ||
         p.edge.mw || p.edge.road.w<5.5 || p.pass || p.refuge || p.meet || p.reverse ||
-        car._rammedT>0 || car.flats || car.len>5.2 || car.speed<6 || p.nwait>0) continue;
+        car._rammedT>0 || car.flats || car.panes || car.len>5.2 || car.speed<6 || p.nwait>0) continue;
     const d = distance(car,eye);
     if (d>165 || !sameLevel(eye.y,car.y,d)) continue;
     // Prefer a quick car about to cross the player's path. A car already
@@ -41,7 +42,8 @@ function candidates({traffic,player}) {
 // the siren, driving, yielding, collision checks, crew and departure. This
 // assignment never becomes a player sighting, a warrant or a stop order.
 class Pursuit {
-  constructor({car,route,index},roll) {
+  constructor({car,route,index},roll,ctx) {
+    this.ctx=ctx;
     this.car = car;
     this.driver = car.ai;
     this.route = route;
@@ -51,7 +53,6 @@ class Pursuit {
     this.phase = 'chasing';
     this.tryShot = roll<.32;
     this.escapes = roll>=.8;
-    this.posts = [{},{}];
     this.shot = false;
     this.age = this.elapsed = this.retry = 0;
   }
@@ -83,24 +84,12 @@ class Pursuit {
 
   near(u) {
     return this.phase==='stopping' && Math.abs(this.car.speed)<.35 &&
-      distance(this,u)<13 && sameLevel(this.car.y,u.y);
+      distance(this,u)<13 && sameLevel(this.car.y,u.y) && (u.mode==='parked' || doorsClear(this.ctx,u));
   }
 
-  // The driver walks up to the window. The partner covers the other side
-  // from the rear quarter. The officers' own solver handles obstructions.
-  post(r) {
-    const h = this.car.heading;
-    const across = (this.car.wid/2+.63)*(r.slot ? 1 : -1);
-    const along = r.slot ? -this.car.len/2-.6 : .32;
-    const pt = this.posts[r.slot];
-    pt.x = this.x + Math.cos(h)*across - Math.sin(h)*along;
-    pt.z = this.z - Math.sin(h)*across - Math.cos(h)*along;
-    pt.speed = Math.min(2.85,3*distance(r,pt));
-    if (pt.speed<.3) pt.speed=0;
-    return pt;
-  }
-  heading(r) { return Math.atan2(r.x-this.x,r.z-this.z); }
-  pose() {} // The standing officer keeps the normal posture.
+  post(r,dt) { return this.check?.post(r,dt) ?? {x:r.x,z:r.z,speed:0}; }
+  heading(r) { return this.check?.heading(r) ?? r.heading; }
+  pose(r) { this.check?.pose(r); }
 }
 
 export class AmbientPursuit {
@@ -128,7 +117,7 @@ export class AmbientPursuit {
     const {police,traffic} = this.ctx;
     const roll = this.random();
     for (const choice of candidates(this.ctx).slice(0,8)) {
-      const event = new Pursuit(choice,roll);
+      const event = new Pursuit(choice,roll,this.ctx);
       const u = police.dispatchScene(event);
       if (!u) continue;
       event.unit = u;
@@ -163,6 +152,7 @@ export class AmbientPursuit {
     const {unit:u,car,driver:p} = e;
     if (!this.available() || u.cordon!==e || !u.car || u.dead || u.release ||
         car.ai!==p || !traffic.cars.has(car) || !crewPresent(car,p) ||
+        player.boarding?.veh===car || player.inCar===car || car.panes ||
         car._rammedT>0 || u.car._rammedT>0 || distance(player.pos,car)>210 || !e.follow())
       return this.clear();
     if (!(dt>0)) return true;
@@ -192,21 +182,10 @@ export class AmbientPursuit {
       if (u.mode==='parked' && e.near(u)) {
         e.phase = 'talking';
         e.elapsed = 0;
-        this.audio.say('voice_police_out',u,true);
+        p.roadside = e.check = new RoadsideCheck(e);
+        this.audio.prepareCheck(e.check.lines);
       }
-    } else {
-      // Allow time for the roadside check. Never lock a lane indefinitely
-      // when the player parks beside it. Traffic keeps the puncture, tyre
-      // drag and its 9 m/s speed limit after the patrol lets the driver go.
-      if (e.elapsed>(e.shot ? 18 : 8)) return this.clear();
-      if (e.elapsed>3.5 && !e.spoke) {
-        const officer = this.ctx.police.officers.out.find(r=>r.unit===u && r.state==='cordon');
-        if (officer && distance(officer,car)<5) {
-          e.spoke = true;
-          this.audio.say('voice_police_hands',officer,false);
-        }
-      }
-    }
+    } else if (!e.check.update(dt,this.audio)) return this.clear();
     return true;
   }
 
@@ -216,6 +195,8 @@ export class AmbientPursuit {
     this.event = null;
     this.audio.stop();
     const p = e.driver;
+    e.check?.dispose();
+    if (e.check && p.roadside===e.check) p.roadside = null;
     p.ambientStop = p.ambientChase = false;
     p.vK = e.cruise;
     if (p.route?.[p.ni]) p.vMax = this.ctx.traffic._desire(p,p.route[p.ni].e);

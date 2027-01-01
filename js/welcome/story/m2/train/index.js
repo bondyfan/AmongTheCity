@@ -47,7 +47,7 @@ export function mount(ctx,mission,kuba) {
   }
   function skip() {
     const t = trains.riding;
-    if (!canInteract(ctx) || disposed || ended || express.skipping || !t || t !== trip.train || t.halted) return;
+    if (!canInteract(ctx) || disposed || ended || !t || t !== trip.train || !express.canSkip()) return;
     if (!trip.talked) { trip.fast = true; return; }
     trip.fast = false;
     express.skip(express.fade).catch(() => {
@@ -143,10 +143,13 @@ export function mount(ctx,mission,kuba) {
       else trip.talked = true;
     }
     if (!there) {
-      if (trip.fast && trip.talked && !t.halted) skip();
+      if (trip.fast && trip.talked) skip();
       if (express.skipping) return show('Jedete do Přelouče');
+      // The doors can already be closed while the train is still stationary.
+      // Display the shortcut only when its input handler can accept it.
+      if (!express.canSkip()) return show('Příští stanice Přelouč');
       if (trip.fast) return show('Po rozhovoru zrychlíš cestu do Přelouče');
-      return show(MOBILE ? 'Vystup na první zastávce · Přelouč' : 'Příští stanice Přelouč · N zrychlí jízdu',null,null,!t.halted);
+      return show(MOBILE ? 'Vystup na první zastávce · Přelouč' : 'Příští stanice Přelouč · N zrychlí jízdu',null,null,true);
     }
     if (!off && trip.talked) { say('off'); off = true; }
     if (trains.seated) return show('Přelouč · '+action+' vstát');

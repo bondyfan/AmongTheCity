@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { bodyGap } from '../js/traffic-clearance.js';
 import { course } from '../js/welcome/story/m2/drive/road.js';
-import { offset, pickup, start } from '../js/welcome/story/m2/drive/site.js';
+import { merge, offset, pickup, start } from '../js/welcome/story/m2/drive/site.js';
 import { stubVehicles } from './flow-harness.mjs';
 import './car-canvas.mjs';
 
@@ -54,6 +54,24 @@ function setup(dt=.05,live={}) {
   }
   return {ctx,cars,car,lead,road,state,straight,voice,calls,signs,add,move,tick,join,dt};
 }
+
+test('giving way on the forecourt does not exhaust the 65 s jam timer',()=>{
+  const {add,cars,lead,state,tick,dt}=setup();
+  const line={...merge,h:start.h}, stream=new Set();
+  for (let frame=0;frame<88/dt;frame++) {
+    if (frame<70/dt && frame%60===0) stream.add(add(offset(line,-2.1,50),13));
+    for (const c of stream) {
+      c.heading=start.h+Math.PI;
+      Object.assign(c,offset(c,0,c.speed*dt));
+      if (c.x<start.x-20) { cars.delete(c); stream.delete(c); }
+    }
+    tick();
+    assert.ok(lead.speed>=0 && Math.abs(state.side)<.01);
+    if (frame<70/dt) assert.ok(state.s<20);
+    if (state.s>46) break;
+  }
+  assert.ok(state.s>46 && state.closest>1);
+});
 
 for (const limit of [30,50,70,90,130]) test('Mazda warning uses unrounded ground speed at '+limit+' km/h',()=>{
   const {ctx,car,lead,calls,state,move,tick,join,voice}=setup();
@@ -109,14 +127,21 @@ test('missing sign, flight and a passing patrol do not cue the clip, then a chan
   assert.deepEqual(calls,['wait']);
 });
 
-test('actual Nissan speed varies with the lead and brakes for a patrol near the Nissan',t=>{
-  const {ctx,car,lead,road,move,tick,state,straight,dt,join}=setup();
+async function localRoute(t,key='-2,0',pos={x:-8100,z:950}) {
+  const { localWorld }=await import('./bridge-world.mjs');
+  const { Traffic }=await import('../js/traffic.js');
+  const world=await localWorld(t,[key],pos);
+  return {world,traffic:new Traffic(world.city,stubVehicles(),world)};
+}
+
+test('actual Nissan speed varies with the lead and brakes for a patrol near the Nissan',async t=>{
+  const {ctx,car,lead,road,move,tick,state,straight,dt,join}=setup(.05,await localRoute(t));
   ctx.roadLaw.limit=50;
   join();
   let mazda=straight+165;
   const samples=[];
   const patrol=road.at(straight+940);
-  ctx.traffic.patrols.add({...patrol,y:0});
+  ctx.traffic.patrols.add({...patrol,y:ctx.world.surfaceY(patrol.x,patrol.z).y});
   while (state.s<straight+1000) {
     // Both cars brake for the same patrol, keeping the Mazda in sight.
     const playerSpeed=Math.min(47,Math.sqrt(25**2+9*Math.max(0,straight+875-mazda)));
@@ -135,8 +160,26 @@ test('actual Nissan speed varies with the lead and brakes for a patrol near the 
   assert.ok(samples[8]<=91 && samples[9]<=91);
 });
 
-test('a nearby moving Mazda sets the pace without being overtaken',t=>{
-  const {car,lead,move,tick,state,straight,dt,join}=setup();
+test('catch-up pace ranges from 1.5 to 2 times the sign on I/2',async t=>{
+  const route=await localRoute(t);
+  const speeds=[];
+  for (const metres of [45,120,200]) {
+    const {lead,car,move,tick,state,dt,join}=setup(.05,route);
+    join();
+    for (let i=0;i<14/dt;i++) {
+      const speed=lead.speed;
+      move(car,state.s+metres,speed);
+      tick();
+      assert.ok(Math.abs(lead.speed-speed)<=dt*4.81 && lead.speed<=50.01);
+    }
+    speeds.push(lead.speed*3.6);
+  }
+  t.diagnostic('I/2 at 45, 120 and 200 m in km/h: '+speeds.map(v=>v.toFixed(1)));
+  assert.ok(Math.abs(speeds[0]-135)<1 && Math.abs(speeds[1]-158)<1 && Math.abs(speeds[2]-180)<1);
+});
+
+test('a nearby moving Mazda sets the pace without being overtaken',async t=>{
+  const {car,lead,move,tick,state,straight,dt,join}=setup(.05,await localRoute(t));
   join();
   let mazda=straight+165;
   for (let i=0;i<42/dt;i++) {
@@ -150,14 +193,16 @@ test('a nearby moving Mazda sets the pace without being overtaken',t=>{
   assert.ok(state.min>-.01 && state.max<.01);
 });
 
-test('an unmarked bend and a junction brake the actual Nissan before the apex',t=>{
-  const {car,lead,road,move,tick,state,join}=setup();
+test('an unmarked bend and a junction brake the actual Nissan before the apex',async t=>{
+  const {car,lead,road,move,tick,state,join,dt}=setup(.05,await localRoute(t,'-1,0',{x:-305,z:553}));
   const turn=road.turns[2].s;
   join(turn-240);
   let before,entry,apex,steer=0,slow=Infinity;
   for (let n=0;n<1000 && state.s<turn+130;n++) {
     move(car,state.s+165,25);
+    const angle=lead.steer,speed=lead.speed;
     tick();
+    assert.ok(Math.abs(lead.steer-angle)<=2.01*dt && speed-lead.speed<=6.51*dt);
     if (state.s<turn-140) before=lead.speed;
     if (state.s<turn-30) entry=lead.speed;
     if (state.s<turn) apex=lead.speed;
@@ -172,7 +217,7 @@ test('an unmarked bend and a junction brake the actual Nissan before the apex',t
 test('the Nissan reads its own sign and sees a red light on the following edge',t=>{
   const edges=[];
   const traffic={edgesNear(x,z,visit){edges.forEach(visit);},lightOf:()=>2};
-  const {car,lead,road,state,move,join,tick,straight}=setup(.05,{traffic});
+  const {car,lead,road,state,move,join,tick,straight,dt}=setup(.05,{traffic});
   const line=d=>{
     const p=road.at(straight+d);
     return [p.x,p.z];
@@ -180,17 +225,22 @@ test('the Nissan reads its own sign and sees a red light on the following edge',
   edges.push({pts:[line(-20),line(400)],speed:50/3.6},
     {pts:[line(400),line(600)],speed:25,sig:{},sigStop:32});
   join();
-  let peak=0,braked=false;
+  let peak=0,braked=false,brake=0;
   for (let i=0;i<460;i++) {
     move(car,state.s+165,38);
     const v=lead.speed;
     tick();
     peak=Math.max(lead.speed,peak);
+    brake=Math.max(brake,(v-lead.speed)/dt);
     if (state.s<straight+399 && lead.speed<v-.01) braked=true;
   }
-  t.diagnostic('Local 50, top speed in km/h: '+(3.6*peak).toFixed(1));
+  t.diagnostic('Local 50, top speed in km/h: '+(3.6*peak).toFixed(1)+', peak braking in m/s²: '+brake.toFixed(2));
   assert.ok(peak>=25 && peak<=100/3.6+.01 && braked);
+  assert.ok(brake<=6.51,'hard stop at the signal');
   assert.ok(state.s>straight+429 && state.s<=straight+431.1 && lead.speed<.1);
+  traffic.lightOf=()=>0;
+  for (let n=0;n<2/dt;n++) tick();
+  assert.ok(state.s>straight+436 && lead.speed>5);
 });
 
 function passRun(dt,mode,live) {
@@ -217,8 +267,9 @@ function passRun(dt,mode,live) {
       opposing=add(road.at(oncoming));
     }
     if (opposing) move(opposing,oncoming-=24*dt,-24,-3.3);
-    const s=state.s, x=state.side;
+    const s=state.s, x=state.side, speed=lead.speed;
     tick();
+    assert.ok(speed-lead.speed<=6.51*dt && lead.speed-speed<=4.81*dt);
     assert.ok(state.s-s<=dt*50+.01 && Math.abs(state.side-x)<dt*4);
     if (Math.abs(state.s-slower)<1.1) {
       assert.ok(state.side< -2.5);
@@ -229,11 +280,7 @@ function passRun(dt,mode,live) {
 }
 
 test('real I/2 traffic graph, terrain and lane widths admit a moving pass',async t=>{
-  const { localWorld }=await import('./bridge-world.mjs');
-  const { Traffic }=await import('../js/traffic.js');
-  const world=await localWorld(t,['-2,0'],{x:-8100,z:950});
-  const traffic=new Traffic(world.city,stubVehicles(),world);
-  const {state,alongside,margin}=passRun(.05,'clear',{traffic,world});
+  const {state,alongside,margin}=passRun(.05,'clear',await localRoute(t));
   t.diagnostic(JSON.stringify({state,margin}));
   assert.ok(alongside && margin>25 && state.min< -3 && Math.abs(state.side)<.01);
 });

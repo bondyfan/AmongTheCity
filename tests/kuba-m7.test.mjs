@@ -79,6 +79,7 @@ function rig(t) {
   function clean() {
     instance.dispose();
     instance.dispose();
+    assert.equal(ctx.storyCars.rideAudio,undefined);
     assert.equal(owned.size,0);
     assert.ok(fleet.cars.size===1 && fleet.cars.has(userCar));
     assert.ok(parked.length===1 && parked[0]===userCar);
@@ -98,12 +99,14 @@ function rig(t) {
   }
   function board() {
     greet();
+    assert.equal(ctx.storyCars.rideAudio,undefined);
     move({x:car.x,z:car.z+1.9});
     assert.ok(player.boardVehicle(car,1));
     for(let i=0;i<280 && !heard.includes('shortcut');i++)step();
     assert.ok(heard.includes('shortcut'));
     assert.equal(player.seat,1);
     assert.equal(player.inCar,car);
+    assert.equal(ctx.storyCars.rideAudio.car,car);
     finish(); finish();
   }
   return {ctx,result,heard,car,suvs,player,userCar,move,board,greet,finish,step,use,clean,instance};
@@ -133,9 +136,14 @@ test('passenger times both strips, shows Jarda the photo, finds Vašek and recog
   r.ctx.wanted={stars:()=>1};
   r.board();
   assert.ok(r.suvs.every(c=>c.kind==='compactSUV' && c.color===0x101215));
-  let early=false;
+  let early=false, cuts=0, external=false;
   for(let i=0;i<3100 && !r.result.target && !r.result.failure;i++) {
     r.step();
+    const ride=r.ctx.storyCars.rideAudio;
+    if (ride && ride.external!==external) {
+      external=ride.external;
+      if (external) cuts++;
+    }
     if (!early && r.result.hint.includes('Počkej')) { early=true; assert.equal(r.use(),true); }
     if (r.result.hint.startsWith('Teď!')) assert.equal(r.use(),true);
     if(i%20===0) r.finish();
@@ -143,6 +151,8 @@ test('passenger times both strips, shows Jarda the photo, finds Vašek and recog
   assert.ok(early);
   assert.equal(r.result.failure,undefined);
   assert.deepEqual(r.result.target,jarda);
+  assert.equal(cuts,2,'rear chase and final tracking shot');
+  assert.equal(r.ctx.storyCars.rideAudio,undefined);
   assert.ok(r.suvs.every(c=>c.flatTyres===3 && !c.mesh.parent));
   assert.equal(r.use(),false);
   assert.ok(r.player.beginExit());

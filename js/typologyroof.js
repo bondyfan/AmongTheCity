@@ -94,6 +94,17 @@ function houseRoof(f, S, roof, id) {
   }
 }
 
+// The climb in Kolín uses the end wall in tile -9_0. Both the streamed
+// shell and the near building need the same clear deck, even on a retry.
+// Tile ids change on import. Match the surveyed edge in either direction.
+function kolinDeck(f) {
+  const o = f.o;
+  if (f.t !== 'residential' || !o?.length || Math.abs(o[0][0] + 38966) > 65 || Math.abs(o[0][1] - 850) > 65) return false;
+  const end = (p, x, z) => Math.abs(p[0] - x) < 0.1 && Math.abs(p[1] - z) < 0.1;
+  return o.some((p, i) => end(p, -38970.5, 847.6) &&
+    (end(o[(i + 1) % o.length], -38962.2, 852.4) || end(o[(i + o.length - 1) % o.length], -38962.2, 852.4)));
+}
+
 /**
  * roofOf(f, typ) -> { shape, style, hex, ov, src, rise?, attic?, low?, swap?, flip? }
  * shape: flat | gable | hip | halfhip | pyramid | mono | cap | cross
@@ -110,6 +121,8 @@ function houseRoof(f, S, roof, id) {
  */
 export function roofOf(f, typ) {
   if (f._roof) return f._roof;
+  if (CZ_ROOFS && kolinDeck(f))
+    return (f._roof = { shape: 'flat', style: 'bitumen', hex: 0x383c3e, ov: 0, src: 'proc', kolinDeck: true });
   const S = shapeOf(f), r = f.r;
   let shape = 'flat';
   // (a new-build or a pavilion is flat by default, but those two stamps come
@@ -247,6 +260,7 @@ export function roofOf(f, typ) {
  * an L-shaped block does not grow a lift house over its courtyard.
  */
 export function roofFurniture(f, typ, roof, storeys) {
+  if (roof.kolinDeck) return []; // prologue-roofset places the collidable props
   const S = shapeOf(f), id = roof.cottage || roof.praguePitch ? styleSeed(f) : f._id, out = [];
   if (S.area < 28 || S.short < 3.2) return out;
   if (roof.pragueDeck) return deckPlan(f, typ, roof, S, storeys);

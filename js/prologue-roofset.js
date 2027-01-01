@@ -79,6 +79,9 @@ export function dressRoof(k) {
     k.box(sx, 0.572, 12.9, 0.42, 0.045, 25.2, zinc);
     for (let z = 3.2; z < 25; z += 3.1) k.box(sx, 0.598, z, 0.43, 0.006, 0.03, 0x6d7572); // standing seams
   }
+  // The neighbouring section of this long block has a separate roof.
+  k.box(0, .28, 24.79, 9.18, .56, .34, 0x76746d);
+  k.box(0, .572, 24.79, 9.3, .045, .42, zinc);
   for (let x = -4.2; x < 4.4; x += 2.1) k.box(x, 0.598, 0.15, 0.03, 0.006, 0.43, 0x6d7572);
   for (let i = 0; i < 16; i++) {
     const side = rnd() < 0.5 ? -1 : 1,
@@ -164,14 +167,14 @@ export function dressRoof(k) {
   for (let y = 0.3; y < 2.7; y += 0.3) k.box(sx - 1.56, y, sz, 0.03, 0.03, 0.5, 0x8a918f);
   k.box(sx + 0.6, 2.62, sz + 0.4, 0.7, 0.14, 1.6, 0x6e7674);
   // ---- somebody comes up here: a chair, a crate, bottles, a tin of ash
-  k.box(-1.2, 0.46, 1.75, 0.44, 0.04, 0.42, 0x7d2f2a);
-  k.box(-1.2, 0.72, 1.97, 0.44, 0.46, 0.04, 0x7d2f2a, 0);
-  for (const cx of [-1.4, -1.0]) for (const cz of [1.57, 1.94]) k.box(cx, 0.24, cz, 0.03, 0.44, 0.03, 0x9da3a1);
-  k.box(-2.0, 0.18, 1.7, 0.42, 0.3, 0.32, 0x2d5f8a);
-  for (let i = 0; i < 3; i++) k.box(-2.12 + i * 0.12, 0.42, 1.7, 0.065, 0.2, 0.065, 0x3b5a2a);
-  k.box(-0.72, 0.13, 1.5, 0.07, 0.2, 0.07, 0x4a3520);
-  k.box(-0.66, 0.085, 1.72, 0.1, 0.11, 0.1, 0xb9bdb9);
-  for (let i = 0; i < 9; i++) k.box(-0.9 + rnd() * 0.6, 0.04, 1.3 + rnd() * 0.6, 0.035, 0.008, 0.01, 0xe6dfcf, rnd() * 3);
+  k.box(-1.2, 0.46, 2.13, 0.44, 0.04, 0.42, 0x7d2f2a);
+  k.box(-1.2, 0.72, 2.35, 0.44, 0.46, 0.04, 0x7d2f2a, 0);
+  for (const cx of [-1.4, -1.0]) for (const cz of [1.95, 2.32]) k.box(cx, 0.24, cz, 0.03, 0.44, 0.03, 0x9da3a1);
+  k.box(-2.0, 0.18, 2.08, 0.42, 0.3, 0.32, 0x2d5f8a);
+  for (let i = 0; i < 3; i++) k.box(-2.12 + i * 0.12, 0.42, 2.08, 0.065, 0.2, 0.065, 0x3b5a2a);
+  k.box(-0.72, 0.13, 1.88, 0.07, 0.2, 0.07, 0x4a3520);
+  k.box(-0.66, 0.085, 2.1, 0.1, 0.11, 0.1, 0xb9bdb9);
+  for (let i = 0; i < 9; i++) k.box(-0.9 + rnd() * 0.6, 0.04, 1.68 + rnd() * 0.6, 0.035, 0.008, 0.01, 0xe6dfcf, rnd() * 3);
 }
 
 // The cat ladder down the outside of the end wall (roof frame; `drop` is the
@@ -181,17 +184,18 @@ export function dressLadder(k, drop) {
   const x = -3.6,
     z = -0.36,
     steel = 0x8a918f;
-  for (const s of [-0.24, 0.24]) k.box(x + s, (1.25 - drop) / 2, z, 0.05, drop + 1.25, 0.05, steel);
-  for (let y = -drop + 0.3; y < 1.1; y += 0.3) k.box(x, y, z, 0.48, 0.03, 0.03, 0xa3a8a4);
-  for (let y = -drop + 1.2; y < 0.4; y += 2.4) for (const s of [-0.24, 0.24]) k.box(x + s, y, z + 0.17, 0.04, 0.04, 0.34, 0x626563);
+  for (const s of [-.32, .32]) k.box(x + s, (1.25 - drop) / 2, z, 0.05, drop + 1.25, 0.05, steel);
+  for (let y = .32; y > -drop+.12; y -= .3) k.box(x, y, z, 0.64, 0.03, 0.03, 0xa3a8a4);
+  for (let y = -drop + 1.2; y < 0.4; y += 2.4) for (const s of [-.32, .32]) k.box(x + s, y, z + 0.17, 0.04, 0.04, 0.34, 0x626563);
   // the stiles hook over the coping, with a little landing plate
-  for (const s of [-0.24, 0.24]) k.box(x + s, 1.22, 0.1, 0.05, 0.05, 0.96, steel);
-  k.box(x, 0.62, 0.15, 0.6, 0.03, 0.44, 0x6f7774);
+  for (const s of [-.32, .32]) k.box(x + s, 1.22, 0.1, 0.05, 0.05, 0.96, steel);
+  for (const s of [-.32,.32]) k.box(x+s,.91,.55,.05,.64,.05,steel);
+  k.box(x, 0.62, 0.02, 0.64, 0.03, 0.7, 0x6f7774);
   for (let y = -drop + 2.6; y < -0.2; y += 0.9) {
-    k.box(x, y, z - 0.7, 0.7, 0.03, 0.03, steel);
-    for (const s of [-0.35, 0.35]) k.box(x + s, y, z - 0.35, 0.03, 0.03, 0.7, steel);
+    k.box(x, y, z - .86, .86, 0.03, 0.03, steel);
+    for (const s of [-.43, .43]) k.box(x + s, y, z - .43, .03, .03, .86, steel);
   }
-  for (const [s, dz] of [[-0.35, -0.7], [0.35, -0.7], [0, -0.7]]) k.box(x + s, -drop / 2 + 1.2, z + dz, 0.025, drop - 2.9, 0.025, steel);
+  for (const s of [-.43, .43]) k.box(x + s, -drop / 2 + 1.2, z - .86, 0.025, drop - 2.9, 0.025, steel);
 }
 
 // The bins at the foot of the end wall, where the cat sleeps (roof frame, on

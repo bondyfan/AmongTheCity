@@ -1,3 +1,5 @@
+import { solveLeg } from './gait.js';
+
 // Stepping up onto the coping of the roof, as a movement.
 // Frank, 25 Nov 2026: "jak přejde na tu hráz té střechy, tak ať fakt opravdu
 // tam jako vyjde, udělá krok, jako pěkná animace, protože teďka tam jako tak
@@ -38,7 +40,7 @@ const K = {
   // the body: forward over the bent knee, up, and upright again
   lean: [[0, 0], [0.3, -0.2], [0.55, -0.34], [0.8, -0.12], [1, 0]],
   rise: [[0, 0], [0.34, 0.03], [0.74, 0.97], [1, 1]],
-  reach: [[0, 0], [0.3, 0.1], [0.74, 0.86], [1, 1]],
+  reach: [[0, 0], [0.3, 0.1], [0.68, 0.46], [1, 1]],
   dip: [[0, 0], [0.24, -0.035], [0.4, 0], [1, 0]],
   // the free arm goes forward as a counterweight
   arm: [[0, 0], [0.34, 0.5], [0.7, 0.3], [1, 0]],
@@ -65,4 +67,28 @@ export function stepUp(k) {
     hipL: track(K.hipL, t), kneeL: track(K.kneeL, t),
     lean: track(K.lean, t), arm: track(K.arm, t),
   };
+}
+
+// Track the soles in the roof frame. The right shoe clears the face of the
+// wall before moving in, then stays on the coping as the weight comes over.
+// The same contacts work backwards when he steps down, for any player size.
+export function plantStep(j, m, scale, stride, rise) {
+  const t = m.step;
+  const place = (leg, knee, foot, travel, height) => {
+    const a = -knee.position.y, b = -foot.position.y;
+    const reach = (travel - m.forward) * stride / scale;
+    const down = a + b + (rise * m.up + m.dip - height) / scale;
+    solveLeg(leg, knee, foot, reach, down, 0, a, b, 0);
+  };
+  if (m.walk !== null) {
+    // Two short strides, trailing foot planted until the other lands.
+    const r = smooth(m.walk*2), l = smooth(m.walk*2-1);
+    place(j.legR, j.kneeR, j.footR, .5*r, .075*Math.sin(Math.PI*r));
+    place(j.legL, j.kneeL, j.footL, .5*l, .075*Math.sin(Math.PI*l));
+    return;
+  }
+  const arc = (start, high, land) =>
+    (rise + .055) * smooth((t-start)/(high-start)) - .055 * smooth((t-high)/(land-high));
+  place(j.legR, j.kneeR, j.footR, .5 + .5*smooth((t-.155)/.185), arc(0,.21,.34));
+  place(j.legL, j.kneeL, j.footL, .5 + .5*smooth((t-.72)/.28), arc(.34,.765,1));
 }

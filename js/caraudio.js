@@ -64,7 +64,7 @@ function boot() {
     out.gain.value = OUT_GAIN;
     // On foot the worklet carries the traffic. Entering a vehicle clears
     // the building probe before the player's drivetrain can sound.
-    node.connect(out); out.connect(g.exterior);
+    node.connect(out); out.connect(g.motors);
     voices = new CarVoices((m) => node.port.postMessage(m));
     setCrashSynth((k) => { if (stage !== 2 || forceOld) return false; voices.hit(k); return true; });
     stage = 2;
@@ -119,6 +119,15 @@ export function carStop() {
   carAudioStop();                    // roll, wind, skid
   setCabin(0);
   cob = cobT = 0;
+}
+
+// A failure screen can freeze the next traffic frame indefinitely. Release
+// just the vehicles owned by the scene before returning to the street.
+export function stopSceneMotors(ids) {
+  engineVoicesStop(ids);
+  if (voices) voices.slots.forEach((id, i) => {
+    if (ids.has(id)) voices.releaseTraffic(i);
+  });
 }
 
 /**

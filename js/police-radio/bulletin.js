@@ -1,3 +1,5 @@
+import { theftDescription } from './phrases.js';
+
 // Pick a follow-up when the frequency actually opens. An idling ambulance
 // or a star threshold alone is never evidence that help is on its way.
 const conditions = ['dead','critical','hurt'];
@@ -22,10 +24,20 @@ export class Bulletin {
     }
   }
 
+  // With sight, combine the theft and the confirmed plate in one turn.
+  // Without sight, only the original service vehicle may be named.
+  theft(r, now, car) {
+    const notice = r?.stolen;
+    if (!notice || now - notice.at >= 25 || (car && !notice.target.has(car))) return;
+    r.stolen = null;
+    return theftDescription(notice.vehicle);
+  }
+
   incident(r, now, radio) {
     if (!r || now < this.next) return;
     if (r.gathering(now)) return;
-    const parts = [];
+    // Let new injuries through first. Keep a pending theft for the next turn.
+    const parts = r.total === this.total ? this.theft(r, now) ?? [] : [];
     const say = key => parts.push([key,parts.length ? 180 : 0]);
     const why = r.reason;
     // After four seconds of continuous reports, speak about the incident

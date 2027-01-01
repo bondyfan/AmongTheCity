@@ -20,7 +20,7 @@ export function companion(ctx,resume) {
   const actor = passenger.body;
   const {pos,mesh:body,_cit:person} = actor;
   const walk = walking(ctx,actor);
-  let cushion, seated = 0, age = 0, aisle, step, exit;
+  let cushion, seated = 0, age = 0, aisle, step, exit, platform;
   if (resume) walk.wait();
 
   // Capture an open door in world space. If the player steps out first,
@@ -44,14 +44,22 @@ export function companion(ctx,resume) {
     } else if (walk.move(dt,wait)) exit.stage = 3;
   }
   function follow(dt,goal) {
+    // Remember the player's turns even if Kuba is still on the steps.
+    platform?.track();
     if (exit) {
-      if (exit.stage<3 || distance(player.pos,exit.outside)<1.45) {
+      const byDoor = distance(player.pos,exit.outside)<1.45;
+      if (exit.stage<3 || (byDoor && (!platform || distance(pos,player.pos)>.84))) {
         alight(dt);
         return false;
       }
       exit = null;
     }
-    return walk.follow(dt,goal);
+    return platform ? platform.update(dt) : walk.follow(dt,goal);
+  }
+  function toCars(dt) {
+    // Keep his pace when the keys scene takes over on the forecourt.
+    platform ??= walk.platform();
+    return follow(dt);
   }
 
   // Walk in the coach's frame. Forward motion and the change of side
@@ -108,5 +116,5 @@ export function companion(ctx,resume) {
       person.parts.head.rotation.x = k*.04*Math.sin(age*2.7);
     }
   }
-  return {passenger,follow,ride,leave,move:walk.move,dispose:()=>passenger.dispose()};
+  return {passenger,follow,toCars,ride,leave,move:walk.move,dispose:()=>passenger.dispose()};
 }

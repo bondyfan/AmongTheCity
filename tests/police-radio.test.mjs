@@ -5,6 +5,7 @@ import { register } from 'node:module';
 import { MPEGDecoder } from 'mpg123-decoder';
 import * as wanted from '../js/wanted.js';
 import { CrimeLaw, CALL_T } from '../js/crimelaw.js';
+import { reports } from '../js/theft/security/reports.js';
 import { pickColor } from '../js/carlook.js';
 import { PoliceRadio } from '../js/police-radio/dispatch.js';
 import { RadioChannel } from '../js/police-radio/channel.js';
@@ -43,6 +44,29 @@ test('fleet colours, saturated paint, black zero and unknowns', () => {
   assert.deepEqual([0,0x15171b,0x3fa0d8,0xd9641e,0xd9a514,0x7fb23a,0x1fa39a,0x4b2d6b,0xffffff].map(paintName),
     ['black','black','blue','orange','yellow','green','teal','purple','white']);
   for (const h of [null,undefined,-1,0x1000000,'#000000']) assert.equal(paintName(h),null);
+});
+
+const estate = () => ({...vehicle(),kind:'octaviaCombi',color:0xb9bec4});
+const ambulance = () => ({...vehicle(2,'5E4 2250'),kind:'van',color:0xffffff,service:'ambulance'});
+
+test('service identity survives handover and never comes from paint, a beacon or rescue alone', () => {
+  const patrol = {...estate(),police:true};
+  for (const [car,expected] of [
+    [patrol,['patrolOctavia','plate']],
+    [{...patrol,kind:'octavia'},['patrolOctavia','plate']],
+    [{...patrol,kind:'compactSUV'},['patrolCar','plate']],
+    [{...estate(),siren:true,_cop:{}},['octaviaCombi','silver','plate']],
+    [{...ambulance(),rescue:false},['ambulance','plate']],
+    [{...ambulance(),rescue:true,service:'funeral'},['funeral','plate']],
+    [{...ambulance(),service:null},['van','white','plate']],
+    ...['tactical','army','tank'].map(armourKind=>[{...patrol,armourKind},[armourKind,'noPlate']]),
+  ]) {
+    for (const lead of ['alert1','alert2','update']) {
+      const parts = names(description(car,lead));
+      assert.deepEqual(parts.slice(0,expected.length+1),[lead,...expected]);
+      assert.ok(parts.every(k=>Object.hasOwn(clips,k)));
+    }
+  }
 });
 
 test('one compressed recording, audible speech in every non-overlapping fragment', async () => {
@@ -112,6 +136,148 @@ function fixture(car = vehicle()) {
     },
   };
 }
+
+for (const [factory,handover,clip,sub] of [
+  [()=>({...estate(),police:true}),{inTraffic:true},'stolenPatrol','Hledá se policejní Škoda Octavia.'],
+  [ambulance,{serviceTaken:true},'stolenAmbulance','Hledá se sanitka záchranné služby.'],
+]) {
+  test(clip + ' goes out once on dispatch timeout, without guessing sight or reading a plate', () => {
+    const car=factory(), f=fixture(car), notices=[];
+    const law=new CrimeLaw({wanted,toast:(_title,opts)=>notices.push(opts.sub)});
+    law.takeVehicle(car,handover);
+    law.update(119,car);
+    f.step(1,false);
+    assert.deepEqual(f.calls,[]);
+    law.update(32,car);
+    f.step(12);
+    assert.deepEqual(f.calls,[[clip],['ack1']]);
+    assert.deepEqual(notices,[sub]);
+    assert.equal(wanted.heat(),24);
+  });
+
+  test(clip + ' and the complete plate share the first identification when a patrol sees the theft', () => {
+    const car=factory(), f=fixture(car);
+    const law=new CrimeLaw({wanted,policeAt:()=>true});
+    law.takeVehicle(car,handover);
+    f.step(18,true);
+    assert.deepEqual(f.calls,[['run1'],[clip,...names(registration(car.mesh.userData.registration))],['ack1']]);
+    assert.equal(f.cuts,0);
+    assert.equal(wanted.radioReports.stolen,null);
+  });
+}
+
+test('a late paramedic call identifies the stolen ambulance, never the unseen replacement', () => {
+  const car=ambulance(), f=fixture(car), law=new CrimeLaw({wanted});
+  car.rescue=true;
+  assert.equal(law.carjack(car,{}),'call');
+  car.rescue=false;
+  law.takeVehicle(car,{serviceTaken:true});
+  f.ctx.car={...estate(),police:true};
+  law.update(CALL_T+.1,f.ctx.car);
+  f.step(12,false);
+  assert.deepEqual(f.calls,[['stolenAmbulance','robbery'],['ack1']]);
+  assert.equal(wanted.heat(),46);
+  f.step(6,true);
+  assert.deepEqual(f.calls.at(-1),['alert1','patrolOctavia',...names(registration('5E3 7082'))]);
+});
+
+test('a station witness and a later theft during the same search report each service vehicle once', () => {
+  const car={...estate(),police:true,stationPatrol:true}, f=fixture(car);
+  const law=new CrimeLaw({wanted,witnesses:()=>[{}]});
+  const security=reports({law:()=>law,driving:()=>car,notify(){}},{active:()=>false});
+  security.event(car,'unlock',0,0,3);
+  car.theftAccess='open';
+  law.takeVehicle(car,{});
+  security.event(car,'drive',0,0,3);
+  law.update(CALL_T+.1,car);
+  f.step(9,false);
+  assert.deepEqual(f.calls,[['stolenPatrol'],['ack1']]);
+  const other=f.ctx.car=ambulance();
+  law.takeVehicle(other,{serviceTaken:true});
+  law.update(151,other);
+  f.step(6);
+  assert.deepEqual(f.calls.at(-1),['stolenAmbulance']);
+  assert.equal(wanted.heat(),24);
+});
+
+test('a witnessed switch freezes the stolen service vehicle and its plate until dispatch can reply', () => {
+  const f=fixture(estate()), law=new CrimeLaw({wanted,policeAt:()=>true});
+  wanted.add('rychlost');
+  f.step(18,true);
+  f.finishTurn();
+  const car=f.ctx.car=ambulance();
+  law.takeVehicle(car,{serviceTaken:true});
+  f.police.recognition={id:wanted.searchId(),vehicleChange:car,unknown:false};
+  f.step(.8,true);
+  assert.equal(f.keys().at(-1),'switched');
+  car.mesh.userData.registration='5E8 7777';
+  f.finishTurn();
+  assert.deepEqual(f.calls.at(-1),['stolenAmbulance',...names(registration('5E4 2250'))]);
+  f.step(13);
+  assert.equal(f.calls.flat().filter(key=>key==='stolenAmbulance').length,1);
+  assert.equal(f.cuts,0);
+});
+
+test('a civilian twin with the same paint and plate cannot inherit a theft call', () => {
+  const car={...estate(),police:true}, f=fixture(car);
+  const law=new CrimeLaw({wanted,policeAt:()=>true});
+  law.takeVehicle(car,{inTraffic:true});
+  const replacement=estate();
+  replacement.mesh.id=2;
+  f.ctx.car=replacement;
+  f.step(20,true);
+  assert.deepEqual(f.calls[1].slice(0,4),['alert1','octaviaCombi','silver','plate']);
+  assert.deepEqual(f.calls[2],['stolenPatrol']);
+  assert.equal(f.calls.flat().filter(key=>key==='plate').length,1);
+});
+
+test('a listed patrol is announced again only after a new sighting reopens the search', () => {
+  const car={...estate(),police:true}, f=fixture(car), law=new CrimeLaw({wanted});
+  law.takeVehicle(car,{inTraffic:true});
+  law.update(121,car);
+  f.step(8,false);
+  wanted.clear();
+  f.step(6);
+  law.update(121,car);
+  assert.equal(wanted.radioReports.stolen,null);
+  assert.equal(wanted.stars(),0);
+  f.police.recognition={spotsTheft:()=>true,remember(){}};
+  law.update(.2,car,f.police);
+  f.step(18,true);
+  assert.equal(wanted.lastStarEvent().source,'police');
+  assert.deepEqual(f.calls.filter(parts=>parts[0]==='stolenPatrol'),
+    [['stolenPatrol'],['stolenPatrol',...names(registration('5E3 7082'))]]);
+});
+
+test('injuries delaying dispatch never turn one service theft into two reports', () => {
+  const car=ambulance(), f=fixture(car), law=new CrimeLaw({wanted,policeAt:()=>true});
+  f.police.orders.voiceLeft=3;
+  wanted.add('srazeni',undefined,{});
+  f.step(3,false);
+  law.takeVehicle(car,{serviceTaken:true});
+  f.police.orders.voiceLeft=0;
+  f.step(13);
+  assert.deepEqual(f.calls[0],['hurt1']);
+  assert.equal(f.calls.flat().filter(key=>key==='stolenAmbulance').length,1);
+  assert.ok(!f.keys().includes('theft'));
+});
+
+test('an aborted call, a failed takeover and a cleared case leave no service theft on the radio', () => {
+  const car=ambulance(), f=fixture(car), law=new CrimeLaw({wanted}), caller={};
+  car.rescue=true;
+  law.carjack(car,caller);
+  caller.dead=true;
+  law.takeVehicle(car,{serviceTaken:false});
+  law.update(160,car);
+  assert.equal(wanted.radioReports.stolen,null);
+  law.takeVehicle(car,{serviceTaken:true});
+  law.update(160,car);
+  assert.ok(wanted.radioReports.stolen);
+  wanted.clear();
+  wanted.add('kradez');
+  f.step(8,false);
+  assert.deepEqual(f.calls,[['theft'],['ack1']]);
+});
 
 test('a witness, even a second report, never claims sight or gives away a change of car', () => {
   const f = fixture();

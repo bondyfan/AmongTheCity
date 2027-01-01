@@ -17,7 +17,7 @@ export function scenery(parent) {
     pose.updateMatrix();
     batches.get(key).matrices.push(pose.matrix.clone());
   }
-  function sign(x, y, z, width, height, lines, yaw = 0, bg = '#173957', ink = '#f4f4e7') {
+  function sign(x, y, z, width, height, lines, yaw = 0, bg = '#173957', ink = '#f4f4e7', Material = THREE.MeshBasicMaterial) {
     const canvas = document.createElement('canvas');
     canvas.width = 768;
     canvas.height = Math.max(72, Math.round((768 * height) / width));
@@ -32,7 +32,7 @@ export function scenery(parent) {
     lines.forEach((line, i) => ctx.fillText(line, 384, (i + 0.5) * row, 730));
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new Material({ map }));
     m.position.set(x, y, z);
     m.rotation.y = yaw;
     parent.add(m);

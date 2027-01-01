@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { scenery } from './prologue-kit.js';
-import { makeCitizen } from './citizen.js';
+import { bedside } from './prologue-bed.js';
 import { storyTone } from './audio.js';
 
-// The four seconds the father cannot see: his daughter asleep in a hospital
+// The few seconds the father cannot see: his daughter asleep in a hospital
 // bed, a monitor counting her heart. The room is a closed box far below the
 // street, so nothing of the city shows and nothing of it shows in the city.
 // Bed along z with the pillow at +z; the camera stands by her left foot.
@@ -62,29 +62,24 @@ export function ward(scene, lights, x, y, z) {
     k.box(sx, top + 0.26, 0.35, 0.025, 0.025, 1.1, steel);
     for (const sz of [-0.2, 0.35, 0.9]) k.box(sx, top + 0.13, sz, 0.02, 0.26, 0.02, steel);
   }
-  k.box(0, top + 0.05, 0.78, 0.6, 0.11, 0.38, 0xdcdcd6, 0, false, 'round');
-  // blanket with a turned-down sheet, raised over her feet
-  k.box(0, top + 0.1, -0.02, 0.8, 0.2, 1.12, 0x8fb4c9, 0, false, 'round');
-  k.box(0, top + 0.13, -0.5, 0.42, 0.22, 0.34, 0x8fb4c9, 0, false, 'round');
-  k.box(0, top + 0.175, 0.46, 0.74, 0.07, 0.17, 0xf3f4ef, 0, false, 'round');
-  // a plush bear on the blanket, the one thing in the room that is hers
-  k.box(0.27, top + 0.26, 0.3, 0.12, 0.11, 0.16, 0x7a5235, 0, false, 'round');
-  k.box(0.27, top + 0.28, 0.43, 0.1, 0.1, 0.1, 0x84593a, 0, false, 'round');
-  for (const s of [-1, 1]) k.box(0.27 + s * 0.045, top + 0.33, 0.45, 0.04, 0.04, 0.03, 0x6d472d, 0, false, 'round');
+  k.box(-.045, .694, .766, .65, .188, .40, 0xe9e8e1, 0, false, 'round');
+  k.box(-.045, .644, .756, .68, .122, .426, 0xc3cfce, 0, false, 'round');
   // monitor on a pole at her right shoulder
-  k.box(0.86, 0.02, 1.2, 0.5, 0.04, 0.5, 0x4a5357, 0, false, 'round');
-  k.box(0.86, 0.72, 1.2, 0.04, 1.4, 0.04, steel);
-  k.box(0.86, 1.46, 1.2, 0.5, 0.38, 0.09, 0x2a3034);
-  k.box(0.86, 1.22, 1.17, 0.36, 0.06, 0.1, 0x3b4347);
-  for (let i = 0; i < 4; i++) k.box(0.74 + i * 0.08, 1.22, 1.115, 0.03, 0.02, 0.01, [0x6fd08a, 0xf0c15a, 0xe86a5c, 0x7fb6e8][i], 0, true);
+  k.box(0.812, 0.02, .75, 0.5, 0.04, 0.5, 0x4a5357, 0, false, 'round');
+  k.box(0.812, 0.64, .75, 0.04, 1.24, 0.04, steel);
+  k.box(0.812, 1.26, .75, 0.5, 0.38, 0.09, 0x2a3034);
+  k.box(0.812, 1.02, .72, 0.36, 0.06, 0.1, 0x3b4347);
+  for (let i = 0; i < 4; i++) k.box(0.692 + i * 0.08, 1.02, .665, 0.03, 0.02, 0.01, [0x6fd08a, 0xf0c15a, 0xe86a5c, 0x7fb6e8][i], 0, true);
   // drip stand, bag and line
   k.box(-0.82, 0.02, 1.25, 0.46, 0.04, 0.46, 0x4a5357, 0, false, 'round');
   k.box(-0.82, 0.98, 1.25, 0.03, 1.92, 0.03, steel);
   k.box(-0.82, 1.93, 1.25, 0.36, 0.02, 0.02, steel);
   k.box(-0.7, 1.72, 1.25, 0.14, 0.26, 0.05, 0xdfeef0, 0, false, 'glass');
   k.box(-0.7, 1.68, 1.25, 0.12, 0.16, 0.04, 0xc7e2e8, 0, false, 'round');
-  k.box(-0.7, 1.3, 1.25, 0.008, 0.58, 0.008, 0xe8f0f0);
-  k.box(-0.55, 0.9, 0.95, 0.008, 0.008, 0.72, 0xe8f0f0, 0, false, 'solid');
+  const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    [-.7,1.6,1.25], [-.72,1.31,1.21], [-.645,.92,.89], [-.46,.895,.48], [-.31,.74,.36],
+  ].map(p => new THREE.Vector3(...p))), 32, .0036, 6), new THREE.MeshLambertMaterial({color:0xc2d6d5}));
+  group.add(tube);
   // bedside table, lamp, a glass and her drawing things
   k.box(-0.95, 0.36, 0.6, 0.42, 0.72, 0.4, 0xd9d6cb);
   k.box(-0.95, 0.5, 0.39, 0.34, 0.2, 0.012, 0xbfbcb0);
@@ -144,8 +139,8 @@ export function ward(scene, lights, x, y, z) {
   d.fillText('TÁTA A JÁ', 122, 180);
   const drawing = new THREE.CanvasTexture(paper);
   drawing.colorSpace = THREE.SRGBColorSpace;
-  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.315), new THREE.MeshLambertMaterial({ map: drawing }));
-  sheet.position.set(0.95, 1.93, 2.14);
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(.276, .207), new THREE.MeshLambertMaterial({ map: drawing }));
+  sheet.position.set(.224, 1.017, 1.037);
   sheet.rotation.set(0, Math.PI, 0.05);
   group.add(sheet);
   // the monitor's screen
@@ -156,23 +151,23 @@ export function ward(scene, lights, x, y, z) {
     texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.3), new THREE.MeshBasicMaterial({ map: texture }));
-  screen.position.set(0.86, 1.47, 1.152);
+  screen.position.set(0.812, 1.27, .702);
   screen.rotation.y = Math.PI;
   group.add(screen);
-  // the girl: the game's own figure at child size, asleep on her back
-  const girl = makeCitizen({ uid: 'kolin-dcera', archetype: 'f30', jacket: 0xdfe6ea, pants: 0xdfe6ea, hair: 0x4a3324 });
-  girl.standPose();
-  girl.parts.head.scale.setScalar(1.22);
-  girl.parts.head.rotation.set(-0.06, 0.22, 0);
-  girl.parts.armL.rotation.z = -0.2;
-  girl.parts.armR.rotation.z = 0.2;
-  girl.group.scale.setScalar(0.64);
-  girl.group.rotation.x = Math.PI / 2;
-  girl.group.position.set(0, top + 0.1, -0.42);
-  group.add(girl.group);
+  const bed = bedside(group);
   // The bedside lamp and the monitor's glow borrow the story's two lamps.
   const lamp = lights.a,
     glow = lights.b;
+  // WebGPU reads the two local lamps through the current room bounds.
+  // Keep the street and every later interior independent of this insert.
+  const bounds = { u0:-2.45, u1:2.45, v0:-2.15, v1:2.15 };
+  const visit = {
+    lights:[lamp,glow],
+    rooms:{ fi:0, model:{ plan:{
+      fr:{cx:x,cz:z,ux:1,uz:0,vx:0,vz:1}, floors:[{y}], sH:2.9,
+    } } },
+  };
+  let previous;
   scene.add(group);
   let time = 0,
     beats = -1;
@@ -229,15 +224,28 @@ export function ward(scene, lights, x, y, z) {
       return group.visible;
     },
     show(on) {
+      if (group.visible === on) return;
       group.visible = on;
-      lamp.intensity = on ? 5.5 : 0;
-      glow.intensity = on ? 1.1 : 0;
       if (on) {
-        lamp.color.setHex(0xffc98f);
+        previous = scene.userData.interiorVisit;
+        scene.userData.interiorVisit = visit;
+        lamp.userData.room = glow.userData.room = bounds;
+      } else {
+        if (scene.userData.interiorVisit === visit) {
+          if (previous === undefined) delete scene.userData.interiorVisit;
+          else scene.userData.interiorVisit = previous;
+        }
+        delete lamp.userData.room;
+        delete glow.userData.room;
+      }
+      lamp.intensity = on ? 8.5 : 0;
+      glow.intensity = on ? 3.2 : 0;
+      if (on) {
+        lamp.color.setHex(0xffdeba);
         lamp.distance = 6.5;
         lamp.decay = 1.6;
-        lamp.position.set(x - 0.9, y + 1.12, z + 0.62);
-        glow.color.setHex(0x8fe0b4);
+        lamp.position.set(x - 0.72, y + 1.45, z + 0.46);
+        glow.color.setHex(0x99d8ed);
         glow.distance = 2.6;
         glow.decay = 2;
         glow.position.set(x + 0.72, y + 1.4, z + 0.95);
@@ -246,31 +254,35 @@ export function ward(scene, lights, x, y, z) {
       }
     },
     // Advance the monitor; sounds a beep on each heartbeat.
-    update(dt, sound = true) {
+    update(dt, sound = true, elapsed = time + dt) {
       if (!group.visible) return;
-      time += dt;
+      time = elapsed;
       const beat = Math.floor((time - 0.2 * BEAT) / BEAT);
       if (beat > beats) {
         beats = beat;
         if (sound) storyTone(985, 0.085, 0.075);
       }
-      girl.parts.chest.scale.z = 1 + 0.035 * Math.sin(time * 1.65);
+      bed.update(time);
       draw();
     },
     camera(camera) {
-      const t = Math.min(1, time / 4.4),
+      const t = Math.min(1, time / 6.4),
         ease = t * t * (3 - 2 * t);
       // from over the empty chair, down on her face, the monitor behind her
-      camera.position.set(x - 1.5 + 0.24 * ease, y + 1.78 - 0.1 * ease, z - 0.78 + 0.18 * ease);
-      look.set(x + 0.16, y + 0.72, z + 0.6);
+      camera.position.set(x - .72 + .24*ease, y + 1.84 - .26*ease, z - .39 + .485*ease);
+      const clearance = .032*THREE.MathUtils.smoothstep(camera.aspect, 1.8, 2.14);
+      look.set(x + .19 - .128*ease, y + .923 - .041*ease - clearance, z + .626 + .004*ease);
       camera.lookAt(look);
       camera.near = 0.05;
-      camera.fov = 46 - 4 * ease;
+      const lens = 48 - 13*ease;
+      const half = THREE.MathUtils.degToRad(lens*.5);
+      camera.fov = 2*THREE.MathUtils.radToDeg(Math.atan(Math.tan(half)*Math.max(1,1.43/camera.aspect)));
       camera.updateProjectionMatrix();
     },
     dispose() {
-      girl.dispose();
-      for (const m of [sheet, screen]) {
+      this.show(false);
+      bed.dispose();
+      for (const m of [sheet, screen, tube]) {
         m.removeFromParent();
         m.geometry.dispose();
         m.material.dispose();

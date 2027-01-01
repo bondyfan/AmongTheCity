@@ -2,6 +2,7 @@ import { setHeadlights } from '../../../car-lights.js';
 import { stopped } from '../../../ignition.js';
 import { bayPosition, STOP_HALF_LENGTH } from '../../../k-silu.js';
 import { dialogue } from './dialogue.js';
+import { seatedKuba } from './rider.js';
 import { distance, makeRoute, SHELTER, underRoof } from './route.js';
 import { HALL } from './site.js';
 
@@ -19,6 +20,8 @@ function trafficAhead(cars, p, y) {
 
 export function drive(ctx,mission,van,kuba,view,mobile) {
   const road=makeRoute(), { marks }=road, voice=dialogue(mission);
+  const pose=seatedKuba(ctx,van,kuba.body);
+  const hideAt=marks.cover-69;
   const cues=[
     [64,'roundabout'],[535,'scratch','joke'],[marks.left-90,'left'],
     [marks.left+180,'teri'],[marks.left+660,'question','service'],[marks.right-35,'right'],
@@ -28,6 +31,7 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
   let phase='pickup', elapsed=0, away=0, near=0, behind=0, waiting=0;
   let at=0, truck=road.pose(0), speed=0, nextPin=0, lastHint='', boardWait=0, boardRetry=0;
   let nextCue=0, warning=0, patrolTime=0, watching=false, whispered=false, finished=false, shot=null;
+  let patrol=null, askEngine=false;
   function hint(text) {
     if (text!==lastHint) mission.hint(lastHint=text);
   }
@@ -73,7 +77,7 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
     move(dt,first?marks.wait:road.length);
     const gap=distance(truck,van);
     if (gap<6.2) return fail('Narazil jsi do odtahovky.');
-    if (first && at>=marks.cover-69) {
+    if (first && at>=hideAt) {
       enter('hide');
       showBay();
       voice.say('hide');
@@ -109,6 +113,10 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
         nextCue++;
       }
     } else if (!voice.busy && warning<=0 && (tight || far)) {
+      // At full pace leave three seconds for a warning to finish before
+      // the next story line, especially the turn into cover.
+      const next=Math.min(cues[nextCue]?.[0]??Infinity,first?hideAt:Infinity);
+      if (next-at<=45) return;
       voice.say(tight?'close':'far');
       warning=14;
     }
@@ -117,6 +125,8 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
   function hide(dt) {
     move(dt,marks.wait);
     const inside=underRoof(van), parked=inside && stopped(van);
+    const dark=van.headlights===false;
+    const quiet=van.ignition==='off';
     if (phase==='hide') {
       if (distance(van,truck)<7 || distance(van,SHELTER)>210 || van.z>SHELTER.z+47)
         return fail('Hlídka vás zahlédla na silnici.');
@@ -129,20 +139,26 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
       }
       enter('patrol');
       mission.target(null);
-      voice.say('lights','engine');
+      if (!dark) {
+        voice.say('lights');
+        askEngine=!quiet;
+      } else if (!quiet) voice.say('engine');
     }
     view.guide?.(!parked);
-    const dark=van.headlights===false;
-    const quiet=van.ignition==='off';
     const safe=parked && dark && quiet;
     // The patrol turns in from Průmyslová. Test both switches on every
     // frame from the first line of sight to the rear bumper clearing us.
     patrolTime+=dt;
-    const car=view.pass(patrolTime*8,8);
-    if (car && car.z<van.z+29) watching=true;
+    patrol=view.pass(patrolTime*8,8);
+    if (patrol && patrol.z<van.z+29) watching=true;
     if (watching && !safe) return fail('Hlídka si vás všimla v průjezdu.');
     if (!inside && distance(van,SHELTER)>22) return fail('Vyjel jsi přímo před hlídku.');
-    if (car && car.z<van.z-24 && watching) {
+    // A quick driver may have already switched off during the first line.
+    if (askEngine && !voice.busy) {
+      askEngine=false;
+      if (!quiet) voice.say('engine');
+    }
+    if (patrol && patrol.z<van.z-24 && watching) {
       enter('restart');
       voice.say('clear');
       mission.target(truck,'Odtahovka');
@@ -153,11 +169,12 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
     else if (!quiet) hint('Vypni motor · drž '+key+' při stání');
     else {
       hint('Zůstaň potichu, než hlídka projede');
-      if (!voice.busy && !whispered && !watching) {
+      // Allow the short warning to finish before they are alongside.
+      if (!voice.busy && !whispered && !watching && patrol && distance(van,patrol)>46) {
         voice.say('still');
         whispered=true;
       }
-      if (car && car.z<van.z+42) shot='pass';
+      if (patrol && patrol.z<van.z+42) shot='pass';
     }
   }
 
@@ -194,6 +211,7 @@ export function drive(ctx,mission,van,kuba,view,mobile) {
     const aboard=kuba.body.inCar===van;
     if ((aboard && van.seats?.[1]!==kuba.body) || (!aboard && phase!=='pickup'))
       return fail('Kuba už není v dodávce.');
+    if (aboard) pose(dt,phase,truck,patrol,voice.line);
     if (phase==='pickup') {
       view.place(truck,0,0,dt,true);
       if (!driving && distance(ctx.game.car ?? ctx.player.pos,van)>120)

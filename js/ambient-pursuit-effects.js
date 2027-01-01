@@ -14,18 +14,43 @@ export class PursuitAudio {
   }
 
   prepare() {
-    if (this.enabled()) warmSounds(['voice_police_driver_stop','voice_police_out','voice_police_hands']);
+    if (this.enabled()) warmSounds(['voice_police_driver_stop'],true);
     warmSounds(['atc_p12','hit_flat','tyre_leak']);
+  }
+
+  prepareCheck(lines) {
+    if (this.enabled()) warmSounds(lines.map(l=>l.name),true);
+  }
+
+  loading(lines) {
+    if (!this.enabled() || audioGraph()?.ctx.state!=='running') return false;
+    const pending=lines.filter(l=>cachedSound(l.name)===undefined);
+    if (pending.length) this.prepareCheck(pending);
+    return pending.length>0;
+  }
+
+  elapsed() {
+    if (this.voice && this.line?.ctx.state==='running') return this.line.ctx.currentTime-this.line.start;
+  }
+
+  // Read a short span of the actual voice, before distance attenuation.
+  level() {
+    if (!this.voice || !this.line) return;
+    const {ctx,start}=this.line, clip=this.voice.buffer;
+    const a=clip.getChannelData(0), i=Math.floor((ctx.currentTime-start)*clip.sampleRate);
+    let sum=0;
+    for (let j=i;j<i+768 && j<a.length;j+=4) sum+=a[j]*a[j];
+    return Math.sqrt(sum/192)*1.8;
   }
 
   say(name,actor,speaker) {
     const graph = audioGraph();
     const clip = cachedSound(name);
-    if (!graph || !clip || !this.enabled() || globalThis.document?.hidden) return;
     this.stop();
+    if (!graph || graph.ctx.state!=='running' || !clip || !this.enabled() || globalThis.document?.hidden) return;
     const {ctx,exterior} = graph;
     const pan = ctx.createStereoPanner(), gain = ctx.createGain();
-    this.line = {actor,speaker,pan,gain,ctx,end:ctx.currentTime+clip.duration+.5};
+    this.line = {actor,speaker,pan,gain,ctx,start:ctx.currentTime,end:ctx.currentTime+clip.duration+.5};
     gain.gain.value = 0;
     gain.connect(pan).connect(exterior);
     this.update();
@@ -43,7 +68,7 @@ export class PursuitAudio {
     if (!this.line) return;
     const {actor:{x,z},speaker,pan,gain,ctx,end} = this.line;
     const now = ctx.currentTime;
-    if (now>=end || !this.enabled() || globalThis.document?.hidden) return this.stop();
+    if (now>=end || ctx.state!=='running' || !this.enabled() || globalThis.document?.hidden) return this.stop();
     pan.pan.setTargetAtTime(panAt(x,z),now,.035);
     gain.gain.setTargetAtTime(gainAt(speaker ? .89 : .64,x,z,speaker ? 115 : 52),now,.04);
   }

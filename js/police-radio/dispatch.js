@@ -1,5 +1,5 @@
 import { Bulletin } from './bulletin.js';
-import { description } from './phrases.js';
+import { description, vehiclePlate } from './phrases.js';
 
 const followUp = new Set(['alert','ack','track','check','report']);
 
@@ -77,7 +77,8 @@ export class PoliceRadio {
       if (switched) {
         // The officer and dispatch use separate turns. Freeze the confirmed
         // details so a busy channel cannot read a different car's plate.
-        this.change = {car, parts:description(car,'alert2',this.island)};
+        const plate = vehiclePlate(car);
+        this.change = {car, plate, parts:description(car,'alert2',this.island,plate)};
         this.queue.push('switched', 'newVehicle', 'ack');
       } else if (car && (changed || this.described !== target)) {
         if (!this.hadContact) this.queue.push('contact');
@@ -197,8 +198,10 @@ export class PoliceRadio {
     if (line === 'switched') {
       parts = [['switched', 0]];
     } else if (line === 'alert' || line === 'update' || line === 'newVehicle') {
-      parts = line === 'newVehicle' ? this.change.parts :
-        description(car, line === 'alert' ? this.variant(line) : line, this.island);
+      const theft = this.bulletin.theft(reports, now, car);
+      if (theft) parts = theft.concat(this.change?.plate ?? vehiclePlate(car));
+      else if (line === 'newVehicle') parts = this.change.parts;
+      else parts = description(car, line === 'alert' ? this.variant(line) : line, this.island);
       this.change = null;
       // The entire plate is now scheduled, even if sight is lost mid-number.
       this.described = this.known;

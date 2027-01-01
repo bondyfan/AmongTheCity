@@ -102,6 +102,7 @@ function play(mobile=false) {
   let length=0,now=0;
   const view={
     guide(active) { this.guiding=active; },
+    get travelled() { return length; },
     place(p,v,d) {
       length+=d;
       if (!history.length || d) history.push({...p,length});
@@ -186,6 +187,7 @@ for (const mobile of [false,true]) test('tail, hide, restart, observe the wareho
   tick();
   assert.equal(van.headlights,false);
   assert.match(mission.text,/Vypni motor/);
+  until(()=>mission.voices.includes('engine'),false);
   press(750);
   tick();
   assert.equal(van.ignition,'off');
@@ -204,6 +206,45 @@ for (const mobile of [false,true]) test('tail, hide, restart, observe the wareho
     assert.equal(mission.voices.filter(id=>id===line).length,1,line);
   assert.deepEqual(mission.voices.slice(-3),['breakers','go','return']);
   trip.dispose();
+});
+
+test('a late distance warning leaves room for the exchange about the scratch',()=>{
+  const {mission,van,view,tick,until,trip}=play();
+  until(()=>view.travelled>503);
+  const offset=mission.voices.length;
+  for(let i=0;i<100 && !mission.voices.includes('scratch');i++) {
+    Object.assign(van,{x:view.truck.x+105,z:view.truck.z});
+    tick();
+  }
+  until(()=>mission.voices.includes('joke'));
+  assert.deepEqual(mission.voices.slice(offset),['scratch','joke']);
+  until(()=>!mission.talking);
+  Object.assign(van,{x:view.truck.x+105,z:view.truck.z});
+  tick();
+  assert.equal(mission.voices.at(-1),'far');
+  trip.dispose();
+});
+
+test('Kuba only asks for switches still on at the bay and stays quiet as the patrol draws near',()=>{
+  for (const ready of ['lights','engine','both','quick','late']) {
+    const {mission,van,press,tick,until,trip}=play();
+    until(()=>mission.pin===SHELTER);
+    Object.assign(van,SHELTER);
+    if (ready==='lights') press(80);
+    if (ready==='engine' || ready==='both') press(750);
+    if (ready==='engine') press(80);
+    tick();
+    if (ready==='late') for(let i=0;i<83;i++) tick();
+    if (van.headlights) press(80);
+    if (van.ignition!=='off') press(750);
+    until(()=>mission.text.includes('Nastartuj'),false);
+    assert.deepEqual(mission.failures,[]);
+    const after=mission.voices.slice(mission.voices.indexOf('hide')+1);
+    const expected={lights:['engine','still'],engine:['lights','still'],both:['still'],
+      quick:['lights','still'],late:['lights','engine']};
+    assert.deepEqual(after,[...expected[ready],'clear'],ready);
+    trip.dispose();
+  }
 });
 
 test('one police star or losing the passenger ends the tail once',()=>{

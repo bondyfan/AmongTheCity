@@ -37,15 +37,16 @@ export function dialogue(mission) {
   }
   function tick() {
     if (current || !queue.length) return;
-    const take=current={id:queue.shift()};
-    take.clip=mission.say(take.id,driver.has(take.id)?'Ty':'Kuba',lines[take.id],()=>{
+    const id=queue.shift();
+    const take=current={id,driver:driver.has(id)};
+    take.clip=mission.say(id,take.driver?'Ty':'Kuba',lines[id],()=>{
       if(current===take) current=null;
-    });
+    },{meter:!take.driver});
   }
   function say(...ids) {
     stop();
     queue=ids;
     tick();
   }
-  return {say,stop,tick,get busy(){return !!current || queue.length>0;}};
+  return {say,stop,tick,get line(){return current;},get busy(){return !!current || queue.length>0;}};
 }

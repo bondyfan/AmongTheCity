@@ -1,6 +1,6 @@
 import { directions, distance, FARE, guidance, PALAC, PAVEMENT, roadCue, STATION, toStation } from './route.js';
 import { hullContains } from '../../carhull.js';
-import { speedKmh, warningSpeed } from './speed.js';
+import { peekSpeedLine, speedKmh, speedLine, warningSpeed } from './speed.js';
 import { missionCredit, missionPassed } from '../../mission-passed.js';
 import { handOff } from '../next/departure.js';
 import { canInteract } from '../activity.js';
@@ -70,7 +70,8 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
   const heard = new Set(Array.isArray(state.heard) ? state.heard : []);
   function say(id) {
     handsFree = false;
-    voice = speak?.(id,{done:()=>{ quietUntil = ctx.elapsed+.55; }});
+    const take = id==='speed' ? speedLine(ctx.roadLaw.limit) : id;
+    voice = speak?.(id,{take,done:()=>{ quietUntil = ctx.elapsed+.55; }});
   }
   function hintOnce(id,key = id) {
     if (!speak || heard.has(key) || ctx.elapsed<quietUntil || isSpeaking?.()) return false;
@@ -337,7 +338,8 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
       hold = 0;
       blocked = false;
       say(firstPickup ? 'pickup' : 'reboard');
-      warmSpeech?.('map','traffic','speed','hurt','turn','access','left','park','thanks');
+      const warning = heard.has('speed') ? [] : [peekSpeedLine(ctx.roadLaw?.limit)];
+      warmSpeech?.('map','traffic',...warning,'hurt','turn','access','left','park','thanks');
       ctx.save();
       return hud.update(STATION,guidance(null,toStation(pos)),null);
     }

@@ -4167,7 +4167,7 @@ function updateHud(dt) {
     } else {
       // on foot the hint doubles as a sign over the door: walk into a building
       // and it tells you what you just walked into
-      const inside = world?.interiors?.labelAt(player.pos.x, player.pos.z);
+      const inside = !journey?.onRoof && world?.interiors?.labelAt(player.pos.x, player.pos.z);
       const car = nearestEnterableCar();
       const clubHint = world?.clubs?.hint(player) ?? world?.brezuvky?.hint(player);
       const visit=world?.interiors?.visit;
@@ -5598,6 +5598,9 @@ function tick(src) {
   try {
     ignitionKey.check();
     const elapsed = clock.getDelta();
+    if (heistHost.rideAudio && (needsLandscape || graphicsLost || game.mode !== 'play' ||
+        pickupVisit || antiStrike?.match?.active || spaceflight?.active || visiting()))
+      heistHost.rideAudio.pause();
     // Keep the frame chain alive. Only a connected city needs to keep
     // exchanging state while the controls are unavailable.
     if (needsLandscape && !net) return;
@@ -6133,9 +6136,12 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   // at full volume regardless of distance.
   const passenger = mixPassenger(dt, net && !game.car && !vitals.down() && !arrest && !storyOver
     ? player.inCar : null, world.city);
+  const ride = heistHost.rideAudio?.frame(dt,climate.snow);
+  const audioCabin = fpView && !ride?.external;
   // Keep the same snow history on foot and when switching vehicles.
   const tyreSnow = skids?.update(dt, game.car ?? passenger, world, bikes.motorized && !bikes.passenger ? bikes.active : null);
-  const ears = game.car ?? passenger ?? riddenHeli() ?? game.jet ?? player.pos;
+  const audioSnow = ride?.snow ?? tyreSnow;
+  const ears = game.car ?? passenger ?? ride?.car ?? riddenHeli() ?? game.jet ?? player.pos;
   camera.getWorldDirection(_earDir);
   const onFoot = ears === player.pos && !player.transitRide && !trains?.riding && !journey?.aboard && !flightNow()?.aboard;
   world.clubs?.animate(dt,player,_earDir,onFoot && !player.inCar && !vitals.down() && !arrest &&
@@ -6160,7 +6166,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   if (game.mode === 'play' && traffic && !game.jet && !riddenHeli()) {
     _voiceCars.length = 0;
     for (const c of traffic.cars) {
-      if (c === game.car) continue;                 // that one is engineSet's
+      if (c === game.car || c === ride?.car) continue;
       const dx = c.x - ears.x, dz = c.z - ears.z;
       if (dx * dx + dz * dz < VOICE_SCAN2) {
         _voiceCars.push({ id: c._id ?? c.uid ?? c, kind: c.kind,
@@ -6168,6 +6174,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
       }
     }
     for (const c of parked) if (c.ignition === 'running') nearbyMotor(c, ears);
+    ride?.traffic(_voiceCars);
     const boarding = player.boarding?.veh;
     if (boarding && !boarding.proxy && !parked.includes(boarding)) nearbyMotor(boarding, ears);
     if (net) {
@@ -6179,8 +6186,8 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
       const dx = tr.x - ears.x, dz = tr.z - ears.z;
       if (dx * dx + dz * dz < VOICE_SCAN2) _voiceCars.push({ id: tr, kind: 'tram', x: tr.x, z: tr.z, speed: Math.abs(tr.v ?? 0) });
     }
-    carAudioFrame(dt, _voiceCars, ears.x, ears.z, _earDir.x, _earDir.z, fpView, world.city, tyreSnow);
-  } else carAudioFrame(dt, null, ears.x, ears.z, _earDir.x, _earDir.z, fpView, world.city, tyreSnow);
+    carAudioFrame(dt, _voiceCars, ears.x, ears.z, _earDir.x, _earDir.z, audioCabin, world.city, audioSnow);
+  } else carAudioFrame(dt, null, ears.x, ears.z, _earDir.x, _earDir.z, audioCabin, world.city, audioSnow);
   vehicles.update(dt);
   // The peers' cars move BEFORE anything that reads them this frame: the AI
   // traffic brakes for them (traffic.actors), the seat resolver hangs remote
@@ -6406,7 +6413,9 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
     || (!airFlier() && (world.stores?.covered(eye.x, eye.z) || world.airport?.covered(eye.x, eye.z))));
   const liquid = hasPuddles(climate);
   const rainCar = game.car ?? passenger;
-  rainAudio(climate.rain, liquid, rainCar, fpView, sheltered && !listeningRoom);
+  // The mission may have released its car during welcome.update above.
+  const rideCar = ride && ride === heistHost.rideAudio ? ride.car : null;
+  rainAudio(climate.rain, liquid, rainCar ?? rideCar, audioCabin, sheltered && !listeningRoom);
   if (liquid && !rainTyres) rainTyres = new RainTyres(scene);
   rainTyres?.update(dt, world, eye, rainCar, traffic?.cars, liquid ? climate : null, getSettings().preset === 'low');
   trackSteps(player, !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
@@ -7047,6 +7056,7 @@ async function start(choice, playLoadingMusic, connectSettings) {
 // on the bfcache path too, where beforeunload simply never runs. Guarded and
 // nulled: single player has no `net`, and a second pagehide must not resend.
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) heistHost.rideAudio?.pause();
   if (document.hidden) siren.cancel();
   if (document.hidden) { playerHit?.reset(); policeRadio.stop(); silencePoliceCue(); streetDispatch?.stop(); }
 });

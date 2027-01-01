@@ -31,10 +31,13 @@ function subtitle() {
 // A stale owner may release its own line, never a later one.
 export function dialogueChannel(play, duck, enabled) {
   let current;
-  function say(name, cues, { caption = subtitle(), done, level = 1.15, transient = false } = {}) {
+  function say(name, cues, { caption = subtitle(), done, level = 1.15, transient = false, meter = false } = {}) {
     current?.stop();
     const handle = current = { stop: () => finish(false) };
     let clip, timer, audible = false, begun = false;
+    // Zero during decode, pauses in speech or cancellation. Only a
+    // caption-only take needs the actor's simulated syllables (null).
+    if (meter) handle.intensity = () => current !== handle || !begun ? 0 : audible ? clip.intensity() : null;
     function finish(natural) {
       if (current !== handle) return;
       current = null;
@@ -77,7 +80,7 @@ export function dialogueChannel(play, duck, enabled) {
     }
     if (enabled()) {
       timer = setTimeout(begin, 2400);
-      clip = play(name, { level, transient, started: begin, end: () => finish(true), missing: () => begin() });
+      clip = play(name, { level, transient, meter, started: begin, end: () => finish(true), missing: () => begin() });
     } else begin();
     return handle;
   }
@@ -86,6 +89,6 @@ export function dialogueChannel(play, duck, enabled) {
 
 const channel = dialogueChannel(playRecording, storyDuck, voiced);
 export const speakClip = channel.say;
-export const speak = (id, opts) => speakClip(bank(id), lines[id], opts);
+export const speak = (id, {take = id, ...opts} = {}) => speakClip(bank(take), lines[take], opts);
 export const stopSpeech = channel.stop;
 export const isSpeaking = channel.active;

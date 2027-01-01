@@ -5,7 +5,8 @@ import { casualties, stockBodies } from '../characters/fallen-driver.js';
 import { collapsePose, silhouette, plainSilhouette } from './collapse.js';
 import { seatX, SIT_DROP } from '../seating.js';
 import { makeCabinShell, seatAnchor } from '../vehicles.js';
-import { glassFor, glazing } from './glazing.js';
+import { licence } from './licence.js';
+import { driverGlass, glassFor, glazing } from './glazing.js';
 import { DriverRig } from './rig.js';
 import { fleets, turnWheel } from './wheel.js';
 import { saloon } from '../transit/saloon.js';
@@ -132,7 +133,7 @@ export class StreetCrew {
         if (state.door || (f.plan && (f.detail?.time!==f.t || newPassenger)))
           prepareCasualty(f,frame,false);
       }
-      const boarding=!!car.patrolCrew || doorsMovingOrOpen(car);
+      const boarding=!!car.patrolCrew || !!car.ai?.roadside || doorsMovingOrOpen(car);
       const reach=boarding ? 18 : range;
       if (group.userData.lod?.far_ || d2 > (reach+3)**2) continue;
       if (!state?.body.geometry.userData.panes || !state.body.visible) continue;
@@ -177,7 +178,14 @@ export class StreetCrew {
         const action = player?.driverAction;
         const local=action?.car===car && driver===player._cit ? action : null;
         if(!attached) data.phone?.update(local?.phone);
-        rig?.update(data.steering,frame,local);
+        const check=entry.own && rig && car.ai?.roadside;
+        if (entry.check && !check) {
+          rig.cit.sitPose(1,1);
+          rig.cit.mouth?.(0);
+        }
+        entry.check=check;
+        rig?.update(data.steering,frame,check ? check.driverPose(rig) : local);
+        if (check || entry.licence) licence(entry,check);
       }
       entry.openings = boardingDoors(entry);
       root.matrix.copy(car.mesh.userData.body.matrixWorld);
@@ -192,10 +200,11 @@ export class StreetCrew {
     if (hull.userData.patrolPassenger && draws.instances[offset+29]===-1) draws.instances[offset+29]=-2;
     const entry = this.active.get(hull);
     if (!entry || g!==hull.geometry) return packCasualty(draws,hull,offset,reserve);
-    const {geo,count,spans} = glassFor(g,entry.cabin.userData.spec,entry.openings);
+    const glass = glassFor(g,entry.cabin.userData.spec,entry.openings);
+    const {count,spans} = glass;
     if (!count) return packCasualty(draws,hull,offset,reserve);
     entry.shown = true;
-    entry.glass.geometry = geo;
+    const geo=entry.glass.geometry = driverGlass(entry,g,glass);
     entry.glass.visible = geo.index.count>0 && !entry.car.mesh.userData.cabin;
     // Negative portrait sentinel selects the real cabin. The spans begin
     // immediately after the usual cabin and door records.
@@ -213,6 +222,13 @@ export class StreetCrew {
 
   drop(hull) {
     const entry = this.active.get(hull);
+    entry?.slide?.dispose();
+    // An injured driver can inherit the exact stock skeleton. Release
+    // the conversation pose without overwriting a collapse in progress.
+    if (entry?.check && entry.car.mesh.userData.carState.injured?.body===entry.rig.cit) {
+      entry.rig.cit.sitPose(1,1);
+      entry.rig.cit.mouth?.(0);
+    }
     if (entry?.car.patrolCrew) {
       for (const body of entry.car.patrolCrew.seats)
         if (body?.group.parent===entry.root) entry.root.remove(body.group);

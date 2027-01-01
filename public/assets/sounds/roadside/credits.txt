@@ -1,0 +1,4 @@
+Among The City, silniční kontroly, leden 2027
+České repliky hlídky a řidičů vznikly přes Seed Audio 1.5 (Segmind).
+Mužská a ženská varianta každé repliky jsou uložené zvlášť.
+request, show, return, flat, bye.

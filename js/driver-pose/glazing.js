@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Mesh, MeshStandardMaterial, DoubleSide } from 'three';
 export { glazing } from '../glass-fragments.js';
 
 // The merged hull has paint and a black surround immediately under each
@@ -58,7 +58,7 @@ export function glassFor(g,spec,openings=null) {
   const cache = openings ? openWindows : windows;
   const cached = cache.get(g);
   if (cached && cached.version === p.version && cached.finish === cpbr.version) return cached;
-  const spans=[], vertices=[], normals=[], indices=[];
+  const spans=[], vertices=[], normals=[], indices=[], sides=[];
   const paneIndex=new Int32Array(p.count).fill(-1);
   let count=0;
   // The door leaves carry their own glass while open. Cut the full
@@ -88,6 +88,7 @@ export function glassFor(g,spec,openings=null) {
       // The jagged edge lives on the damaged hull in both cabin modes.
       // Leave its aperture open and never composite a second intact film.
       if (broken) continue;
+      if (view==='side') sides.push({pane,side:Math.sign(p.getX(first)),base:vertices.length/3});
       for (let i=first; i<first+size; i++) {
         paneIndex[i]=vertices.length/3;
         vertices.push(p.getX(i),p.getY(i),p.getZ(i));
@@ -105,8 +106,76 @@ export function glassFor(g,spec,openings=null) {
   geo.setAttribute('position',new Float32BufferAttribute(vertices,3));
   geo.setAttribute('normal',new Float32BufferAttribute(normals,3));
   geo.setIndex(indices);
-  const record={ version:p.version, finish:cpbr.version, geo, count, spans:new Float32Array(spans) };
+  const record={ version:p.version, finish:cpbr.version, geo, count, sides, spans:new Float32Array(spans) };
   cached?.geo.dispose();
   cache.set(g,record);
   return record;
+}
+
+// The thin polished edge makes the moving cut legible even when the
+// street behind the glass and its reflection have nearly the same colour.
+let rim;
+function rollingPane(entry,glass,patch) {
+  rim ??= new MeshStandardMaterial({color:0x9bbdc1,roughness:.16,side:DoubleSide,transparent:true,opacity:.58});
+  const n=patch.pane.stride;
+  const g=new BufferGeometry(), ix=[];
+  g.setAttribute('position',new Float32BufferAttribute(new Float32Array(6*n),3));
+  for (let k=0;k<2*n-2;k+=2) ix.push(k,k+1,k+3,k,k+3,k+2);
+  g.setIndex(ix);
+  const lip=new Mesh(g,rim);
+  lip.frustumCulled=false;
+  entry.glass.add(lip);
+  lip.matrixWorld.copy(entry.glass.matrixWorld);
+  const geo=glass.geo.clone();
+  return {patch,geo,lip,dispose() {
+    lip.removeFromParent();
+    g.dispose();
+    geo.dispose();
+  }};
+}
+
+// The hull and the stock glass are shared by all cars of this model.
+// Roll only this car's pane down, clipping its grid at the moving top
+// edge. Rows above the cut coincide, including the very last one at rest.
+export function driverGlass(entry,g,glass) {
+  const {check}=entry;
+  const pane=check?.open && g.userData.panes[check.pane];
+  const patch=pane && glass.sides.find(p=>p.pane===pane && p.side===check.side);
+  if (entry.slide && (!patch || entry.slide.patch!==patch)) {
+    entry.slide.dispose();
+    entry.slide=null;
+  }
+  if (!patch) return glass.geo;
+  const slide=entry.slide ??= rollingPane(entry,glass,patch);
+  if (slide.open===check.open) return slide.geo;
+  slide.open=check.open;
+  const {stride,rows}=pane, edge=1-check.open;
+  const src=glass.geo.attributes.position, dst=slide.geo.attributes.position;
+  let j=0;
+  while (j+1<rows.length-1 && rows[j+1]<edge) j++;
+  const f=(edge-rows[j])/(rows[j+1]-rows[j]);
+  const start=patch.base+j*stride;
+  dst.array.set(src.array.subarray(3*patch.base,3*(start+stride)),3*patch.base);
+  for (let i=start+stride;i<patch.base+rows.length*stride;i++) {
+    const k=start+(i-start)%stride;
+    for (let a=0;a<3;a++) {
+      const v=src.array[k*3+a];
+      dst.array[i*3+a]=v+(src.array[(k+stride)*3+a]-v)*f;
+    }
+  }
+  dst.needsUpdate=true;
+  slide.lip.visible=check.open<1;
+  if (slide.lip.visible) {
+    const g=slide.lip.geometry, p=g.attributes.position;
+    for (let i=0;i<stride;i++) {
+      const k=start+stride+i;
+      const x=dst.getX(k)+patch.side*.002, y=dst.getY(k), z=dst.getZ(k);
+      p.setXYZ(i*2,x,y-.004,z);
+      p.setXYZ(i*2+1,x,y+.001,z);
+    }
+    p.needsUpdate=true;
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+  }
+  return slide.geo;
 }

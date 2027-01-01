@@ -5273,7 +5273,11 @@ export class Traffic {
     const dP = dist(b.x - this._px, b.z - this._pz);
     const reverseBefore=p.reverse;
     const runUp=p.footWait?.reverse;
-    if (p.meet && driveMeeting(this,p,dt,vN)) {
+    if (p.ambientStop && Math.abs(v0)<.05) {
+      // Hold the brake at the window. No idle throttle or reversing to
+      // give way while the officer stands next to the driver.
+      b.speed=b._lat=b.yaw=0;
+    } else if (p.meet && driveMeeting(this,p,dt,vN)) {
       blocked=p.blk=true;
     } else if (p.refuge?.out) {
       steerRefuge(p,vN,dt,aLat);

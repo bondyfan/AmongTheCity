@@ -20,6 +20,7 @@ export class RadioReports {
     this.reason = null;
     this.reasonAt = this.changed = this.first = -Infinity;
     this.medical = null;
+    this.stolen = null;
   }
 
   gathering(now) {
@@ -27,6 +28,13 @@ export class RadioReports {
   }
 
   get total() { return this.hurt + this.critical + this.dead; }
+
+  reportTheft(vehicle, target, now) {
+    // Replace the generic theft line even if injuries postpone this notice.
+    // A carjacking still needs the separate report about the driver.
+    if (this.reason === 'theft') this.reason = null;
+    this.stolen = { vehicle, target, at:now };
+  }
 
   updatePerson(who, state, now) {
     const prior = this.people.get(who);

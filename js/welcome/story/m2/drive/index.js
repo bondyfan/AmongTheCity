@@ -2,6 +2,7 @@ import { MOBILE } from '../../../../mobile.js';
 import { kindOf } from '../../../../vehicles.js';
 import { releaseCar } from '../../car-release.js';
 import { passenger } from '../../../kuba/passenger.js';
+import { lines as kubaLines } from '../../../kuba/dialogue.js';
 import { canInteract, phoneBusy } from '../../../activity.js';
 import { stopped } from '../../../../ignition.js';
 import { lines as vanLines } from '../../m4/dialogue.js';
@@ -21,12 +22,13 @@ function dialogue(ctx,mission) {
   let current;
   return {
     get busy(){return !!current;},
-    say(id) {
+    say(id, take = id) {
       const line=current={age:0};
       const done=()=>{ if (line===current) current=null; };
-      // Reuse the driver's recorded reply, with the original caption.
-      line.clip=id==='go' ? ctx.speakClip('dubina/m4/go',[[0,'Ty',vanLines.go]],{transient:true,done}) :
-        mission.say(id,done);
+      // The alternate speed takes share M1's recordings and captions.
+      if (take!==id) line.clip=ctx.speakClip('dubina/mise/'+take,kubaLines[take],{transient:true,done});
+      else if (id==='go') line.clip=ctx.speakClip('dubina/m4/go',[[0,'Ty',vanLines.go]],{transient:true,done});
+      else line.clip=mission.say(id,done);
     },
     tick(dt) {
       // Other activities can interrupt the shared channel without a done

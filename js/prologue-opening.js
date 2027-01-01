@@ -7,7 +7,7 @@ import { streetScene } from './prologue-street.js';
 import { ward } from './prologue-ward.js';
 import { rooftop } from './prologue-roof.js';
 
-// The film before the game: the call on the street, four seconds at his
+// The film before the game: the call on the street, a few seconds at his
 // daughter's bed, a black card, the roof, Vašek. One beat at a time:
 //   title → ring1 → call1 → out1 → card → est → sms → step → drop → ring2 → call2 → done
 // The title card is also the last of the loading: it stays black until the
@@ -15,8 +15,10 @@ import { rooftop } from './prologue-roof.js';
 // E answers a ringing phone. Speech and shots are never skipped the first
 // time; after a failed mission (js/story-retry.js) T ends the film at once.
 const SILENT = { est: 5.2, sms: 6.2, step: 2.6, drop: 3.6, out1: 3.1, card: 3.3 };
-const CUT_AT = 3.2, // seconds into the nurse's long sentence
-  CUT_FOR = 4.2;
+// The cut starts on "teď spí" and comes back before the deadline.
+const CUT_AT = 1.24, CUT_FOR = 6.4;
+const pauses = [0, 2.45, 5.55, 9.45, 11.2];
+const nurseLines = hospitalCall[2][2].split(/(?<=\.) /);
 
 export function opening({ scene, world, player, hud, birds, lights, done, crowd = () => 0 }) {
   const act = actor(player, lights);
@@ -27,6 +29,8 @@ export function opening({ scene, world, player, hud, birds, lights, done, crowd 
     age = 0, // seconds in this beat
     line = -1,
     lineAge = 0,
+    sentence = 0,
+    audioTime = null,
     wait = Infinity, // pause after the voice ends
     safety = 0, // a line never holds the film for ever
     token = 0,
@@ -41,9 +45,12 @@ export function opening({ scene, world, player, hud, birds, lights, done, crowd 
   function say(index) {
     line = index;
     lineAge = 0;
+    sentence = 0;
     voice?.stop();
     const [id, who, words, role] = script()[index];
-    hud.say(who, words);
+    // Keep the cut on the street until the recording starts or fails to load.
+    audioTime = id === 'nurse-02' ? () => 0 : null;
+    hud.say(who, id === 'nurse-02' ? nurseLines[0] : words);
     hud.phone(beat === 'call1' ? 'Nemocnice' : 'Vašek', 'Probíhá hovor');
     hud.action();
     const mine = ++token;
@@ -53,12 +60,20 @@ export function opening({ scene, world, player, hud, birds, lights, done, crowd 
       phone: role !== 'father',
       meter: role === 'father',
       level: role === 'father' ? 1.8 : 2.4,
+      started: (ctx) => {
+        if (live && token === mine && id === 'nurse-02') {
+          const start = ctx.currentTime;
+          audioTime = () => ctx.currentTime - start;
+        }
+      },
       end: () => {
         if (live && token === mine) wait = 0.55;
       },
       // no recording: hold the caption for as long as it takes to read
       missing: () => {
-        if (live && token === mine) wait = 1.3 + words.length * 0.062;
+        if (!live || token !== mine) return;
+        audioTime = null;
+        wait = id === 'nurse-02' ? pauses.at(-1) + 2.6 : 1.3 + words.length * 0.062;
       },
     });
   }
@@ -160,11 +175,20 @@ export function opening({ scene, world, player, hud, birds, lights, done, crowd 
       }
       storyClock.flow(dt, 20 + 5 / 60);
       if (beat === 'call1' || beat === 'call2') {
-        lineAge += dt;
+        lineAge = audioTime ? audioTime() : lineAge + dt;
         if ((wait -= dt) <= 0 || (safety -= dt) <= 0) nextLine();
         const cut = inCut();
-        if (cut !== room.on) room.show(cut);
-        room.update(dt);
+        if (cut !== room.on) {
+          room.show(cut);
+          if (cut) hud.phone();
+          else if (beat === 'call1') hud.phone('Nemocnice', 'Probíhá hovor');
+        }
+        if (beat === 'call1' && line === 2) {
+          const cue = pauses.findLastIndex(t => lineAge >= t);
+          if (cue !== sentence) hud.say(hospitalCall[2][1], nurseLines[cue]);
+          sentence = cue;
+          if (cut) room.update(dt, true, lineAge - CUT_AT);
+        }
       } else if (SILENT[beat]) {
         // the screen goes black a little before a silent beat hands over
         if (beat === 'out1' && age > SILENT[beat] - 1.1) hud.veil(true);
@@ -189,7 +213,7 @@ export function opening({ scene, world, player, hud, birds, lights, done, crowd 
           speech,
           // back from the edge until the bank's message, and again once
           // Vašek has named the money
-          down: beat === 'est' || beat === 'sms' || (calling && line >= 7),
+          down: beat === 'card' || beat === 'est' || beat === 'sms' || (calling && line >= 7),
           face: calling && line >= 8,
         });
       }
@@ -220,12 +244,16 @@ export function opening({ scene, world, player, hud, birds, lights, done, crowd 
     },
     // Test harness: cut straight to a beat (and a line of its call).
     seek(name, index = 0) {
+      if (room.on) room.show(false);
+      roofSet.release();
       if (name === 'est' || name === 'sms' || name === 'step' || name === 'drop' || name === 'ring2' || name === 'call2') {
         roofSet.begin();
+        if (name === 'drop' || name === 'ring2' || name === 'call2') roofSet.pose(3);
         hud.veil(false);
       }
       enter(name);
       if (index) say(index);
+      audioTime = null; // allow synchronous test seeks before audio loads
     },
     street: streetSet,
     dispose() {

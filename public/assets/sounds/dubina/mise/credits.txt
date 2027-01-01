@@ -1,3 +1,7 @@
 S Kubou na Dubinu, mise 1 až 3
 České dialogy a odpočet vytvořené pro Among The City přes Seed Audio 1.5 (Segmind).
 Střih, telefonní filtr a časování replik pro herní situace. Prosinec 2026.
+
+Leden 2027. Osm dalších Kubových upozornění na rychlost pro mise 1 a 2.
+Seed Audio 1.5 přes Segmind, se stejným hlasem jako v pickup.mp3.
+speedAhead, speedFifty, speedMazda, speedMeet, speedNinety, speedRace, speedTail, speedTime.

@@ -188,10 +188,13 @@ test('skip queued during conversation uses the real express and opens the foreco
   const p=play({held:1});
   p.hall();
   const t=p.enter();
+  assert.equal(t.speed,0);
+  assert.doesNotMatch(p.hint,/N zrychlí/);
   p.add(['-2_-1','-2_0']);
   p.add(['-3_-1','-3_0']);
   p.ex.fade=async()=>{};
   p.wait(()=>t.speed>0,1);
+  assert.match(p.hint,/N zrychlí/);
   assert.equal(await p.ex.skip(null),false);
   assert.equal(p.ex.skipping,false);
   p.talk();

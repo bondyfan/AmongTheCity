@@ -1,13 +1,18 @@
 // One isolated offline guest. Feed the walker a stick direction only. The
 // station, collisions, time, doors, seat, tickets and skip are the real ones.
 import assert from 'node:assert/strict';
+import { register } from 'node:module';
 import { createServer } from 'vite';
 import { STATION_DROPOFF } from '../js/welcome/station-meet.js';
 import { fare } from '../js/tickets.js';
-import { start } from '../js/welcome/story/m2/drive/site.js';
+import { start, offset } from '../js/welcome/story/m2/drive/site.js';
 
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const release = process.env.ATC_PUBLIC_CHECK;
+register(new URL('./three-alias.mjs',import.meta.url));
+const {doors,nearest,onPlatform} = await import('../js/welcome/story/m2/train/station.js');
+const {toWorld} = await import('../js/traindeck.js');
 let server,browser,page;
 const errors = [];
 const resume = process.argv.includes('--resume');
@@ -16,6 +21,32 @@ const button = name => page.getByRole('button',{name,exact:true});
 const wait = (fn,timeout=30000) => page.waitForFunction(fn,null,{timeout});
 const api = () => page.evaluate(() => window.__atc?.graphicsApi === 'webgpu' &&
   document.getElementById('atc-webgpu')?.getContext('webgpu')?.getConfiguration()?.device instanceof GPUDevice);
+// The same test can drive an unmodified release. Only the test walker
+// needs these coordinates, computed from the actual train at rest.
+async function doorPath(exit) {
+  const {frames,pos}=await page.evaluate(()=>({
+    frames:__atc.trains.riding.frames.map(({x,z,c,s,side,spec,enabled})=>
+      ({x,z,c,s,side,spec:{doors:spec.doors},enabled})),
+    pos:__atc.player.pos,
+  }));
+  const door=nearest(doors({frames}),pos);
+  assert.ok(door,'An open door on the platform side is required');
+  await page.evaluate(points=>{window.guided=false; window.path=points;},
+    exit ? [door.inside,door.outside] : [door.inside]);
+}
+async function waitForPlatform(number) {
+  const until=Date.now()+85000;
+  while (Date.now()<until) {
+    const {pos,y,bottom,time}=await page.evaluate(()=>{
+      const {world, player:{pos,y}}=__atc;
+      return {pos,y,bottom:world.stationPassages?.nearby(pos.x,pos.z)?.bottom,time:elapsed};
+    });
+    const actual=onPlatform({player:{pos,y},world:{stationPassages:{nearby:()=>({bottom})}}});
+    if (actual?.n===number) return;
+    await page.waitForFunction(t=>elapsed>=t+.2,time);
+  }
+  assert.fail('Did not reach platform '+number);
+}
 async function waiting(label) {
   assert.ok(await api(),'Active WebGPU required');
   await wait(()=>!path.length && !__atc.player.speed);
@@ -48,9 +79,12 @@ async function report(label) {
   })));
 }
 try {
-  server = await createServer({server:{host:'127.0.0.1',port:0,watch:null,hmr:false},logLevel:'error'});
-  await server.listen();
-  const url = server.resolvedUrls.local[0];
+  let url='https://amongthecity.com/';
+  if (!release) {
+    server = await createServer({server:{host:'127.0.0.1',port:0,watch:null,hmr:false},logLevel:'error'});
+    await server.listen();
+    url = server.resolvedUrls.local[0];
+  }
   browser = await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
   page = await browser.newPage({serviceWorkers:'block',viewport:{width:1152,height:648}});
   page.on('pageerror',err=>errors.push(err.message));
@@ -59,7 +93,8 @@ try {
   await page.route('**/*',route=>{
     const req=route.request(), u=req.url();
     if (u.startsWith(url+'account/')) return route.fulfill({json:{}});
-    if (!u.startsWith(url) || u.includes('/local-assets/') || !['HEAD','GET'].includes(req.method())) return route.abort();
+    if (!u.startsWith(url) || /\/(local-assets|assets\/(music|radio|club-music))\//.test(u) ||
+        !['HEAD','GET'].includes(req.method())) return route.abort();
     return route.continue();
   });
   await page.addInitScript(({p,transfer})=>{
@@ -70,13 +105,14 @@ try {
       welcome:{v:1,phase:'station',elapsed:220,kuba:{paid:true,outcome:'delivered'},next:{transfer}}}));
   },resume ? {p:{x:-12994.85,z:-861.06},transfer:'drive'} : {p:STATION_DROPOFF,transfer:'train'});
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  if (release) assert.equal(await page.locator('meta[name=atc-release]').getAttribute('content'),release);
   await page.locator('.atc-welcome:enabled').click({timeout:80000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:190000});
   await button('Pokračovat, kde jsem skončil').click();
   await wait(()=>window.__atc?.game.mode==='play' && !document.getElementById('enter-overlay') &&
     __atc.career.welcomeReady(),180000);
   assert.ok(await api(),'Active WebGPU required');
-  console.log('WebGPU active');
+  console.log('WebGPU active',url,release ?? 'local');
   if (!resume) {
     await wait(()=>__atc.scene.getObjectByName('Kuba'));
     await page.evaluate(()=>{window.kuba=__atc.scene.getObjectByName('Kuba');});
@@ -100,9 +136,7 @@ try {
     await button('Začít').click();
     await wait(()=>__atc.scene.getObjectByName('Kuba') && document.querySelector('.kb-objective'));
   }
-  await page.evaluate(async () => {
-    window.plan = await import('/js/welcome/story/m2/train/station.js');
-    window.deck = await import('/js/traindeck.js');
+  await page.evaluate(() => {
     window.changes = [];
     __atc.wallet.onChange((_,delta,label)=>changes.push([delta,label]));
     window.path = [];
@@ -124,6 +158,15 @@ try {
     const update = player.update;
     player.update = function(dt,options) {
       elapsed+=dt;
+      if (window.walkSamples && elapsed-walkSamples.at(-1)?.time>=.15) {
+        const {x,z}=kuba.position;
+        const last=walkSamples.at(-1);
+        const duration=elapsed-last.time;
+        walkSamples.push({time:elapsed,x,z,px:this.pos.x,pz:this.pos.z,
+          kubaSpeed:Math.hypot(x-last.x,z-last.z)/duration,
+          playerSpeed:Math.hypot(this.pos.x-last.px,this.pos.z-last.pz)/duration,
+          gap:Math.hypot(this.pos.x-x,this.pos.z-z)});
+      }
       const at = path[0] ?? marker();
       if (!at) return update.call(this,dt,options);
       const dx = at.x-this.pos.x, dz = at.z-this.pos.z;
@@ -151,25 +194,23 @@ try {
     await press('Escape');
     await wait(()=>__atc.tickets.count('r')===1 && !__atc.phone.isOpen);
     await report('Hall');
-    await wait(()=>plan.onPlatform(__atc)?.n===4,85000);
+    await waitForPlatform(4);
     await report('Platform');
     await wait(()=>[...__atc.trains.trains].some(t=>t.express && t.halted && t.closed < .1),160000);
     await wait(()=>__atc.trains.riding);
-    await page.evaluate(()=>{
-      guided=false;
-      const door=plan.nearest(plan.doors(__atc.trains.riding),__atc.player.pos);
-      window.path=[door.inside];
-    });
+    await doorPath(false);
     await wait(()=>!path.length);
     await report('Aboard');
-    await page.evaluate(()=>{
+    const seat=await page.evaluate(()=>{
       const {riding:t,_at:a}=__atc.trains;
-      const f=t.frames[a.i];
-      window.path=[deck.toWorld(f,Math.sign(a.u)*7.5,0)];
+      const {x,z,c,s}=t.frames[a.i];
+      return {x,z,c,s,u:a.u};
     });
+    await page.evaluate(point=>{window.path=[point];},toWorld(seat,Math.sign(seat.u)*7.5,0));
     await wait(()=>!path.length && __atc.trains.seatAction==='sit');
     await press('e');
-    await wait(()=>__atc.trains.seated && !__atc.trains.riding.halted);
+    await wait(()=>__atc.trains.seated && __atc.trains.riding.speed>0 &&
+      document.querySelector('.kb-objective')?.textContent.includes('N zrychlí'));
     await report('Seated');
     await press('n');
     await wait(()=>__atc.trains.riding?.stopName==='Přelouč' && __atc.trains.riding.closed===0,120000);
@@ -181,10 +222,7 @@ try {
     assert.deepEqual(staged,['rx7','silvia'],'both cars exist before getting off the train');
     await press('e');
     await wait(()=>!__atc.trains._seat.taken);
-    await page.evaluate(()=>{
-      const door=plan.nearest(plan.doors(__atc.trains.riding),__atc.player.pos);
-      window.path=[door.inside,door.outside];
-    });
+    await doorPath(true);
     await wait(()=>!__atc.trains.riding && __atc.career.kubaCampaign()?.next.transfer==='drive');
     await waiting('Alighted');
   }
@@ -196,8 +234,25 @@ try {
   // Follow the mapped footway around the west wall of the station. The
   // invitation to continue at the cars is on the other side of that wall.
   if (!resume) {
-    await page.evaluate(()=>path.push({x:-13007.2,z:-866.6},{x:-13034.1,z:-878.9}));
+    await page.evaluate(()=>{
+      const {x,z}=kuba.position;
+      const {pos}=__atc.player;
+      window.walkSamples=[{time:elapsed,x,z,px:pos.x,pz:pos.z}];
+      path.push({x:-13007.2,z:-866.6},{x:-13034.1,z:-878.9});
+    });
     await waiting('Platform pause');
+    const samples=await page.evaluate(()=>{
+      const data=walkSamples.slice(1);
+      window.walkSamples=null;
+      return data;
+    });
+    const moving=samples.filter(p=>Math.max(p.kubaSpeed,p.playerSpeed)>1);
+    const different=moving.filter(p=>Math.abs(p.kubaSpeed-p.playerSpeed)>.4);
+    const gaps=samples.map(p=>p.gap);
+    console.log('Přelouč walk',{moving:moving.length, different:different.length,
+      minGap:Math.min(...gaps),maxGap:Math.max(...gaps),finalGap:gaps.at(-1)});
+    assert.ok(moving.length>25 && different.length>=5,'Independent walking speeds on the platform');
+    assert.ok(samples.every(p=>Number.isFinite(p.gap) && p.kubaSpeed<10),'No jump to catch the player');
     await page.evaluate(p=>path.push(
       {x:-13042.7,z:-866.7},
       {x:-13044.8,z:-862.3},{x:-13047,z:-858.5},p,
@@ -207,14 +262,15 @@ try {
   await waiting('Forecourt');
   if (!resume) assert.ok(await page.evaluate(()=>stationCars.every(c=>__atc.vehicles.cars.has(c))),
     'the same two cars are handed over at the forecourt');
-  await page.evaluate(async()=>{
+  const wheel=await page.evaluate(()=>{
     const cars=[...__atc.vehicles.cars].filter(c=>c.story);
     window.nissan=cars.find(c=>c.kind==='silvia');
     if (!document.querySelector('.kb-objective')?.textContent.includes('Vezmi')) {
-      const {offset}=await import('/js/welcome/story/m2/drive/site.js');
-      path.push(offset(cars.find(c=>c.kind==='rx7'),-1.82,1.21));
+      const {x,z,heading}=cars.find(c=>c.kind==='rx7');
+      return {x,z,heading};
     }
   });
+  if (wheel) await page.evaluate(p=>path.push(p),offset(wheel,-1.82,1.21));
   await wait(()=>document.querySelector('.kb-objective')?.textContent.includes('Vezmi'));
   await press('e');
   await wait(()=>nissan.seats?.[0]?.inCar===nissan,45000);

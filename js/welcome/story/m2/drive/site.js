@@ -10,6 +10,39 @@ export function offset(p, side, forward) {
   return {x:p.x+c*side-s*forward,z:p.z-s*side-c*forward,h};
 }
 
+// The parking row runs parallel to Jaselská. The exit crosses the
+// oncoming lane before joining the other one. Find the last safe place
+// to give way with the whole Nissan off the 8 m road, for any pickup bay.
+export function departure(road,lead) {
+  const fx=-Math.sin(start.h), fz=-Math.cos(start.h);
+  const along=p=>(p.x-merge.x)*fx+(p.z-merge.z)*fz;
+  const side=p=>(p.z-merge.z)*fx-(p.x-merge.x)*fz;
+  const junction=road.project(merge).s;
+  let stop=junction;
+  while (stop>0) {
+    const p=road.at(stop), angle=p.h-start.h;
+    const corner=(lead.len*Math.abs(Math.sin(angle))+lead.wid*Math.abs(Math.cos(angle)))/2;
+    if (side(p)+corner< -4.5) break;
+    stop=Math.max(0,stop-.5);
+  }
+  const rear=along(road.at(stop))-lead.len/2-1;
+  function conflict(s,c) {
+    const d=along(c), v=c.speed*Math.cos(c.heading-start.h);
+    // Allow for the bends either side, but exclude the access road
+    // and parked vehicles. Static obstacles still use body clearance.
+    if (Math.abs(v)<.35 || Math.abs(v)<.75*Math.abs(c.speed) ||
+        Math.abs(side(c))>5+.32*Math.abs(d)) return false;
+    // Budget the run-up from rest, 21 km/h across the near lane and
+    // a car length beyond the centre line before the rear clears it.
+    const time=1+(junction+7-s)/(21/3.6);
+    // A car slowing into the bend may accelerate back to 50 km/h.
+    const speed=Math.max(Math.abs(v),Math.min(50/3.6,Math.abs(v)+time));
+    const end=d+Math.sign(v)*speed*time;
+    return Math.max(d,end)+c.len/2>rear && Math.min(d,end)-c.len/2<7;
+  }
+  return {stop,conflict};
+}
+
 // Keep both cars off the carriageway. The player may have come to the
 // marker from either side or left a third car here on an earlier visit.
 export function pickup(ctx) {

@@ -1,6 +1,6 @@
 // Offset and length in ms in police-radio.mp3. Each fragment has its own fades.
-// Czech ElevenLabs v4 and Sound voices. The speech is dry so the carrier runs
-// across word boundaries. Keep the timing table and audio file together.
+// The speech is dry so the carrier runs across word boundaries.
+// Keep the timing table and audio file together.
 export const clips = {
   // Sarah, individual signs and falling final digits
   0: [100, 558],
@@ -161,4 +161,14 @@ export const clips = {
   deadGroup: [251634, 1601], // Více lidí přišlo o život.
   // Sound, patrol calling dispatch
   switched: [253355, 3610], // Centrálo, máme ho! Přesedl do jiného auta!
+  // Dispatch, Seed Audio 1.5 via Segmind
+  stolenPatrol: [257226, 3305], // Všem hlídkám, byla odcizena policejní Škoda Octavia.
+  stolenAmbulance: [260651, 3130], // Pozor všem vozům, pátráme po odcizené sanitce.
+  patrolOctavia: [263901, 1650], // Policejní Škoda Octavia.
+  ambulance: [265671, 1680], // Sanitka záchranné služby.
+  patrolCar: [267471, 1170], // Policejní vůz.
+  tactical: [268761, 1720], // Vůz zásahové jednotky.
+  army: [270601, 1500], // Vojenský transportér.
+  tank: [272221, 570], // Tank.
+  funeral: [272911, 1520], // Vůz pohřební služby.
 };
