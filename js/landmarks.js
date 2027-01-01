@@ -37,6 +37,9 @@ import { buildValy, isValyBarrier } from './landmarks-valy.js';
 import { buildKolin, kolinSolids } from './landmarks-kolin.js';
 import { buildNadrazi, nadraziSolids } from './landmarks-nadrazi.js';
 import { pernerSquare, busIsland } from './pardubice-forecourt.js';
+import { forecourt as arenaGrounds, neighbours as arenaNeighbours, clear as arenaClear,
+  replace as arenaProps, approachSolids } from './pardubice-arena/surroundings/index.js';
+import { arena, rinkLink } from './pardubice-arena/index.js';
 import { stopShelters } from './pardubice-shelters.js';
 import { stopModel } from './stop-shelters/model.js';
 import { buildRadnice, radniceSolids } from './landmarks-radnice.js';
@@ -88,6 +91,7 @@ export const LANDMARKS = [
   ...BUILDING_OVERRIDES,
   headquarters, oldCanopy,
   pavilion, gatehouse,
+  arena, rinkLink,
   { id:'kolin-nadrazi', region:'kolin', at:[-38845.33,746.7], area:1545, kind:'train_station', top:4.3, build:buildKolin, solids:kolinSolids },
   { id: 'zamek', name: 'zámek Pardubice', at: [1462.2, -1021.4], area: 3512, r: 15, top: 13.6, build: buildZamek, solids: zamekSolids, courtPaving: true, grounds: buildValy },
   // the gatehouse in the east rampart: unnamed, the only 80 m2 footprint the road from Příhrádek runs into
@@ -125,7 +129,10 @@ for (const l of LANDMARKS) if (l.hide) { l.build = NOTHING; l.solids = () => [];
  * zero: heights are absolute.
  */
 const inCzechia=region().czech;
-export const EXTRAS = [...(inCzechia ? [fortifications] : []), ...CARRE, ...EXTRAS_OLD, ...EXTRAS_WIDE, ...BRNO_SQUARE, FRAGNEE, PHOLIEN, ...OUTREMEUSE, MIRU_PARK];
+export const EXTRAS = [...(inCzechia ? [fortifications, arenaGrounds] : []), ...CARRE, ...EXTRAS_OLD, ...EXTRAS_WIDE, ...BRNO_SQUARE, FRAGNEE, PHOLIEN, ...OUTREMEUSE, MIRU_PARK];
+// The apron shares the arena's foundation for walkable treads and street
+// furniture. Its furthest contact is the silver drum, 43 m past the wall.
+if (inCzechia) arena.reach = Math.max(arena.reach, arenaGrounds.reach);
 
 /** Dev and test switch: off, every footprint is a generic building again
  *  (the before half of a before/after measurement). Not a setting. */
@@ -160,7 +167,7 @@ export function indexModels(entries) {
   }
   return { byId, find };
 }
-const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...(inCzechia ? castle : []), busIsland, ...stopShelters, ...stationModels, ...PORT_MODELS, ...LIEGE_MODELS, ...BRNO_CENTRE, ...VINOHRADY]);
+const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...(inCzechia ? [...castle, ...arenaNeighbours] : []), busIsland, ...stopShelters, ...stationModels, ...PORT_MODELS, ...LIEGE_MODELS, ...BRNO_CENTRE, ...VINOHRADY]);
 indexPaving(BY_ID.values(), landmarkOf);
 // a chain store is a landmark made by a generator instead of by hand
 // (js/stores/): recognised by its name and its shape, wherever in the world it is
@@ -284,6 +291,7 @@ export function landmarkSolids(f) {
   let s = _solids.get(f);
   if (!s) {
     s = l.hide ? [] : l.solids ? l.solids(f, l) : [prism(f, l.top, l.bot ?? 0)];
+    if (inCzechia && l === arena) s = [...s, ...approachSolids()];
     _solids.set(f, s);
   }
   return s;
@@ -322,7 +330,7 @@ export function inLandmark(buildings, x, z) {
 // Where a landmark with no footprint draws its own props: the tile's statue
 // props on Charles Bridge stand on the riverbed under the deck, and the Hus
 // monument is a 1.4 m stone in the furniture. Capsules [ax, az, bx, bz, r].
-const ZONES = [...ZONES_OLD, ...MIRU_ZONES, ...BRNO_ZONES, [1287.6,293,1287.6,293,.45],
+const ZONES = [...ZONES_OLD, ...MIRU_ZONES, ...BRNO_ZONES, ...(inCzechia ? arenaProps : []), [1287.6,293,1287.6,293,.45],
   [3330.7,-145687.3,3330.7,-145687.3,1],
   [3740,-145778.9,3740,-145778.9,.85], [3345.2,-145697.1,3345.2,-145697.1,.38], [3057.6,-143406,3227.4,-143460.8,11]];
 const inCapsules = (list, x, z) => {
@@ -379,6 +387,7 @@ export function landmarkBarrier(f) { return SWITCH.on && (isValyBarrier(f) || is
 // LOOKED AT and WALKED INTO through free of trees: capsules [ax, az, bx, bz, r].
 // Nothing in the tile is touched; a mapped tree inside one is merely not drawn.
 const CLEAR = [
+  ...(inCzechia ? arenaClear : []),
   [2341,281,2384,273,10.6], // CUP apron, accessible bays and ambulance loop
   [2411,256.3,2433,252.6,3], // outbound lane at the lower gate
   [2246,-143823,2355,-143914,42],
