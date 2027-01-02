@@ -13,6 +13,9 @@ const release = { id: process.env.CF_PAGES_COMMIT_SHA || randomUUID(), stamp: Da
 
 export default defineConfig({
   server: { port: 5180 },
+  // The Three.js entry points await only the selected module in the page
+  // and in the ES module mesh worker. Preserve native top-level await.
+  esbuild: { supported: { 'top-level-await': true } },
   // The bundle goes to dist/bundle/, NOT dist/assets/ — public/assets/sounds
   // is copied to dist/assets/ verbatim and the two must not share a folder.
   build: {

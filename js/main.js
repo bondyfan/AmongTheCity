@@ -336,7 +336,7 @@ if (MOBILE) {
     mobileStart.contextInterrupted(false);
   });
 }
-const display = new GameDisplay(renderer, $id('fps-meter'));
+const display = new GameDisplay(renderer, $id('fps-meter'), THREE.REVISION);
 const graphics = new GraphicsApi(display, message => ui?.toast(message, 'info'));
 if (MOBILE) graphics.onFailure = error => {
   mobileStart.fail(error, true);
@@ -5624,12 +5624,14 @@ function reveal() {
 // sub-steps (max 1 s per fire) — the sim keeps true pace while hidden (day
 // clock, traffic, automated tests; same reason the Woods co-op runs a worker
 // clock for hidden partners).
-const clock = new THREE.Clock();
+// Keep the background network tick running even when the document is hidden.
+const clock = THREE.Timer ? new THREE.Timer() : new THREE.Clock();
 if (MOBILE) document.addEventListener('atc:orientation', () => {
   clearRaceControls();
   input.takeZoomHome();
   ignitionKey.cancel();
-  clock.getDelta();
+  if (clock.reset) clock.reset();
+  else clock.getDelta();
 });
 // the interval steps in whenever rAF is not running — hidden tab, or any
 // future stall of the rAF chain (belt and braces: a dead loop was once a
@@ -5673,6 +5675,7 @@ function tick(src) {
   }
   try {
     if (!failureLocked()) ignitionKey.check();
+    clock.update?.();
     const elapsed = clock.getDelta();
     if (heistHost.rideAudio && (needsLandscape || graphicsLost || game.mode !== 'play' ||
         pickupVisit || antiStrike?.match?.active || spaceflight?.active || visiting()))

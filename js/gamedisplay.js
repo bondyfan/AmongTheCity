@@ -21,9 +21,10 @@ export function gpuLabel(gl) {
 }
 
 export class GameDisplay {
-  constructor(renderer, meter) {
+  constructor(renderer, meter, threeRevision) {
     this.renderer = renderer;
     this.meter = meter;
+    this.threeLabel = threeRevision ? '  ·  r' + threeRevision : '';
     this.monitor = desktopMonitor();
     this.history = new Float32Array(120);
     this.resetMeter();
@@ -121,7 +122,7 @@ export class GameDisplay {
     }
     el.innerHTML = '<b class="' + cls + '">' + this.fps + '</b> FPS  ·  '
       + this.frameMs.toFixed(1) + ' ms' + low + '<br>' + (this.api === 'webgpu' ? 'WebGPU' : 'WebGL')
-      + '  ·  ' + canvas.width + '×' + canvas.height + auto + '  ·  ';
+      + this.threeLabel + '  ·  ' + canvas.width + '×' + canvas.height + auto + '  ·  ';
     el.append(this.adapter || this.gpu);
     if (!this.shown) el.classList.remove('hidden');
     this.shown = true;

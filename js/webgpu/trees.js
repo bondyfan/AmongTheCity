@@ -40,7 +40,7 @@ export function distantTree(bare=false) {
     // this woody scaffold or the conifer crown, keeping the trunk for both.
     const limb=(from,to,r,t)=>{
       const axis=to.clone().sub(from);
-      const part=new T.CylinderGeometry(t,r,axis.length,3,1,true).toNonIndexed();
+      const part=new T.CylinderGeometry(t,r,axis.length(),3,1,true).toNonIndexed();
       const rot=new T.Quaternion().setFromUnitVectors(new T.Vector3(0,1,0),axis.normalize());
       part.applyQuaternion(rot).translate(...from.clone().lerp(to,.5).toArray());
       const {position:p,normal:n}=part.attributes;

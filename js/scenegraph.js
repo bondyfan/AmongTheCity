@@ -42,9 +42,8 @@ export function installSceneGraphPolicy(scene) {
   if (!patched) {
     patched = true;
     const proto = THREE.Object3D.prototype;
-    // the same body as three r160's Object3D.updateMatrixWorld, plus the
-    // hidden-subtree skip. Camera and SkinnedMesh override this method and call
-    // super, which resolves to this patched version at call time.
+    // Keep the city's forced updates for manually managed children and skip
+    // hidden branches. Camera and SkinnedMesh call this through super.
     proto.updateMatrixWorld = function updateMatrixWorld(force) {
       if (this.matrixAutoUpdate) this.updateMatrix();
       if (this.matrixWorldNeedsUpdate || force) {
@@ -65,6 +64,18 @@ export function installSceneGraphPolicy(scene) {
         if (c.matrixWorldAutoUpdate === true || force === true) c.updateMatrixWorld(force);
       }
     };
+    // In r188 a world-position query clears the dirty flag on every ancestor
+    // it visits. A frozen branch still needs to propagate the change to the
+    // siblings outside that path on the next full traversal.
+    if (THREE.REVISION === '188') {
+      const updateWorld = proto.updateWorldMatrix;
+      proto.updateWorldMatrix = function (parents, children, force) {
+        const changed = updateWorld.call(this, parents, children, force);
+        if (changed && !children && !this.matrixAutoUpdate && this.children.length)
+          this.matrixWorldNeedsUpdate = true;
+        return changed;
+      };
+    }
     // A child added under a frozen parent is never forced any more, so it
     // has to ask for its first world matrix itself. (A mesh made with
     // matrixAutoUpdate = false and never updateMatrix()ed used to be rescued

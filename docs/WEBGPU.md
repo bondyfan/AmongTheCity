@@ -4,11 +4,91 @@ Výchozím režimem je WebGPU. Platí i pro úvodní film v Pardubicích a před
 
 WebGPU vyžaduje podporovaný prohlížeč a bezpečný kontext (HTTPS nebo localhost). Při startu se v této verzi vytváří i pomocné plátno Three.js s WebGL. Pro určení aktivního režimu je důležité, které plátno zobrazuje herní svět.
 
+## Volba Three.js
+
+V **Nastavení → Grafika → Pokročilé → Verze Three.js** je výchozí r160. Pro vyzkoušení vyber r188 (experimentální) a potvrď nové načtení hry. Předem ulož rozehranou hru. Zavření nastavení bez potvrzení rozpracovanou změnu zahodí. Stejnou cestou se dá vrátit na r160.
+
+Volba platí pro tento prohlížeč a web. Ukládá se odděleně od kvality grafiky. Obě verze používají stejný vlastní renderer WebGPU včetně optimalizace osvětlení. Při zapnutém ukazateli FPS se vedle aktivního API zobrazuje revize skutečně načtené knihovny. Srovnání z 1. a 2. ledna níže popisují tehdejší testovací varianty.
+
 ## Jak měřit
 
 1. Zapni **Zobrazit FPS, GPU a rozlišení**. Nastav pevné rozlišení, například **100 %**, a stejnou kvalitu grafiky. Automatická změna rozlišení může skrýt rozdíl ve výkonu.
 2. Zastav se na jednom místě, počkej na načtení okolí a nehýbej kamerou. V levém horním rohu zkontroluj aktivní WebGPU a počet pixelů. Při automatické kontrole ověř po vykreslení světa `__atc.graphicsApi` a připojené plátno `#atc-webgpu`. Uložená volba sama nepotvrzuje úspěšné vykreslení.
 3. Počkej aspoň několik sekund. Hra při přepnutí zahodí předchozí měření. Údaj 1% low se objeví po 100 vzorcích. Porovnej FPS, čas snímku v ms a propady při pohybu, ideálně při opakovaném průjezdu stejnou trasou.
+
+## Three.js r160 a r188, 1. 1. 2027
+
+Obě verze vykreslovaly svět vlastním `WorldRenderer` a shadery WGSL. Pro srovnání vznikly dvě kopie stejného pracovního stavu nad `297a9d07`. Lišily se verzí knihovny, doplňky a souvisejícími opravami. Souběžné úpravy přípravy úvodního filmu do měření nevstoupily.
+
+Na Apple M1 Pro běžel Chrome 159.0.8154.113 bez okna, s akcelerací Metal a vypnutým limitem FPS. [Měřicí skript](../tests/three-webgpu-benchmark.mjs) kontroloval verzi Three.js, aktivní WebGPU, zařízení a plátno 1920 × 1080 při pevné škále 100 % a střední kvalitě. V Pardubicích stála Octavia na souřadnicích (45, −176,8). Za dne a v nočním dešti projela 72 m na západ rychlostí 12 m/s. Provoz aut byl vypnutý, nastavení chodců bylo 34. Pohyb měl pevný krok 1/60 s, měření používalo skutečný čas mezi odeslanými snímky.
+
+Po 300 zahřívacích snímcích při stání a 150 před každou jízdou následovalo vždy 360 měřených intervalů. Pořadí běhů bylo r160, r188, r188, r160, r160, r188. Tabulka uvádí mediány tří běhů každé verze. Čas p99 je 99. percentil délky snímku, nižší hodnota znamená kratší prodlevy. FPS vychází z celkového času běhu.
+
+| Scéna | FPS r160 | FPS r188 | Změna | p99 r160 | p99 r188 |
+|---|---:|---:|---:|---:|---:|
+| Stání ve dne | 38,3 | 41,5 | +8,4 % | 46,9 ms | 44,1 ms |
+| Jízda ve dne | 35,8 | 40,0 | +11,7 % | 48,0 ms | 50,5 ms |
+| Jízda v nočním dešti | 33,1 | 31,4 | −5,2 % | 48,8 ms | 54,6 ms |
+
+Při části měření běžely i další herní úlohy. Denní jízda kolísala mezi 18,6 a 39,6 FPS na r160 a mezi 32,0 a 40,1 FPS na r188. Ve třetím běhu r160 běžela další hra při stání a denní jízdě. Všechny tři běhy zůstaly ve výsledcích. Rozdíly nelze spolehlivě připsat samotné knihovně. Měření nezahrnuje fyzický telefon, načtení hry ani spotřebu paměti.
+
+V dodatečné kontrole (`control`) vyšlo při stání 41,8 → 43,7 FPS, při denní jízdě 40,6 → 42,8 FPS a v dešti 32,1 → 33,1 FPS. Na r160 hlásil správce zátěže během měření jen tuto hru. Na r188 během části kontroly zaznamenal ještě jednu úlohu, a to i při posledním pokusu. Další dvě měření r188 se souběhem jsou v CSV jako `shared` a `shared2`. Při noční jízdě dosáhla 34,5 a 24,7 FPS. Kontrolní běhy nejsou součástí mediánů. Směr změny v dešti se mezi sériemi obrátil.
+
+Přechod na r188 vyžadoval úpravu kopírování textur vývěsních štítů a zachování aktualizací sourozenců po dotazu na polohu objektu ve statické skupině. Herní čas používá na r188 `Timer`, na r160 původní `Clock`. U zimních stromů r188 vynechává trojúhelníky s nulovou plochou na špičkách kuželů. Kontrola odhalila i původní chybu ve výpočtu délky větví. Test teď ověřuje plochu každého trojúhelníku a délku všech normál. Zimní větve nebyly součástí letní trasy.
+
+### Opakované měření bez další herní úlohy, 1. 1. 2027
+
+Pro obě verze vznikly nové kopie stejného pracovního stavu nad `297a9d07`. Měly shodný soubor `js/webgpu/renderer.js`, stejnou trasu, nastavení i počty snímků jako v první sérii. Chrome na M1 Pro v obou případech hlásil aktivní hardwarové WebGPU přes Metal. Polohy kamery ve třech kontrolních bodech každé scény se shodovaly. Počet vykreslovaných instancí se mírně lišil.
+
+Do porovnání se dostaly jen celé běhy, při kterých správce `atc-heavy` evidoval jedinou úlohu a po celou dobu nepřijal další. Zátěž ostatních procesů se vzorkovala zhruba po 1,5 s. Pro výběr klidných běhů jsem po první dvojici stanovil společnou podmínku pro každou scénu. Medián ostatních procesů směl dosáhnout nejvýše 1,5 jádra CPU, součet v jednom vzorku nejvýše 2,5 jádra a jednotlivý proces musel zůstat pod 80 % jednoho jádra. Toto měření nezachytí všechnu aktivitu GPU ostatních aplikací.
+
+Ze 14 dokončených běhů bylo 11 vyřazeno kvůli souběhu a jeden kvůli zátěži na pozadí. Na baterii prošla jedna dvojice, běhy 01 (r160) a 08 (r188). Po připojení Macu k napájení se nepodařilo získat celou dvojici bez souběhu. Tabulka uvádí průměrné FPS z 360 intervalů v každé scéně a změnu vypočtenou před zaokrouhlením.
+
+| Scéna | FPS r160 | FPS r188 | Změna | p99 r160 | p99 r188 | Intervaly nad 33,33 ms r160 → r188 |
+|---|---:|---:|---:|---:|---:|---:|
+| Stání ve dne | 44,62 | 42,27 | −5,3 % | 35,0 ms | 31,7 ms | 4 → 1 |
+| Jízda ve dne | 42,62 | 40,65 | −4,6 % | 48,4 ms | 41,0 ms | 10 → 8 |
+| Jízda v nočním dešti | 36,68 | 33,25 | −9,3 % | 46,3 ms | 49,8 ms | 13 → 61 |
+
+Při jízdě v dešti měly ostatní procesy podobnou zátěž (medián 1,08 a 1,07 jádra). V samostatném běhu 03 na r188 dosáhly v dešti 2,38 jádra a hra běžela na 28,53 FPS. Tento běh byl vyřazen. První odhad zrychlení z předchozí série se v klidné dvojici nepotvrdil. Jedna dvojice nestačí k určení trvalého dopadu upgradu.
+
+### Noční déšť po úpravě osvětlení, 2. 1. 2027
+
+Srovnání na Macu s M1 Pro při napájení ze sítě. Tři kopie nad `297a9d07` mají shodný vlastní `WorldRenderer`. Varianta A používá r160, B původní r188 a C r188 s upraveným osvětlením. Ve všech bězích se ověřovalo aktivní hardwarové WebGPU přes Metal, Chrome 159.0.8154.113, 1920 × 1080, střední detaily a škála 100 %. Trasa, kamera, počasí, zahřátí, 34 chodců v nastavení a vypnutý provoz aut odpovídají první sérii. [Skript](../tests/three-webgpu-benchmark.mjs) nastavuje stejnou počáteční hodnotu generátoru náhodných čísel na hlavním vlákně (1621). Dokončování práce na pozadí a počty instancí se mohou mírně lišit.
+
+#### Kde se tráví čas
+
+V oddělených diagnostických bězích se měřil každý desátý snímek pomocí časových dotazů WebGPU. Při přechodu z denní jízdy do nočního deště vzrostl medián doby hlavního 3D průchodu na r160 z 18,71 na 24,18 ms. Na původní r188 vzrostl z 17,43 na 22,97 ms a při opakování ze 17,83 na 23,79 ms. Doba od začátku herního kroku po vstup do rendereru byla v obou scénách přibližně 4,5–4,6 ms. Jde o souběžnou práci CPU a GPU, časy se nesčítají. Rozdíl mezi dnem a nocí v dešti zahrnuje všechny změny osvětlení a počasí. Samostatnou regresi knihovny Three.js se z těchto měření nepodařilo prokázat.
+
+- V buňce u auta se kontrolovalo 5 až 9 blízkých světel, z nichž 3 vstupovala do výpočtu osvětlení povrchu. Ostatní zdroje v tomto seznamu osvětlují kapky. Povrchy čerpají jejich světlo z prostorové mřížky lamp. `nearby` nyní připraví 24bitovou masku jednou za snímek. Shader kapek dál čte celý seznam.
+- `LampGrid` používá buňky o straně 10 m místo 20 m při stejném pokrytí 1 040 × 1 040 m. Do seznamu přiřadí jen zdroje, jejichž dosah může zasáhnout buňku. Ponechává dosah 30 m u lamp, 10 m u výloh, všech 2 048 pozic, původní pořadí a výpočet světla. Vyhrazený buffer GPU narostl z 207 428 na 510 212 bajtů a zvětšily se i pracovní tabulky CPU.
+- Kontrola obrazu přehrála stejné příkazy se stejnou kamerou, časem a daty jednou s původním a jednou s novým osvětlením. Porovnání RGB výstupu po kompozici nenašlo žádný rozdílný pixel na pěti snímcích (stání, denní jízda a tři body noční jízdy v dešti, celkem 10 368 000 pixelů). Zkušební úprava geometrie měla drobné rozdíly, proto v opravě není.
+
+#### Živá jízda bez diagnostických dotazů GPU
+
+Stejný filtr jako 1. 1. platil pro všechny tři scény každého běhu. Po celou dobu směla běžet jen jediná úloha v atc-heavy. Pro zátěž ostatních procesů platil limit mediánu 1,5 jádra, maxima 2,5 jádra a jednotlivého procesu pod 80 % jednoho jádra. Každá scéna zahrnovala 360 měřených intervalů bez omezení FPS a bez synchronizace s displejem. Z 14 dokončených běhů vyřadila kontrola souběhu 3, dalších 7 překročilo limity zátěže na pozadí. Do tabulky vstoupily běhy r1b, r1c, r3a, r4b. Mediány pro A, B a C tak vycházejí z počtů 1, 2 a 1. Změny FPS jsou spočteny z nezaokrouhlených hodnot.
+
+| Scéna | A · r160 | B · r188 před | C · r188 po | C proti A | C proti B |
+|---|---:|---:|---:|---:|---:|
+| Stání ve dne | 44,94 | 43,52 | 43,34 | −3,6 % | −0,4 % |
+| Jízda ve dne | 43,43 | 42,26 | 41,80 | −3,7 % | −1,1 % |
+| Jízda v nočním dešti | 37,57 | 34,32 | 35,45 | −5,6 % | +3,3 % |
+
+| Scéna | p99 A (ms) | p99 B (ms) | p99 C (ms) | Medián počtu intervalů nad 33,33 ms z 360 (A / B / C) |
+|---|---:|---:|---:|---:|
+| Stání ve dne | 30,8 | 36,4 | 36,0 | 3,0 / 4,5 / 4,0 |
+| Jízda ve dne | 36,1 | 43,1 | 41,3 | 7,0 / 9,5 / 9,0 |
+| Jízda v nočním dešti | 35,6 | 49,8 | 47,9 | 10,0 / 53,0 / 38,0 |
+
+Zátěž ostatních procesů při dešti byla i v přijatých bězích různá. Mediány v procentech jednoho jádra pro A / B / C byly 44,55 / 109,15 / 105,70. U takto malého počtu běhů nelze připsat celý rozdíl FPS samotné změně kódu.
+
+#### Citlivost na výběr běhů
+
+Doplňková kontrola ponechala zákaz souběhu po celý běh a stejný zdroj napájení. Limity CPU posuzovala jen během samotné jízdy v dešti. Všech sedm vyhovujících úseků dává mediány 35,13 FPS pro r160 (2 úseky), 34,00 pro původní r188 (3) a 37,22 pro upravenou r188 (2). Pořadí r160 a upravené r188 se tak proti hlavní tabulce obrací.
+
+Ve dvou navazujících bězích r3c a r3a byla zátěž při dešti téměř stejná (44,70 a 44,55 % jednoho jádra). Upravená r188 dosáhla 38,99 FPS a r160 dosáhla 37,57 FPS. Nad 33,33 ms se dostalo 5 a 10 intervalů z 360. Běh r3c překročil limit při stání, proto zůstává mimo hlavní tabulku. Z tak malého vzorku nelze potvrdit stálý náskok ani propad vůči r160. Časy z pokusů s přehráváním zastavené scény při souběhu nejsou do výsledků započtené.
+
+Prošlo všech 378 testů v 68 souborech. Ověření výkonu a obrazu se týká Macu, telefon se v této sérii neměřil.
 
 ## Denní světlo
 

@@ -120,7 +120,7 @@ const ZERO = { x: 0, z: 0 };
 let _active = null;
 export function regionIdFrom(search, workerName = '') {
   const m = /[?&]region=([a-z0-9-]+)/i.exec(search || '');
-  const worker = /^atc-mesh-([a-z0-9-]+)$/.exec(workerName);
+  const worker = /^atc-mesh-([a-z0-9-]+)(?::r188)?$/.exec(workerName);
   const id = m ? m[1].toLowerCase() : worker?.[1] ?? DEFAULT_REGION;
   return Object.hasOwn(REGIONS,id) ? id : DEFAULT_REGION;
 }

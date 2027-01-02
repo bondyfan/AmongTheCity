@@ -31,7 +31,7 @@ struct Pool { diffuse:vec3f, specular:vec3f }
 fn localLight(p:vec3f,n:vec3f,ray:vec3f,film:f32,coat:f32) -> Pool {
   var light=vec3f(0.);
   var shine=vec3f(0.);
-  var bits=lightsAt(p);
+  var bits=lightsAt(p) & u32(frame.surfaceLights.x);
   // Daylight strobes affect only a few cells. Skip the wet-surface noise
   // as well as the entire light loop elsewhere.
   if (bits==0u && frame.district.z<=0.) { return Pool(light,shine); }
@@ -48,7 +48,6 @@ fn localLight(p:vec3f,n:vec3f,ray:vec3f,film:f32,coat:f32) -> Pool {
     let i=firstTrailingBit(bits);
     bits&=bits-1u;
     let l=frame.lights[i];
-    if (l.direction.w==0. && l.color.w<2.5) { continue; }
     let dir=l.position.xyz-p;
     let d2=dot(dir,dir);
     if (d2>=l.position.w) { continue; }

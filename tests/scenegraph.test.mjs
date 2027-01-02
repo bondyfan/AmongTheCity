@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
 register(new URL('./three-alias.mjs', import.meta.url));
-const { Scene, Group } = await import('three');
+const { Scene, Group, Vector3 } = await import('three');
 const { installSceneGraphPolicy, freezeStatic } = await import('../js/scenegraph.js');
 
 test('a hidden static branch catches up when shown or moved to a different parent', () => {
@@ -36,4 +36,19 @@ test('a hidden manual world matrix receives the forced update from a frozen pare
   child.visible = true;
   scene.updateMatrixWorld();
   assert.equal(child.matrixWorld.elements[12], 8);
+});
+
+test('reading a frozen sign before rendering does not consume a move for its siblings', () => {
+  const scene = new Scene(), shop = new Group(), sign = new Group(), door = new Group();
+  installSceneGraphPolicy(scene);
+  sign.position.x = 2;
+  door.position.x = 4;
+  shop.add(sign, door);
+  scene.add(freezeStatic(shop));
+  scene.updateMatrixWorld();
+  shop.position.x = 30;
+  shop.updateMatrix();
+  assert.equal(sign.getWorldPosition(new Vector3()).x, 32);
+  scene.updateMatrixWorld();
+  assert.equal(door.matrixWorld.elements[12], 34);
 });

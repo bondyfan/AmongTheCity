@@ -125,6 +125,7 @@ struct Frame {
   airfield: vec4f,
   gi: vec4f,
   scroll: vec4f,
+  surfaceLights: vec4f,
   ${cityFields}
   ${personFields}
   ${contactFields}

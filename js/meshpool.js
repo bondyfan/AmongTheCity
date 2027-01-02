@@ -28,6 +28,7 @@ import { facadeMaterial, brandMarkMat } from './meshes.js';
 import { mergeMarks } from './wordmarkatlas.js';
 import { BATCH } from './batchflags.js';
 import { regionId } from './regions.js';
+import { meshWorkerName } from './three-version.js';
 
 /** Hard ceiling on workers. Past four the queue is never the bottleneck. */
 const MAX_WORKERS = MOBILE ? 1 : 4;
@@ -91,7 +92,7 @@ export function makeMeshPool(opts = {}) {
   // through a function shipped the raw module without its imports. Worker
   // names are visible before the first region-dependent import runs.
   const spawn = opts.spawn ?? (() => new Worker(new URL('./meshworker.js', import.meta.url), {
-    type: 'module', name: 'atc-mesh-' + regionId(),
+    type: 'module', name: meshWorkerName(regionId()),
   }));
   const now = opts.now ?? (() => performance.now());
   const workers = [];

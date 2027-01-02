@@ -145,7 +145,8 @@ function upload(page, sx, sy) {
   if (!scratchTex) scratchTex = new THREE.Texture(scratch);
   // flipY: canvas row sy is texture row PH - sy - SH counted from the bottom
   _at.set(sx, PH - sy - SH);
-  renderer.copyTextureToTexture(_at, scratchTex, page.tex);
+  if (THREE.REVISION === '188') renderer.copyTextureToTexture(scratchTex, page.tex, null, _at);
+  else renderer.copyTextureToTexture(_at, scratchTex, page.tex);
 }
 
 function paintSlot(page, brand, label, sx, sy) {

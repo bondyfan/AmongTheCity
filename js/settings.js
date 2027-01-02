@@ -16,6 +16,7 @@ import { worldPreferences } from './settings-world-state.js';
 import { climatePicker, policeSwitch, worldPage } from './settings-world.js';
 import { onPremiumChange } from './premium/access.js';
 import { SETTINGS_CSS } from './settingsstyle.js';
+import { threeControls } from './settings-three.js';
 import { NAME_RANGES, TREE_RANGES, STREET_RANGES, rangeOptions, treeRange, streetRange } from './settings-distance.js';
 import { AUTO_SCALE } from './gamedisplay.js';
 import { QualityControl, QUALITY_OPTIONS } from './settings-quality.js';
@@ -333,6 +334,7 @@ export function initSettings(apply, proposeDay, graphics) {
       + (S.streetDetailR > S.viewChunks * CHUNK ? ' Pro delší dosah vybavení zvyš celkový dohled.' : '')
       + (S.treeDetailR > 96 || S.streetDetailR > 385 ? ' Větší vzdálenost může snížit FPS.' : '');
   });
+  const three = threeControls(el);
   const api = selectRow('graphicsApi', 'Vykreslování', [
     ['webgpu', 'WebGPU (výchozí)'], ['webgl', 'WebGL (experimentální)'],
   ], value => chooseApi(value));
@@ -409,6 +411,7 @@ export function initSettings(apply, proposeDay, graphics) {
     toggleRow('flare', 'Odlesky slunce'),
     toggleRow('mblur', 'Rozmazání při pohybu'),
     heading('Pokročilé'),
+    three.row, three.note, three.apply,
     reset,
     api, apiInfo,
   );
@@ -521,6 +524,7 @@ export function initSettings(apply, proposeDay, graphics) {
     if (pages.story.classList.contains('on')) showTab('story');   // (its list may have changed since)
   }
   function closePanel() {
+    three.reset();
     devDay?.show(false);
     outside = null;
     // The next key may arrive before the browser blurs the hidden control.

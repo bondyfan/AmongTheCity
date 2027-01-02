@@ -6,7 +6,7 @@ register(new URL('./three-alias.mjs',import.meta.url));
 const T=await import('three');
 const { makeSky,updateSky }=await import('../js/sky.js');
 const { SceneDraws }=await import('../js/webgpu/scene.js');
-const { fillFrame,frameSize,roofOffset }=await import('../js/webgpu/lighting.js');
+const { fillFrame,frameSize,roofOffset,surfaceOffset }=await import('../js/webgpu/lighting.js');
 const { shader }=await import('../js/webgpu/shaders.js');
 const { grassBedUniforms:roots,publishRoots }=await import('../js/grass-bed.js');
 
@@ -28,6 +28,7 @@ function layout(name) {
 test('Ultra shares the same seasonal, exposure, flight and city data between CPU and shader',t=>{
   const {offsets,size}=layout('Frame');
   assert.equal(size,frameSize);
+  assert.equal(offsets.surfaceLights,surfaceOffset);
   assert.equal(offsets.roofMetres,roofOffset);
   const scene=new T.Scene(),sky=makeSky(scene),camera=new T.PerspectiveCamera(54,16/9,.04,9100);
   camera.position.set(12345,310,67890);

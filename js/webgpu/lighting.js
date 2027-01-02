@@ -26,7 +26,8 @@ const rootOffset = windOffset + 4;
 const roomOffset = rootOffset + 8;
 const aerialOffset = roomOffset + roomSize;
 const giOffset = aerialOffset + 16;
-const cityOffset = giOffset + 8;
+export const surfaceOffset = giOffset + 8;
+const cityOffset = surfaceOffset + 4;
 const personOffset = cityOffset + citySize;
 const contactOffset = personOffset + personFloats;
 const airOffset = contactOffset + contactFloats;
@@ -60,6 +61,7 @@ function attenuation(rank,limit) {
 
 export function nearby(data, pools, eye, tails=[], fires, darkness=pools?._on ?? 0) {
   data.fill(0,GRID,CAB);
+  data[surfaceOffset]=0;
   const night=pools?._on>.002;
   if (!night && !pools?.manualEnd && !fires?.length && !tails.length) return 0;
   const lights = [];
@@ -155,6 +157,15 @@ export function nearby(data, pools, eye, tails=[], fires, darkness=pools?._on ??
       mark(data,k,x,z,24);
     }
   }
+  // The full grid lights falling drops. Surfaces already receive static
+  // lamps from LampGrid. Apply the original shader test once per packed
+  // light, including its float32 conversion, instead of once per pixel.
+  let mask=0;
+  for (let k=0; k<count; k++) {
+    const start=80+k*12;
+    if (data[start+11]!==0 || data[start+7]>=2.5) mask|=1<<k;
+  }
+  data[surfaceOffset]=mask;
   return count;
 }
 

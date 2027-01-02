@@ -119,6 +119,8 @@ html:not(.mobile) body:has(#hud:not(.hidden) #wanted:not(.hidden)) #atc-gear {
   grid-column: 1 / -1; background: #263248; border-color: #445675; padding-block: 12px;
 }
 #atc-quality-status { color: #ffcd8e; }
+.atc-three-row, #atc-three-reload { grid-column: 1 / -1; }
+#atc-three-reload { min-height: 38px; color: #ffcd8e; border-color: #ffb454; }
 .atc-set-page[data-tab="gfx"] select { max-width: 57%; padding-inline: 5px; }
 .atc-set-page[data-tab="gfx"] input { flex-shrink: 0; }
 .atc-set-grid .atc-opt:has(select:disabled) { opacity: .63; cursor: default; }

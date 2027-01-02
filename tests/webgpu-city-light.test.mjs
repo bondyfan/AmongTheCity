@@ -8,7 +8,7 @@ import { drawPanorama } from '../js/webgpu/panorama.js';
 import { ResourceCache } from '../js/webgpu/geometry.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
-const { nearby,frameSize }=await import('../js/webgpu/lighting.js');
+const { nearby,frameSize,surfaceOffset }=await import('../js/webgpu/lighting.js');
 const { SceneDraws }=await import('../js/webgpu/scene.js');
 const { farMaterial,farNearMaterial }=await import('../js/landmarksfar.js');
 const { landmarkMaterial }=await import('../js/landmarksmat.js');
@@ -92,13 +92,68 @@ test('poles moving, losing power, or unloading cannot leave stale light in a cel
   assert.equal(device.uploads.length,3);
 });
 
-test('the full lamp registry fits even if all lights cross four cells per axis',t=>{
+test('the full lamp registry reserves enough space for every cell of each bounding square',t=>{
   const device=gpu(t),grid=new LampGrid(device),p=sources(lampsMax);
   grid.update(device,p);
   const data=device.uploads[0];
   assert.equal(ids(data,0,0).length,lampsMax);
   assert.equal(ids(data,0,0).at(-1),lampsMax-1);
-  assert.equal(data.byteLength,grid.buffer.size);
+  const span=Math.ceil(2*radius/metres)+1;
+  assert.equal(grid.buffer.size,4*(8*lampsMax+cells*cells+1+lampsMax*span*span));
+  assert.ok(data.byteLength<=grid.buffer.size);
+});
+
+test('lamp cells keep the full range of both poles and shops without lighting distant corners',t=>{
+  const device=gpu(t),grid=new LampGrid(device),p=sources(8);
+  assert.equal(cells*metres,1040);
+  p.glows.count=4;
+  const points=[[0,0],[17.375,-32.25],[489.9,0],[-489.9,0]];
+  for(let i=0;i<8;i++) {
+    const [x,z]=points[i%4];
+    p.heads.setXYZ(i,eye.x+x,197,eye.z+z);
+  }
+  grid.update(device,p);
+  const data=device.uploads[0];
+  for(let i=0;i<8;i++) {
+    const x=data[8*i],z=data[8*i+2],reach=i<4?30:10;
+    assert.equal(data[8*i+3],reach*reach);
+    for(let a=0;a<360;a++) {
+      const angle=Math.PI*a/180;
+      const list=ids(data,x+(reach-.001)*Math.cos(angle),z+(reach-.001)*Math.sin(angle));
+      assert.ok(list.includes(i));
+      assert.deepEqual(list,[...new Set(list)].sort((a,b)=>a-b));
+    }
+  }
+  assert.ok(!ids(data,30.5,30.5).includes(0));
+  assert.ok(!ids(data,24,0).includes(4));
+  assert.ok(ids(data,24,0).includes(0));
+  p.glows.count=5;
+  grid.update(device,p);
+  assert.ok(ids(device.uploads[1],24,0).includes(4));
+});
+
+test('airborne drops keep all light slots while the surface mask matches the original fragment test',()=>{
+  const frame=new Float32Array(frameSize),p=sources(32),ground=eye.clone().setY(196);
+  const beam={x:0,y:1,z:0,dx:1,dz:0,trainBeam:true};
+  const flash={x:0,y:1,z:0,beacon:new T.Color(0x397dff)};
+  const fire={x:eye.x,y:196,z:eye.z,range:20,power:1,amber:1,nx:1,nz:0,offset:0};
+  for (const tails of [[],[beam,flash],Array(23).fill(beam)]) {
+    assert.equal(nearby(frame,p,ground,tails,[fire]),24);
+    assert.equal(frame[400+8*16+8],0xffffff);
+    let expected=0;
+    for (let k=0;k<24;k++) {
+      if (frame[91+12*k]===0 && frame[87+12*k]<2.5) continue;
+      expected|=1<<k;
+    }
+    assert.equal(frame[surfaceOffset],expected);
+    assert.equal(expected,(1<<(tails.length+1))-1);
+  }
+  assert.equal(nearby(frame,p,ground),24);
+  assert.equal(frame[surfaceOffset],0);
+  assert.equal(frame[400+8*16+8],0xffffff);
+  nearby(frame,p,ground,[flash]);
+  assert.equal(nearby(frame,null,ground),0);
+  assert.equal(frame[surfaceOffset],0);
 });
 
 test('flashing patrol banks change the local light and the next empty frame has no pulse',()=>{
