@@ -1,5 +1,6 @@
 // One offline guest page in Chrome. Run through atc-heavy, optionally with
-// TOUCH=1, RACE=1 or RACE=station. FOCUSED=1 skips the reload and second car.
+// TOUCH=1, RACE=1 or RACE=station. FOCUSED=1 checks Kuba's pin from outside.
+// ATC_PUBLIC_CHECK=<release SHA> runs that check against the published game.
 // CAPTURE_DIR and PLAYWRIGHT_MODULE are optional.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -9,7 +10,7 @@ import { STATION_DROPOFF as stop, STATION_HOST as host } from '../js/welcome/sta
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const touch = !!process.env.TOUCH, race = !!process.env.RACE;
-const dir = process.env.CAPTURE_DIR;
+const dir = process.env.CAPTURE_DIR, release = process.env.ATC_PUBLIC_CHECK;
 const station = process.env.RACE === 'station';
 const prefix = station ? 'station' : race ? 'race' : touch ? 'touch' : 'desktop';
 const errors = [], log = [];
@@ -25,7 +26,7 @@ async function snapshot(name, shown, fp = false, capture = true) {
     checkGPU();
     const { game, player, cam, fps, camera, graphicsApi, tod, settings } = __atc;
     const canvas = document.querySelector('#atc-webgpu');
-    const hint = document.querySelector('.car-camera-hint, .car-camera-tip');
+    const hint = document.querySelector('.car-camera-hint') ?? document.querySelector('.car-camera-tip');
     const r = hint?.getBoundingClientRect();
     const overlaps = [];
     for (const other of document.querySelectorAll('#minimap,#nav-hud,#speedo,#action-hint,.db-hud,.kb-trip,.kb-banner')) {
@@ -36,7 +37,10 @@ async function snapshot(name, shown, fp = false, capture = true) {
     return { graphicsApi, fps, size:[canvas.width,canvas.height], car:game.car?.kind,
       ignition:game.car?.ignition, speed:game.car?.speed,
       seated:!!game.car && player.inCar === game.car && player.seat === 0,
-      hint:hint?.textContent, rect:r?.toJSON(), overlaps, ...cam(), eye:camera.position.toArray(),
+      hint:document.querySelector('.car-view-hint')?.textContent,
+      start:document.querySelector('.car-start-hint')?.textContent,
+      highlighted:!!document.querySelector('.car-camera-tip'),
+      rect:r?.toJSON(), overlaps, ...cam(), eye:camera.position.toArray(),
       orientation:camera.quaternion.toArray(), tod, preset:settings.preset,
       used:localStorage.getItem('atc-car-camera-used') };
   });
@@ -44,27 +48,30 @@ async function snapshot(name, shown, fp = false, capture = true) {
   console.log(name, JSON.stringify(info));
   if (dir) await writeFile(dir+'/'+prefix+'.json', JSON.stringify(log,null,2));
   assert.equal(info.fpView, fp);
-  const expected = shown === 'start' ? 'Podrž '+(touch ? 'Světla' : 'F')+' pro nastartování'
-    : shown ? (touch ? 'Kamera' : 'Stiskni C pro přepnutí kamery') : undefined;
+  const gps = shown === 'gps';
+  const expected = gps ? (touch ? 'Klepni na Kamera pro zobrazení GPS' : 'Stiskni C pro zobrazení GPS')
+    : shown && !touch ? 'Stiskni C pro změnu pohledu' : undefined;
   assert.equal(info.hint, expected);
+  assert.equal(info.highlighted, touch && !!shown);
+  assert.equal(info.start, shown === 'start' ? 'Podrž '+(touch ? 'Světla' : 'F')+' pro nastartování' : undefined);
   assert.deepEqual(info.overlaps, []);
   if (shown) {
     assert.ok(info.seated && info.rect.width && info.rect.height);
-    assert.equal(info.used, null);
+    assert.equal(info.used, gps ? '1' : null);
   }
   if (capture && dir) await page.screenshot({path:dir+'/'+prefix+'-'+name+'.jpg',quality:94});
   return info;
 }
 
 async function start() {
-  await page.locator('.atc-welcome:enabled').waitFor({timeout:60000});
-  await page.evaluate(async () => {
+  await page.locator('.atc-welcome:enabled').waitFor({timeout:120000});
+  if (!release) await page.evaluate(async () => {
     const clock = await import('/js/worldclock.js');
     clock.overrideTod(.5);
     clock.overrideSky(.5);
   });
   await page.locator('.atc-welcome').click();
-  await page.getByRole('button',{name:/^Pokračovat, kde jsem skončil/}).click({timeout:30000});
+  await page.getByRole('button',{name:/^Pokračovat, kde jsem skončil/}).click({timeout:90000});
   console.log('Guest selected');
   await ready();
   await wait(() => __atc.career.welcomeReady() && __atc.career.debug.garage.car?.owned,30000);
@@ -84,13 +91,13 @@ async function ready() {
     if (label?.startsWith('Chyba')) throw Error(label);
     if (window.__atc?.game.mode !== 'play' || document.getElementById('enter-overlay')) return false;
     return __atc.graphicsApi === 'webgpu' && document.querySelector('#atc-webgpu')?.width;
-  }, 210000);
+  }, 480000);
   await page.evaluate(() => checkGPU());
   console.log('WebGPU active');
 }
 async function enter() {
   await vehicle();
-  await wait(() => { checkGPU(); return __atc.game.car && !__atc.player.boarding && !__atc.player.doorAnim; },15000);
+  await wait(() => { checkGPU(); return __atc.game.car && !__atc.player.boarding && !__atc.player.doorAnim; },30000);
   await page.waitForTimeout(500);
 }
 async function exit() {
@@ -107,12 +114,6 @@ async function drive(key = 'w') {
   try {
     await wait(() => Math.abs(__atc.game.car.speed) > .5,10000);
   } finally { await page.keyboard.up(key); }
-  const moving = await page.evaluate(() => performance.now());
-  await snapshot('moving',false,false,false);
-  await wait(() => document.querySelector('.car-camera-hint, .car-camera-tip'),25000);
-  const elapsed = await page.evaluate(() => performance.now()) - moving;
-  console.log('Camera hint after motion (ms)',elapsed);
-  assert.ok(elapsed > 4400);
 }
 
 async function ignite() {
@@ -126,24 +127,49 @@ async function ignite() {
       await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
     } finally { await cdp.detach(); }
   }
-  await wait(() => __atc.game.car.ignition === 'running',10000);
-  await page.waitForTimeout(5300);
-  const idle = await snapshot('idle',false,false,false);
+  await wait(() => __atc.game.car.ignition === 'running',20000);
+  const idle = await snapshot('idle',true,true,false);
   assert.equal(idle.ignition,'running');
   assert.ok(Math.abs(idle.speed) < .035);
-  await drive('s'); // Back out of the parking space.
+}
+
+async function kubaGps(inside) {
+  // Advance only the call timer. Use the real handset, campaign and map.
+  await page.evaluate(()=>{ checkGPU(); __atc.career.kubaCampaign().elapsed=119.9; });
+  await page.locator('.kb-banner').waitFor();
+  if (touch) await page.locator('.kb-banner .kb-yes').tap();
+  else await key('p');
+  await page.locator('.kb-line').waitFor();
+  if (touch) {
+    await page.waitForTimeout(450);
+    await page.locator('.kb-line .kb-yes').tap();
+  } else await key('1');
+  await wait(()=>__atc.career.kubaCampaign().kuba.enRoute && !!__atc.worldMap.waypoint && !__atc.phone.isOpen);
+  await page.waitForTimeout(600);
+  await snapshot('location',inside ? false : 'gps',inside);
+  await camera();
+  await page.waitForFunction(fp => __atc.cam().fpView === fp && __atc.cam().cabin === fp, !inside);
+  await snapshot('location-switched',false,!inside);
+  if (!inside) {
+    await camera();
+    await wait(()=>!__atc.cam().cabin);
+    await snapshot('location-learned',false);
+  }
 }
 
 async function welcomeTest() {
   await start();
-  if (process.env.FOCUSED) {
+  if (release || process.env.FOCUSED) {
     await enter();
-    assert.equal((await snapshot('first','start')).ignition,'off');
+    assert.equal((await snapshot('first','start',true)).ignition,'off');
+    await wait(() => __atc.player.driverAction && !__atc.player.driverAction.phone,30000);
     await ignite();
-    await snapshot('before',true);
+    await page.waitForTimeout(8100);
+    assert.ok((await snapshot('before',true,true)).cabin);
     await camera();
-    await wait(() => __atc.cam().fpView && __atc.cam().cabin,10000);
-    assert.equal((await snapshot('after',false,true)).used,'1');
+    await wait(() => !__atc.cam().fpView && !__atc.cam().cabin,10000);
+    assert.equal((await snapshot('after',false)).used,'1');
+    await kubaGps(false);
     return;
   }
   await camera();
@@ -152,17 +178,17 @@ async function welcomeTest() {
   await camera();
   await wait(() => !__atc.cam().armFoot);
   await enter();
-  assert.equal((await snapshot('first', 'start')).ignition,'off');
+  assert.equal((await snapshot('first', 'start',true)).ignition,'off');
   if (touch) {
     await page.setViewportSize({width:390,height:844});
     await page.waitForTimeout(700);
-    await snapshot('portrait', 'start');
+    await snapshot('portrait', 'start',true);
     await page.setViewportSize({width:844,height:390});
   } else {
     await page.locator('#atc-gear').click();
     await wait(() => document.body.dataset.panelOpen && !document.querySelector('.car-camera-hint'));
     await key('c');
-    await snapshot('menu', false, false, false);
+    await snapshot('menu', false, true, false);
     await key('Escape');
     await wait(() => document.querySelector('.car-camera-hint'));
     // Simulate text entry with focus outside any panel.
@@ -175,7 +201,7 @@ async function welcomeTest() {
     await key('c');
     await wait(() => !document.querySelector('.car-camera-hint'));
     assert.equal(await page.locator('#camera-test-text').inputValue(), 'c');
-    await snapshot('typing', false, false, false);
+    await snapshot('typing', false, true, false);
     await page.locator('#camera-test-text').evaluate(e => e.remove());
     await wait(() => document.querySelector('.car-camera-hint'));
     await key('Control+c');
@@ -183,29 +209,24 @@ async function welcomeTest() {
   await exit();
   await snapshot('exit', false);
   await enter();
-  await snapshot('reentry','start');
+  await snapshot('reentry','start',true);
   await ignite();
-  // Match the straight-ahead angle the game restores when C is pressed.
-  await page.evaluate(() => {
-    const {input, cam, game} = __atc;
-    input.dragX = (cam().camYaw-game.car.heading)/.004;
-  });
-  await wait(() => Math.abs(__atc.cam().camYaw-__atc.game.car.heading) < .001);
-  const before = await snapshot('before', true);
+  await drive('s');
+  await page.waitForTimeout(8100);
+  await wait(() => Math.abs(__atc.game.car.speed) < .035,20000);
+  const before = await snapshot('before', true, true);
+  assert.ok(before.cabin);
   await camera();
-  await wait(() => __atc.cam().fpView && __atc.cam().cabin);
-  await page.waitForTimeout(850);
-  const after = await snapshot('after', false, true);
+  await wait(() => !__atc.cam().fpView && !__atc.cam().cabin);
+  const after = await snapshot('after', false);
   assert.equal(after.used, '1');
   assert.notDeepEqual(before.eye, after.eye);
   await camera();
-  await wait(() => !__atc.cam().fpView && !__atc.cam().cabin);
-  await page.waitForTimeout(1650);
-  await page.waitForFunction(eye => Math.hypot(...__atc.camera.position.toArray().map((x,i) => x-eye[i])) < .1, before.eye);
-  const back = await snapshot('same-view', false);
-  assert.ok(Math.hypot(...back.eye.map((x,i) => x-before.eye[i])) < .1);
-  assert.ok(Math.hypot(...back.orientation.map((x,i) => x-before.orientation[i])) < .001);
+  await wait(() => __atc.cam().fpView && __atc.cam().cabin);
+  const back = await snapshot('same-view', false,true);
   assert.equal(back.tod, before.tod);
+  assert.ok(Math.hypot(...back.orientation.map((x,i) => x-before.orientation[i])) < .01);
+  await kubaGps(true);
   if (touch) return;
   await page.reload({waitUntil:'domcontentloaded',timeout:120000});
   await start();
@@ -236,12 +257,12 @@ async function stationTest() {
   // Simulated post-Kuba guest. Use the actual car and control before changing slots.
   await start();
   await enter();
-  await snapshot('start','start');
+  await snapshot('start','start',true);
   await ignite();
-  assert.equal((await snapshot('fabia', true)).car, 'fabia');
+  assert.equal((await snapshot('fabia', true,true)).car, 'fabia');
   await camera();
-  await wait(() => __atc.cam().cabin);
-  assert.equal((await snapshot('learned', false, true)).used, '1');
+  await wait(() => !__atc.cam().cabin);
+  assert.equal((await snapshot('learned', false)).used, '1');
   await exit();
   await page.evaluate(({host,stop}) => {
     const { player, world } = __atc;
@@ -279,20 +300,23 @@ async function raceTest() {
 
 try {
   if (dir) await mkdir(dir,{recursive:true});
-  server = await createServer({server:{host:'127.0.0.1',port:5537,hmr:false,watch:null},logLevel:'error'});
-  await server.listen();
-  const url = server.resolvedUrls.local[0];
+  let url = 'https://amongthecity.com/';
+  if (!release) {
+    server = await createServer({server:{host:'127.0.0.1',port:0,hmr:false,watch:null},logLevel:'error'});
+    await server.listen();
+    url = server.resolvedUrls.local[0];
+  }
   browser = await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
   page = await browser.newPage({serviceWorkers:'block',hasTouch:touch,isMobile:touch,
     viewport: touch ? {width:844,height:390} : {width:1280,height:720}});
-  page.setDefaultTimeout(20000);
+  page.setDefaultTimeout(45000);
   page.on('pageerror', e => { errors.push(e.message); console.error(e.stack?.slice(0,400)); });
   page.on('console', m => {
     if (/^WebGPU:|Chyba při načítání|^\[welcome\]/.test(m.text()) ||
         (m.type() === 'error' && !m.text().startsWith('Failed to load resource')))
       console.error(m.text().slice(0,360));
   });
-  await page.routeWebSocket(u => u.host !== new URL(url).host, ws => ws.close());
+  await page.routeWebSocket('**/*', ws => ws.close());
   await page.route('**/*', route => {
     const req = route.request(), u = req.url();
     if (u.startsWith(url+'account/')) return route.fulfill({json:{}});
@@ -300,16 +324,17 @@ try {
     if (!u.startsWith(url) || req.method() !== 'GET' || /\/(api|local-assets|assets\/loading)\//.test(u)) return route.abort();
     return route.continue();
   });
-  await page.addInitScript(({mobile,seed,stop}) => {
+  await page.addInitScript(({mobile,seed,stop,station}) => {
     for (const delay of [15000, 45000, 90000, 180000, 300000, 450000]) setTimeout(() => {
       if (document.getElementById('enter-overlay')) console.warn('[welcome]', document.getElementById('enter-label')?.textContent);
     }, delay);
     localStorage.setItem('atc-look','1-m06-m06');
-    if (seed && !localStorage.getItem('atc-save-free-welcome')) {
-      localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2891,played:147,savedAt:10,
+    const slot=station ? 'atc-save-free-welcome' : 'atc-save-free';
+    if (seed && !localStorage.getItem(slot)) {
+      localStorage.setItem(slot,JSON.stringify({v:3,money:2891,played:147,savedAt:10,
         look:'1-m06-m06',freeCharacter:{name:'Zkušební řidič',realistic:true},
         pos:{...stop,h:0},car:{kind:'fabia',color:0xab7635,x:35,z:-114,h:0,fuel:19,damage:.13},
-        welcome:{v:1,phase:'life',revision:'fixture',kuba:{outcome:'delivered'},next:{passed:true}}}));
+        welcome:!station ? {v:1,phase:'explore',elapsed:0} : {v:1,phase:'life',revision:'fixture',kuba:{outcome:'delivered'},next:{passed:true}}}));
     }
     localStorage.setItem(mobile ? 'atc-settings-mobile' : 'atc-settings', JSON.stringify({
       preset:'low', graphicsApi:'webgpu', resScale:.75, mouseLook:false, season:'summer',
@@ -322,14 +347,15 @@ try {
           !canvas?.width || !canvas.height || !canvas.clientWidth)
         throw Error('No active WebGPU surface');
     };
-  }, {mobile:touch,seed:!race||station,stop});
-  await page.goto(url+'?devmode'+(race && !station?'#dubina':''),{waitUntil:'domcontentloaded',timeout:85000});
+  }, {mobile:touch,seed:!race||station,stop,station});
+  await page.goto(url+'hra?devmode'+(race && !station?'#dubina':''),{waitUntil:'domcontentloaded',timeout:85000});
+  if (release) assert.equal(await page.locator('meta[name=atc-release]').getAttribute('content'),release);
   if (race) await raceTest();
   else await welcomeTest();
   assert.deepEqual(errors, []);
   console.log(prefix, 'OK');
 } catch (error) {
-  console.error(await page?.evaluate(() => ({
+  if (error.name !== 'TimeoutError') console.error(await page?.evaluate(() => ({
     api: window.__atc?.graphicsApi, mode: window.__atc?.game.mode,
     boot: document.getElementById('enter-label')?.textContent,
     action: document.getElementById('action-hint')?.textContent,

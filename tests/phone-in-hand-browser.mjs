@@ -225,6 +225,7 @@ try {
     return route.continue();
   });
   await page.addInitScript(({mobile,seed,stop}) => {
+    localStorage.setItem('atc-car-camera-used','1'); // Start outside for the manual camera switch.
     for (const delay of [15000, 45000, 90000, 180000, 300000, 450000]) setTimeout(() => {
       if (document.getElementById('enter-overlay')) console.warn('[welcome]', document.getElementById('enter-label')?.textContent);
     }, delay);

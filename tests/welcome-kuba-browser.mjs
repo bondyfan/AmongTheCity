@@ -126,12 +126,11 @@ try {
   await page.keyboard.press('e');
   await wait(()=>__atc.game.car && !__atc.player.doorAnim,14000);
   if (HANDOVER && !TOUCH) {
-    await page.locator('.car-camera-hint').waitFor();
+    await page.locator('.car-view-hint').waitFor();
+    assert.ok(await page.evaluate(()=>__atc.cam().fpView));
     await shot('camera-tip');
     await page.keyboard.press('c');
-    await wait(()=>__atc.cam().fpView && !document.querySelector('.car-camera-hint'));
-    await page.keyboard.press('c');
-    await wait(()=>!__atc.cam().fpView);
+    await wait(()=>!__atc.cam().fpView && !document.querySelector('.car-view-hint'));
   }
   if (await page.evaluate(()=>__atc.game.car.ignition==='off')) await page.keyboard.press('f',{delay:700});
   await wait(()=>__atc.game.car.ignition==='running',6000);

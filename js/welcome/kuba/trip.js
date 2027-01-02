@@ -222,6 +222,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, passed = missio
     call?.dispose();
     call = null;
     expected = !state.awaitClean;
+    if (expected) ctx.onKubaLocation?.(ctx.worldMap?.waypoint);
   }
 
   function startPickup() {

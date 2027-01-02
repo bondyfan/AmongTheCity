@@ -181,6 +181,26 @@ test('offer waits for control, reload is silent and a decline allows a later cal
   assert.equal(wallet.money(),2500);
 });
 
+test('only an accepted call with the route set sends the exact pin to the camera hint',()=>{
+  const {ctx,tick,mod} = start();
+  const pins=[];
+  ctx.onKubaLocation = pin => pins.push(pin);
+  ctx.navigateToKuba = () => {
+    ctx.worldMap.setWaypoint(PAVEMENT.x,PAVEMENT.z);
+    mod.onMyWay();
+    return true;
+  };
+  tick();
+  assert.ok(mod.answer());
+  ctx.decide(false);
+  assert.deepEqual(pins,[]);
+  assert.ok(mod.begin());
+  ctx.decide(true);
+  assert.equal(pins.length,1);
+  assert.equal(pins[0],ctx.worldMap.waypoint);
+  assert.deepEqual(pins[0],PAVEMENT);
+});
+
 test('an ignored ring becomes one persistent callback with no forced navigation',()=>{
   const {ctx,state,tick,mod,events} = start();
   ctx.worldMap.setWaypoint(15,35);

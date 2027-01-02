@@ -72,6 +72,7 @@ try {
     return u.startsWith(url) && r.request().method()==='GET' ? r.continue() : r.abort();
   });
   await page.addInitScript(()=>{
+    localStorage.setItem('atc-car-camera-used','1'); // Start outside for the manual camera switch.
     localStorage.setItem('atc-settings',JSON.stringify({v:2,preset:'medium',graphicsApi:'webgpu',
       season:'summer',weather:'clear',resScale:1,mouseLook:false,volume:0,chatter:false,chatVoice:false}));
     localStorage.setItem('atc-save-free',JSON.stringify({v:3,money:2500,played:130,savedAt:10,pos:{x:25,z:-122,h:Math.PI}}));

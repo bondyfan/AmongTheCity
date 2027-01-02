@@ -40,6 +40,7 @@ try {
     return r.continue();
   });
   await page.addInitScript(()=>{
+    localStorage.setItem('atc-car-camera-used','1'); // Start outside for the manual camera switch.
     localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',preset:'medium',v:2,
       season:'summer',weather:'clear',resScale:1,volume:0,mouseLook:false,chatter:false,chatVoice:false}));
     localStorage.setItem('atc-look-free','1-m06-m06');

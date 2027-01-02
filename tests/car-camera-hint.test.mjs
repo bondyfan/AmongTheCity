@@ -14,7 +14,7 @@ function fixture(t, touch = false) {
     getElementById: id => id === 'hud' ? { append: el => hud.add(el) } : doc.loading,
     querySelector: q => q.startsWith('.db-count') ? doc.cue : button,
     createElement: tag => ({
-      tag, setAttribute() {}, append(...children) { this.children = children; }, remove() { hud.delete(this); },
+      tag, children:[], setAttribute() {}, append(...children) { this.children.push(...children); }, remove() { hud.delete(this); },
     }),
   };
   const originals = ['document', 'localStorage'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
@@ -33,8 +33,10 @@ function fixture(t, touch = false) {
   });
   const create = () => createCarCameraHint({ touch, blocked: () => doc.blocked });
   const hint = create();
-  const frame = () => { hint.update(game, player,hud.size||styles.size ? 0 : 5); return hud.size; };
-  return { game, player, doc, hint, create, frame, hud, disk, styles };
+  const frame = (fp = false, pin) => { hint.update(game, player, fp, pin); return hud.size; };
+  const labels = () => [...hud].flatMap(h => h.children.map(row =>
+    row.children.map(c => c.textContent ?? c).join('')));
+  return { game, player, doc, hint, create, frame, hud, disk, styles, labels };
 }
 
 test('only the seated driver, not an approach, a passenger or another machine', t => {
@@ -53,8 +55,10 @@ test('only the seated driver, not an approach, a passenger or another machine', 
     assert.equal(frame(), 0);
     assert.equal(hint.canSwitch(game, player), false);
   }
+  assert.ok(!hint.startInCabin({armourKind:'tank'}));
   for (const kind of ['truck','bus','trolleybus','semi']) {
     game.car = player.inCar = { kind };
+    assert.ok(!hint.startInCabin(game.car));
     assert.equal(frame(), 0);
     hint.switched(game.car);
   }
@@ -64,10 +68,10 @@ test('only the seated driver, not an approach, a passenger or another machine', 
 });
 
 test('temporary interruptions, changing vehicles and many frames never acknowledge the hint', t => {
-  const { doc, hint, frame, hud, disk, game, player } = fixture(t);
+  const { doc, hint, frame, hud, disk, game, player, labels } = fixture(t);
   assert.equal(frame(), 1);
   const [first] = hud;
-  assert.equal(first.children.map(c => c.textContent ?? c).join(''), 'Stiskni C pro přepnutí kamery');
+  assert.deepEqual(labels(), ['Stiskni C pro změnu pohledu']);
   for (let i=0; i<5000; i++) frame();
   assert.deepEqual([...hud], [first]);
   for (const [k, v] of Object.entries({ blocked:true, 'story-cinema':true, 'db-arriving':true, loading:true, hidden:true,
@@ -91,13 +95,16 @@ test('temporary interruptions, changing vehicles and many frames never acknowled
 test('one switch per local profile, across the temporary race career, reload and another car', t => {
   const { game, player, hint, create, frame, hud, disk } = fixture(t);
   useSaves({ uid: 'one' });
+  assert.ok(hint.startInCabin(game.car));
   assert.equal(frame(), 1);
   hint.switched(game.car);
   assert.equal(hud.size, 0);
   game.car = player.inCar = { kind: 'fabia' };
   assert.equal(frame(), 0);
   game.car = player.inCar = { kind: 'octavia', ignition:'running', speed:5 };
-  create().update(game, player);
+  const again = create();
+  assert.equal(again.startInCabin(game.car),false);
+  again.update(game, player);
   assert.equal(hud.size, 0);
   assert.deepEqual([...disk], [['atc-save-free-welcome', 'original'], ['one:atc-car-camera-used-start','1'], ['one:atc-car-camera-used', '1']]);
   useSaves({ uid: 'two' });
@@ -136,13 +143,12 @@ test('each new roster character learns C independently of the original profile',
   hint.switched(game.car);
   hint.character(a);
   assert.equal(frame(),1);
-  hint.update(game,player,4);
   doc.blocked=true;
-  hint.update(game,player,8);
+  assert.equal(frame(),0);
   doc.blocked=false;
   assert.equal(frame(),1);
-  hint.update(game,player,3.2);
-  assert.equal(hud.size,0);
+  assert.ok(hint.startInCabin(game.car));
+  hint.switched(game.car);
   assert.equal(frame(),0);
   hint.character(b);
   assert.equal(frame(),1);
@@ -150,65 +156,80 @@ test('each new roster character learns C independently of the original profile',
   const again=create();
   for (const id of [a,b]) {
     again.character(id);
-    again.update(game,player,.1);
+    assert.equal(again.startInCabin(game.car),false);
+    again.update(game,player);
     assert.equal(hud.size,0);
   }
 });
 
-test('hold F first, wait for the motor and actual movement before counting five seconds',t=>{
-  const {game,player,hint,hud}=fixture(t);
+test('the first driver gets C at rest alongside F and keeps it through ignition and driving',t=>{
+  const {game,hint,frame,labels,disk}=fixture(t);
   const car=game.car;
-  const step=dt=>hint.update(game,player,dt);
-  const text=()=>[...hud][0]?.children.map(c=>c.textContent ?? c).join('');
   Object.assign(car,{speed:0,ignition:'off',fuel:30});
-  step(15);
-  assert.equal(text(),'Podrž F pro nastartování');
-  car.ignition='cranking';
-  step(2);
-  assert.equal(hud.size,0);
-  car.ignition='running';
-  step(60);
-  assert.equal(hud.size,0);
-  car.speed=-1;
-  step(4.9);
-  assert.equal(hud.size,0);
-  step(.11);
-  assert.equal(text(),'Stiskni C pro přepnutí kamery');
+  assert.ok(hint.startInCabin(car));
+  frame(true);
+  assert.deepEqual(labels(),['Stiskni C pro změnu pohledu','Podrž F pro nastartování']);
+  for (const [ignition,speed] of [['cranking',0],['running',0],['running',12],['off',0]]) {
+    Object.assign(car,{ignition,speed});
+    frame(true);
+    assert.deepEqual(labels(),['Stiskni C pro změnu pohledu']);
+    assert.equal(disk.get('atc-car-camera-used'),undefined);
+  }
   hint.switched(car);
-  Object.assign(car,{speed:0,ignition:'off'});
-  step(10);
-  assert.equal(hud.size,0);
+  assert.deepEqual(labels(),[]);
+  assert.equal(hint.startInCabin(car),false);
 });
 
-test('switching camera before ignition leaves the first start hint visible', t => {
-  const {game,player,hint,hud,disk,styles} = fixture(t,true);
-  const car = game.car;
-  Object.assign(car,{speed:0,ignition:'off'});
-  hint.update(game,player,1);
-  hint.switched(car);
-  assert.equal(hint.starting,true);
-  assert.equal([...hud][0].children[1].textContent,'Světla');
-  assert.equal(disk.get('atc-car-camera-used-start'),undefined);
-  Object.assign(car,{ignition:'running',speed:2});
-  hint.update(game,player,6);
-  assert.equal(hud.size,0);
-  assert.equal(styles.size,0);
-  assert.equal(disk.get('atc-car-camera-used-start'),'1');
-});
+for (const touch of [false,true]) {
+  test('switching before ignition keeps only the start hint, touch='+touch,t=>{
+    const {game,hint,frame,labels,disk,styles} = fixture(t,touch);
+    const car = game.car;
+    Object.assign(car,{speed:0,ignition:'off'});
+    frame(true);
+    assert.equal(styles.has('car-camera-tip'),touch);
+    hint.switched(car);
+    assert.equal(hint.starting,true);
+    assert.deepEqual(labels(),[touch?'Podrž Světla pro nastartování':'Podrž F pro nastartování']);
+    assert.equal(disk.get('atc-car-camera-used-start'),undefined);
+    assert.equal(styles.size,0);
+    car.ignition='running';
+    assert.equal(frame(),0);
+    assert.equal(disk.get('atc-car-camera-used-start'),'1');
+  });
 
-test('interrupting the engine resets the countdown and time in menus does not advance it', t => {
-  const {game,player,hint,hud,doc} = fixture(t);
-  const step = dt => hint.update(game,player,dt);
-  step(4);
-  Object.assign(game.car,{speed:0,ignition:'off'});
-  step(3);
-  Object.assign(game.car,{speed:2,ignition:'running'});
-  step(2);
-  doc.blocked = true;
-  step(10);
-  doc.blocked = false;
-  step(2.9);
-  assert.equal(hud.size,0);
-  step(.11);
-  assert.equal(hud.size,1);
+  test('Kuba sends a separate GPS tip only outside the cabin, touch='+touch,t=>{
+    const {game,player,hint,frame,labels,styles,doc} = fixture(t,touch);
+    const car = game.car, pin = {x:120,z:45};
+    hint.switched(car);
+    assert.equal(frame(false,pin),0);
+    hint.kubaLocation(pin);
+    frame(true,pin);
+    assert.deepEqual(labels(),[]);
+    assert.equal(frame(false,pin),0);
+    game.car=player.inCar=null;
+    hint.kubaLocation(pin);
+    assert.equal(frame(false,pin),0);
+    game.car=player.inCar=car;
+    doc.blocked=true;
+    assert.equal(frame(false,pin),0);
+    doc.blocked=false;
+    frame(false,pin);
+    assert.deepEqual(labels(),[touch?'Klepni na Kamera pro zobrazení GPS':'Stiskni C pro zobrazení GPS']);
+    assert.equal(styles.has('car-camera-tip'),touch);
+    hint.switched(car);
+    assert.deepEqual(labels(),[]);
+    assert.equal(styles.size,0);
+    assert.equal(frame(false,pin),0);
+    hint.kubaLocation(pin);
+    assert.equal(frame(false,pin),1);
+    assert.equal(frame(false,{...pin}),0);
+  });
+}
+
+test('first entry after receiving a pin shows only the ordinary camera lesson',t=>{
+  const {hint,frame,labels}=fixture(t);
+  const pin={};
+  hint.kubaLocation(pin);
+  frame(true,pin);
+  assert.deepEqual(labels(),['Stiskni C pro změnu pohledu']);
 });

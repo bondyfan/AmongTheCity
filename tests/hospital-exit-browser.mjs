@@ -45,6 +45,7 @@ try {
     return r.continue();
   });
   await page.addInitScript(()=>{
+    localStorage.setItem('atc-car-camera-used','1'); // Start outside for the manual camera switch.
     Object.defineProperty(navigator,'hardwareConcurrency',{value:2});
     localStorage.setItem('atc-settings',JSON.stringify({preset:'medium',graphicsApi:'webgpu',mouseLook:false,
       resScale:1,volume:0,season:'summer',weather:'clear',v:2}));

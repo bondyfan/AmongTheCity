@@ -1223,7 +1223,7 @@ const BASE_FOV = 55;
 // A vehicle has its own switch. Walking preferences survive the ride,
 // and an indoor override lasts until the player steps outside.
 let fpView = false;
-let pendingPhoneCar = null;
+let pendingPhonePlacement = null;
 const FP_FOV = 68;
 const driverView = makeDriverView();
 const firstPerson = new FirstPerson();
@@ -2738,7 +2738,7 @@ input.onKey('KeyE', () => {
           return;
         }
         game.car = car;
-        if (classicCabin(car.kind)) pendingPhoneCar=car;
+        if (classicCabin(car.kind)) pendingPhonePlacement = { car, glance:true };
         if (car.armourKind) {
           car.armourTheft=false;
           camInit=false; fpView=false; camYaw=car.heading; camPitch=.23;
@@ -2748,7 +2748,7 @@ input.onKey('KeyE', () => {
         if (net && !Number.isInteger(car.parkIdx)) car.pickup = [+car.x.toFixed(2), +car.z.toFixed(2)];
         const serviceTaken = service && ambulance.steal(car);
         crimeLaw?.takeVehicle(car, { theft, inTraffic, serviceTaken });
-        if (meeting?.driving(car)) fpView = true;
+        if (meeting?.driving(car) || carCameraHint.startInCabin(car)) enterCabin(car);
         // Claimed from onSeated for the same reason the helicopter is: the
         // walk-up is cancellable, and taking a car off everybody else's street
         // because somebody started strolling towards it is worse than the race
@@ -3047,18 +3047,20 @@ input.onKey('KeyC', () => {
     carCameraHint.switched(v);
     return;
   }
-  fpView = !fpView;
-  if (player.driverAction?.phone) player.driverAction.phone.glance=false;
+  if (fpView) fpView = false;
+  else enterCabin(v);
+  // A quick C while the door is closing also cancels the upcoming glance.
+  if (pendingPhonePlacement?.car === v) pendingPhonePlacement.glance = false;
+  if (player.driverAction?.phone) player.driverAction.phone.glance = false;
   if (game.car) carCameraHint.switched(v);
-  // Come up looking down the ROAD on both axes. Pitch alone was not enough:
-  // camYaw carries whatever bearing the chase cam was orbiting at, and the FP
-  // branch only CLAMPS it to ±FP_YAW — so pressing C after dragging the boom
-  // round to the car's nose used to open first person staring out of the side
-  // window at a hard 100°, with the auto-recentre unable to help while parked
-  // (it only runs above 1.5 m/s). Snapping to the heading costs nothing: the
-  // head is an offset from the nose in this mode, and zero is its home.
-  if (fpView) { fpPitch = headYaw = 0; camYaw = v.heading; }
 });
+
+function enterCabin(car) {
+  fpView = true;
+  // Face the road even if the player orbited the parked car from the front.
+  fpPitch = headYaw = 0;
+  camYaw = car.heading;
+}
 
 // world-space seat anchor for the net layer (window.__atc is built at the
 // bottom of this module, so hang the hook on the microtask after evaluation)
@@ -3209,7 +3211,7 @@ function combatInput(dt) {
     !player.boarding && !player.exiting && !player.doorAnim && !player.ragdoll ? game.car : null;
   const passenger = passengerRide(player);
   const current = player.driverAction;
-  if (pendingPhoneCar!==game.car) pendingPhoneCar=null;
+  if (pendingPhonePlacement && pendingPhonePlacement.car !== game.car) pendingPhonePlacement = null;
   if (current?.car !== (car ?? passenger) || (current && current.passenger?.seat !== (passenger ? player.seat : undefined))) {
     if (player.driverAction) {
       player.driverAction.detach();
@@ -3220,10 +3222,11 @@ function combatInput(dt) {
       !passenger ? null : passenger.pillion ? passengerActions(player,passenger) :
       passenger.rotorSpeed!==undefined ? passengerActions(player,passenger,localSeatAnchor(passenger,player.seat)) :
       passengerActions(player,passenger,eyeAnchor(passenger,player.seat),cabinSpec(passenger.kind));
-    if (car && car===pendingPhoneCar) {
+    if (car && car === pendingPhonePlacement?.car) {
       const driver=player.driverAction;
       driver.phone=new PhonePlacement(driver.eye,driver.spec,()=>playRatchet(audioGraph()));
-      pendingPhoneCar=null;
+      driver.phone.glance = pendingPhonePlacement.glance;
+      pendingPhonePlacement = null;
     }
   }
   const pressed = input.takeLeftPressed();
@@ -4030,7 +4033,7 @@ function updateHud(dt) {
     : footCombat.armed ? 'armed' : 'foot',
     station && (fuel.fuelTypeOf(game.car) !== 'elektro' || pumpBrand(station.n).dc),
     !!streetDoorTarget() && !huntOffer()?.alt);
-  carCameraHint.update(game, player, dt);
+  carCameraHint.update(game, player, fpView, worldMap?.waypoint);
   updateRadio(radioSeat(), getSettings().volume === 0, fpView);
   $id('tod-clock').textContent = todClock(tod());
   if (waterPlay?.ride) {
@@ -7470,6 +7473,7 @@ function failureHost() {
 function mountWelcome() {
   const host = Object.assign(careerHost(), {
     ...failureHost(),
+    onKubaLocation: carCameraHint.kubaLocation,
     camera, renderer, phone, wallet, career, vitals, wanted, showPhone, bikes,
     storyCars: heistHost, speakClip, express, tickets, ticketScreen, resetMissionPlayer,
     exitThroughDoor(car) {
