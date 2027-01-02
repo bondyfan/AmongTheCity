@@ -11,6 +11,7 @@ test('landscape Safari distinguishes usable height from a visible toolbar on eit
     assert.equal(toolbarState(screen,956,440,view(376)), 'bars');
     assert.equal(toolbarState(screen,956,440,view(440)), 'expanded');
     assert.equal(toolbarState(screen,956,440,view(419,20)), 'expanded');
+    assert.equal(toolbarState(screen,956,376,{height:376}), 'bars');
     assert.equal(toolbarState(screen,956,376,null), 'bars');
     assert.equal(toolbarState(screen,956,440,null), 'expanded');
   }
@@ -19,6 +20,8 @@ test('landscape Safari distinguishes usable height from a visible toolbar on eit
 test('portrait, keyboard, editing, zoom and split view cannot request a swipe', () => {
   assert.equal(toolbarState(phone,440,956,view(956)), 'unknown');
   assert.equal(toolbarState(phone,956,376,view(141)), 'unknown');
+  assert.equal(toolbarState(phone,956,440,view(190,250)), 'unknown');
+  assert.equal(toolbarState(phone,956,440,{}), 'unknown');
   assert.equal(toolbarState(phone,956,376,view(376),true), 'unknown');
   assert.equal(toolbarState(phone,956,440,view(357,0,1.25)), 'unknown');
   assert.equal(toolbarState(phone,667,375,view(375)), 'unknown');

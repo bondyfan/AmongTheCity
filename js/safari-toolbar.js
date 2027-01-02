@@ -6,13 +6,13 @@ export function toolbarState(screen, width, height, viewport, editing) {
   const long = Math.max(screen.width, screen.height);
   if (!short || editing || width <= height || Math.abs(width - long) > 4 ||
       Math.abs((viewport?.scale ?? 1) - 1) > .02) return 'unknown';
-  const visible = viewport ? viewport.height + Math.max(0, viewport.offsetTop) : height;
+  const visible = viewport ? viewport.height + Math.max(0, viewport.offsetTop ?? 0) : height;
   const gap = short - visible;
-  if (gap < -4 || gap > short * .38 || height - visible > 110) return 'unknown';
+  if (!Number.isFinite(gap) || gap < -4 || gap > short * .38 || height - (viewport?.height ?? height) > 110) return 'unknown';
   return gap > 20 ? 'bars' : 'expanded';
 }
 
-export function safariToolbar(allowed, activate, nativeAvailable) {
+export function safariToolbar(allowed, activate, nativeAvailable, onChange) {
   if (window !== window.top || !/iPhone|iPod/.test(navigator.userAgent) ||
       !/Safari\//.test(navigator.userAgent) || /CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent)) return;
   const root = document.documentElement;
@@ -20,9 +20,20 @@ export function safariToolbar(allowed, activate, nativeAvailable) {
   swipe.type = 'button';
   swipe.id = 'atc-safari-swipe';
   swipe.hidden = true;
-  swipe.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10l7-7 7 7M12 3v16M7 21h10"/></svg>' +
-    '<span>Skryj lištu Safari<small>Přejeď tady nahoru</small></span>';
+  swipe.innerHTML = `
+    <span class="swipe-track" aria-hidden="true">
+      <svg viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 11 14 3l10 8"/><path d="M4 21l10-8 10 8"/>
+      </svg>
+      <span class="swipe-grip"></span>
+    </span>
+    <span>Táhni nahoru<small>Skryj lištu Safari</small></span>`;
+  swipe.setAttribute('aria-label', nativeAvailable ? 'Táhni nahoru pro skrytí lišty Safari nebo klepni pro celou obrazovku'
+    : 'Táhni nahoru pro skrytí lišty Safari nebo klepni pro návod');
   swipe.onclick = () => activate(swipe);
+  swipe.addEventListener('keydown', event => {
+    if (event.code === 'Space') event.stopPropagation();
+  });
   // WebKit can pan the scrollable menu underneath the fixed button. Keep
   // menu scrolling available everywhere except during a swipe on the hint.
   swipe.addEventListener('touchstart', () => {
@@ -37,6 +48,7 @@ export function safariToolbar(allowed, activate, nativeAvailable) {
   document.body.append(swipe);
 
   let frame, timeout, settling, expired = false, fallback = !nativeAvailable;
+  let expanded = state() === 'expanded';
   function state() {
     const active = document.activeElement;
     return toolbarState(screen, innerWidth, innerHeight, window.visualViewport,
@@ -63,11 +75,21 @@ export function safariToolbar(allowed, activate, nativeAvailable) {
   }
   function measure() {
     frame = 0;
-    if (!fallback || !allowed() || document.body.dataset.panelOpen) return show(false);
-    const view = state();
+    if (!allowed()) return show(false);
     // Safari can transiently report the height of the whole scrollable
     // document while it hands the gesture off from the menu.
     if (root.classList.contains('safari-drag')) return;
+    const view = state();
+    // Keep the last reliable reading while the keyboard changes the viewport.
+    if (view !== 'unknown' && expanded !== (view === 'expanded')) {
+      expanded = view === 'expanded';
+      onChange();
+    }
+    const menu = document.getElementById('atc-menu');
+    // Hide the fixed hint when scrolling the menu credits or opening a panel.
+    if (document.body.dataset.panelOpen || menu?.inert || menu?.scrollTop > 4 ||
+        menu?.classList.contains('atc-menu-out')) return show(false);
+    if (!menu && !fallback) return show(false);
     if (view === 'expanded') {
       expired = false;
       // Wait until momentum scrolling stops. Locking on the first resize
@@ -82,7 +104,7 @@ export function safariToolbar(allowed, activate, nativeAvailable) {
         return;
       }
     }
-    show(!expired && view === 'bars');
+    show(view === 'bars' && (!!menu || !expired));
   }
   function schedule() {
     if (!frame) frame = requestAnimationFrame(measure);
@@ -102,13 +124,22 @@ export function safariToolbar(allowed, activate, nativeAvailable) {
   }
   document.addEventListener('focusin', schedule);
   document.addEventListener('focusout', schedule);
+  document.addEventListener('scroll', event => {
+    if (event.target.id === 'atc-menu') schedule();
+  }, { capture: true, passive: true });
   window.addEventListener('pagehide', hide);
   window.addEventListener('pageshow', rearm);
+  window.addEventListener('orientationchange', schedule);
   document.addEventListener('visibilitychange', () => document.hidden ? hide() : rearm());
   document.addEventListener('atc:orientation', () => allowed() ? rearm() : hide());
   new MutationObserver(schedule).observe(document.body, {
     childList:true, attributes:true, attributeFilter:['data-panel-open'],
   });
   schedule();
-  return { schedule, retry() { fallback = true; rearm(); }, expanded: () => state() === 'expanded' };
+  return {
+    schedule,
+    retry() { fallback = true; rearm(); },
+    dismiss() { fallback = false; },
+    expanded: () => expanded,
+  };
 }

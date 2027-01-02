@@ -26,8 +26,8 @@ function fullscreenRequest() {
     return () => root.webkitRequestFullscreen();
 }
 
-function canEnter() {
-  return !optedOut && !needsLandscape && !document.hidden && !fullscreenElement() && !onHomeScreen();
+function inBrowser() {
+  return !needsLandscape && !document.hidden && !fullscreenElement() && !onHomeScreen();
 }
 
 // Navigation from the landing page doesn't carry a tap into /hra. A direct
@@ -47,7 +47,7 @@ function enterOnPlay(event) {
   } else if (target.closest?.('#atc-menu .atc-menu-btn')) step = 'menu';
   else if (target.closest?.('.fp .fp-play')) step = 'character';
   else return;
-  if (attempted.has(step) || !canEnter() || toolbar?.expanded()) return;
+  if (attempted.has(step) || !inBrowser() || toolbar?.expanded()) return;
   attempted.add(step);
   enterFullscreen();
 }
@@ -70,7 +70,7 @@ async function enterFullscreen(button) {
   } catch { /* The same swipe and manual controls remain usable. */ }
   requesting = false;
   refresh();
-  if (!fullscreenElement() && canEnter()) {
+  if (!optedOut && inBrowser() && !toolbar?.expanded()) {
     toolbar?.retry();
     if (button?.isConnected) fullscreenHelp(button);
   }
@@ -83,7 +83,11 @@ function refresh() {
   if (wasFull && !full && !document.hidden && !interrupted) {
     if (toolbar && performance.now()-nameFocusedAt < 1200)
       attempted.delete('character');
-    else optedOut = true;
+    else {
+      // Respect a manual exit during play. The menu still offers a deliberate swipe.
+      optedOut = true;
+      toolbar?.dismiss();
+    }
     nameFocusedAt = -Infinity;
   }
   interrupted = full && (document.hidden || needsLandscape);
@@ -91,8 +95,10 @@ function refresh() {
   toolbar?.schedule();
   const standalone = MOBILE && !full && onHomeScreen();
   const guide = MOBILE && !full && !standalone && !fullscreenRequest() && window === window.top;
+  // Only the native API can offer an exit. Keep it in settings on mobile.
+  const hideTop = MOBILE && (full || !!toolbar?.expanded());
   for (const button of document.querySelectorAll('.atc-fullscreen')) {
-    button.hidden = standalone;
+    button.hidden = standalone || (hideTop && (guide || !button.closest('#atc-set')));
     const locked = !full && !!document.pointerLockElement && button.parentElement?.id === 'hud';
     button.setAttribute('aria-pressed', String(full));
     const label = full ? 'Zpět do okna' : guide ? 'Jak skrýt lišty' :
@@ -151,7 +157,7 @@ function fullscreenHelp(button) {
       const retry = el('button', 'atc-btn', 'Zkusit přejetí');
       retry.onclick = () => { panel.close(); toolbar.retry(); };
       panel.body.append(el('p', 'atc-toolbar-help',
-        'Přejeď prstem nahoru po šipce u nápisu „Skryj lištu Safari“.'), retry);
+        'Polož prst na oranžové madlo a táhni nahoru ve směru šipek.'), retry);
     }
     panel.body.append(el('p', 'atc-toolbar-help',
       'Lištu můžeš skrýt i ručně. V Safari otevři Nabídku stránky a zvol Skrýt panel nástrojů.'));
@@ -236,7 +242,7 @@ export function appMenuActions() {
 export function initWebApp() {
   document.getElementById('hud')?.append(fullscreenControl());
   if (MOBILE) {
-    toolbar = safariToolbar(canEnter, toggleFullscreen, !!fullscreenRequest());
+    toolbar = safariToolbar(inBrowser, toggleFullscreen, !!fullscreenRequest(), refresh);
     if (toolbar) document.addEventListener('focusin', event => {
       if (event.target.matches?.('.fp-name input')) nameFocusedAt = performance.now();
     });

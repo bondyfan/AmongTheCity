@@ -53,16 +53,64 @@ html.mobile:is(.safari-pan, .safari-offset) body::after {
 html.mobile.safari-offset body { overflow: visible; }
 #atc-safari-swipe:not([hidden]) {
   position: fixed; z-index: 41; top: max(64px, 30dvh); left: 50%; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 9px; padding: 8px 13px;
+  display: flex; align-items: center; gap: 12px; padding: 7px 17px 7px 7px;
   touch-action: pan-y; cursor: pointer; -webkit-tap-highlight-color: transparent;
-  background: #0c141ff2; color: #fffaf3; border: 1px solid #ffffff47; border-radius: 14px;
-  box-shadow: 0 4px 16px #0004; text-align: left; font: 750 14px/1.3 system-ui, sans-serif;
+  background: linear-gradient(115deg,#182637f7,#090e14ed); color: #fffaf3;
+  border: 1px solid #fff4; border-radius: 19px; box-shadow: 0 5px 20px #0005;
+  text-align: left; font: 800 16px/1.2 system-ui,sans-serif; letter-spacing: -.025em;
 }
 body:has(#atc-menu:not(.atc-menu-out)) #atc-safari-swipe:not([hidden]) {
-  left: auto; right: var(--edge-r); top: 40dvh; transform: translateZ(0);
+  left: auto; right: max(4.7vw, var(--edge-r)); top: max(calc(var(--edge-t) + 99px), 44dvh);
+  transform: translateY(-50%);
 }
-#atc-safari-swipe svg { width: 23px; color: #ff984f; }
-#atc-safari-swipe small { display: block; color: #ffcfaa; font-weight: 550; font-size: 12px; }
+#atc-safari-swipe:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+#atc-safari-swipe > span { pointer-events: none; }
+#atc-safari-swipe small {
+  display: block; margin-top: 4px; color: #ffd1ab; font: 550 13px/1.2 system-ui,sans-serif; letter-spacing: 0;
+}
+#atc-safari-swipe .swipe-track {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  width: 52px; height: 72px; padding: 8px 0 10px; box-sizing: border-box; border-radius: 12px;
+  background: linear-gradient(#ff984f08,#ff984f35), #080e17;
+}
+#atc-safari-swipe svg { width: 25px; color: #ff984f; }
+#atc-safari-swipe path + path { opacity: .6; }
+.swipe-grip {
+  width: 36px; height: 7px; border-radius: 8px; background: #ff984f;
+  box-shadow: 0 0 12px #ff852f77, inset 0 1px #ffdaac;
+}
+/* A fingertip traces the pan. The grip and label never move out from under a touch. */
+@media (prefers-reduced-motion: no-preference) {
+  .swipe-track::after {
+    content: ''; position: absolute; bottom: 7px; width: 13px; height: 13px;
+    background: #fffaf3; border-radius: 50%; box-shadow: 0 0 0 5px #ffae6655, 0 0 12px #ff9748;
+    animation: safari-finger 2.4s ease-in-out infinite;
+  }
+  #atc-safari-swipe svg { animation: safari-lift 2.4s ease-in-out infinite; }
+  @keyframes safari-finger {
+    0%, 12%, 76%, 100% { opacity: 0; transform: scale(.65); }
+    23%, 30% { opacity: 1; transform: scale(1); }
+    60% { opacity: 1; transform: translateY(-28px); }
+    72% { opacity: 0; transform: translateY(-35px) scale(.8); }
+  }
+  @keyframes safari-lift {
+    0%, 32%, 90%, 100% { transform: none; }
+    62% { transform: translateY(-5px); color: #ffe0be; }
+  }
+}
+.safari-drag #atc-safari-swipe { border-color: #ff984f; }
+.safari-drag .swipe-track::after { display: none; }
+.mobile #atc-menu.pardubice .atc-menu-sub { max-width: var(--column); }
+/* Regional menus center the card. Leave a separate lane for the gesture. */
+.safari-pan #atc-menu:not(.pardubice) .atc-menu-inner {
+  padding-left: var(--edge-l); padding-right: calc(max(4.7vw, var(--edge-r)) + 206px);
+}
+.safari-pan #atc-menu:not(.pardubice) .atc-menu-title { font-size: 4.1vw; }
+@media (max-width: 700px), (max-height: 315px) {
+  #atc-safari-swipe:not([hidden]) { gap: 8px; font-size: 14px; padding: 4px 11px 4px 4px; }
+  #atc-safari-swipe .swipe-track { width: 44px; }
+  #atc-safari-swipe small { font-size: 12px; }
+}
 .mobile #hud > .atc-fullscreen:not([hidden]) {
   width: 42px; min-width: 42px; height: 42px; min-height: 42px; padding: 0;
   right: calc(var(--edge-r) + 48px);

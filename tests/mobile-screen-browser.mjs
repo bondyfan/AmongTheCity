@@ -53,14 +53,24 @@ async function swipe() {
     document.getElementById('atc-menu')].map(e => getComputedStyle(e).touchAction));
   await rotate(wide);
   await prompt.waitFor({state:'hidden'});
+  await fullscreen().waitFor({state:'hidden'});
   const normalPan = await pan();
   await rotate(bars);
   await prompt.waitFor({state:'visible'});
   assert.deepEqual(await pan(), ['pan-y','pan-y','pan-y','none','pan-y']);
   const fixed = () => page.locator('.atc-welcome').boundingBox();
   const before = await fixed();
-  const box = await prompt.boundingBox();
+  const box = await prompt.locator('.swipe-grip').boundingBox();
   assert.ok(box.x > before.x + before.width);
+  assert.ok(await fullscreen().isVisible());
+  const animations = () => prompt.evaluate(e => e.getAnimations({subtree:true}).map(a => a.animationName));
+  assert.ok((await animations()).includes('safari-finger'));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.deepEqual(await animations(),[]);
+  assert.ok(await prompt.locator('svg').isVisible());
+  assert.match(await prompt.innerText(),/Táhni nahoru/);
+  await snap('swipe-static');
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
   await snap('swipe');
   const cdp = await page.context().newCDPSession(page);
@@ -97,7 +107,10 @@ async function swipe() {
   assert.equal(await page.evaluate(()=>scrollY),360);
   assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),'hidden');
   assert.deepEqual(await pan(), normalPan);
+  assert.equal(await fullscreen().isVisible(),false);
   assert.equal(await fullscreen().getAttribute('aria-pressed'),'false');
+  assert.equal(await page.locator('#hud > .atc-fullscreen').getAttribute('hidden'), '');
+  await snap('swipe-expanded');
   // Tap at the fixed button's visible coordinates, without scrolling it
   // into view. The document is still at the end of its scroll range.
   const play = await fixed();
@@ -108,13 +121,18 @@ async function swipe() {
   await page.locator('.fp').waitFor({state:'hidden'});
   await rotate(bars);
   await prompt.waitFor({state:'visible'});
+  assert.ok(await fullscreen().isVisible());
   await page.evaluate(()=>{
     const field = document.body.appendChild(document.createElement('input'));
     field.id='keyboard-probe';
     field.focus({preventScroll:true});
   });
   await prompt.waitFor({state:'hidden'});
+  await rotate(wide);
+  assert.ok(await fullscreen().isVisible());
   await page.evaluate(()=>document.getElementById('keyboard-probe').remove());
+  await fullscreen().waitFor({state:'hidden'});
+  await rotate(bars);
   await prompt.waitFor({state:'visible'});
   await page.evaluate(()=>{
     Object.defineProperty(document,'hidden',{value:true, configurable:true});
@@ -169,9 +187,16 @@ async function guide() {
 }
 async function layout() {
   const cdp = await page.context().newCDPSession(page);
-  for (const [width,height,left,right] of [[956,440,62,0],[956,370,0,62],[667,315,44,44],[568,292,0,0]]) {
+  const sizes = [[956,440,62,0,440],[956,376,62,0,440],[956,370,0,62,440],
+    [736,350,0,0,414],[667,315,44,44,375],[568,292,0,0,320]];
+  for (const [width,height,left,right,short] of sizes) {
+    await page.evaluate(([width, height]) => Object.defineProperties(screen,{
+      width:{value:height,configurable:true},height:{value:width,configurable:true},
+    }),[width,short]);
     await rotate({width,height});
     await cdp.send('Emulation.setSafeAreaInsetsOverride', {insets:{left,right,bottom:21,top:0}});
+    const prompt = page.locator('#atc-safari-swipe');
+    await prompt.waitFor({state:height===short?'hidden':'visible'});
     const boxes = await page.evaluate(() => ['.atc-welcome','.atc-multi','.atc-app-actions','#atc-gear','.atc-menu-title'].map(sel=>{
       const {x,y,right,bottom} = document.querySelector(sel).getBoundingClientRect();
       return {sel,x,y,right,bottom};
@@ -181,11 +206,27 @@ async function layout() {
     for (const b of boxes) assert.ok(b.x >= left && b.right <= width-right && b.y>=0 && b.bottom <= height-21, JSON.stringify(b));
     const [play, , actions, gear, title] = boxes;
     assert.ok(gear.x >= actions.right && play.y > actions.bottom && (title.right <= actions.x || title.y > actions.bottom));
+    if (height < short) {
+      const {x,y,width:w,height:h} = await prompt.boundingBox();
+      assert.ok(x>=left && x+w<=width-right && y>=0 && y+h<=height-21);
+      for (const sel of ['.atc-menu-card','.atc-menu-title','.atc-app-actions','#atc-gear','.atc-film-place','.atc-menu-foot']) {
+        const b = await page.locator(sel).boundingBox();
+        assert.ok(x>=b.x+b.width || x+w<=b.x || y>=b.y+b.height || y+h<=b.y,sel);
+      }
+      if (width === 568) {
+        await page.locator('#atc-menu').evaluate(e => e.scrollTop = e.scrollHeight);
+        await prompt.waitFor({state:'hidden'});
+        await page.locator('#atc-menu').evaluate(e => e.scrollTop = 0);
+        await prompt.waitFor();
+      }
+    }
     await page.locator('#atc-gear').tap();
+    await prompt.waitFor({state:'hidden'});
     const panel = await page.locator('#atc-set.atc-open').boundingBox();
     assert.ok(panel && panel.x>=left && panel.x+panel.width<=width-right && panel.y+panel.height<=height-21);
     await page.keyboard.press('Escape');
   }
+  await page.evaluate(() => Object.defineProperties(screen,{width:{value:440},height:{value:956}}));
   await cdp.send('Emulation.setSafeAreaInsetsOverride', {insets:{}});
   await rotate(wide);
 }
@@ -230,7 +271,7 @@ const settings = () => page.evaluate(async () => {
 });
 
 async function play() {
-  if (CASE === 'denied') assert.equal(await page.locator('#atc-safari-swipe').isVisible(), false);
+  if (CASE === 'denied') await page.locator('#atc-safari-swipe').waitFor();
   await page.locator('.atc-welcome').tap();
   await checked('.fp-stage canvas');
   assert.equal(await page.evaluate(()=>!!document.fullscreenElement), CASE==='play');
@@ -265,6 +306,11 @@ async function play() {
     await page.keyboard.press('Escape');
     await fullscreen().tap();
     await page.waitForFunction(()=>document.fullscreenElement === document.documentElement);
+    await fullscreen().waitFor({state:'hidden'});
+    await page.locator('#atc-safari-swipe').waitFor({state:'hidden'});
+    assert.equal(await page.locator('#atc-set .atc-fullscreen').getAttribute('aria-pressed'),'true');
+    assert.ok(await page.locator('.atc-app-actions .atc-account').isVisible());
+    await snap('native-fullscreen');
     // Simulate a system exit while the tab is in the background. Coming
     // back should re-arm the next play gesture without making a request.
     await page.evaluate(async () => {
@@ -275,6 +321,8 @@ async function play() {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     assert.equal(await page.evaluate(()=>window.attempts.length),4);
+    await fullscreen().waitFor();
+    await page.locator('#atc-safari-swipe').waitFor();
     await page.locator('.atc-welcome').tap();
     await page.waitForFunction(()=>document.fullscreenElement === document.documentElement);
     await checked('.fp-stage canvas');
@@ -517,7 +565,7 @@ try {
   page.on('console',m=>{if (/^Film shot|WebGPU:|\[welcome film\]/.test(m.text())) console.log(m.text().slice(0,180));});
   await page.addInitScript(scenario=>{
     if (['guide','denied','resume','saved','intro'].includes(scenario)) {
-      Object.defineProperties(screen,{width:{value:440},height:{value:956}});
+      Object.defineProperties(screen,{width:{value:440,configurable:true},height:{value:956,configurable:true}});
     }
     if (scenario==='saved') localStorage.setItem('atc-save-free-p-'+'1'.repeat(32),JSON.stringify({
       v:3,money:2500,played:130,savedAt:10,look:'1-m06-m06',freeCharacter:{name:'Marek',realistic:true},
