@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createServer } from 'vite';
 
 const { ATC_HEAVY_SLOT, PLAYWRIGHT_MODULE, CAPTURE_DIR, CASE = 'guide' } = process.env;
-if (!ATC_HEAVY_SLOT || !['desktop', 'desktop-intro', 'guide', 'play', 'denied', 'resume', 'intro'].includes(CASE)) throw Error('Run via atc-heavy with a valid CASE');
+if (!ATC_HEAVY_SLOT || !['desktop', 'desktop-intro', 'guide', 'play', 'denied', 'resume', 'saved', 'intro'].includes(CASE)) throw Error('Run via atc-heavy with a valid CASE');
 const { chromium } = await import(PLAYWRIGHT_MODULE || 'playwright-core');
 const mobile = !CASE.startsWith('desktop');
 const tall = { width:440, height:956 }, wide = { width:956, height:440 };
@@ -223,6 +223,12 @@ async function puzzles() {
   });
   await checkClock('.ats-cursor','transform');
 }
+const settings = () => page.evaluate(async () => {
+  const {getSettings,quality} = await import('/js/settings.js');
+  const {resScale,viewChunks,preset,graphicsApi} = getSettings();
+  return {resScale,viewChunks,preset,graphicsApi,choice:quality.choice};
+});
+
 async function play() {
   if (CASE === 'denied') assert.equal(await page.locator('#atc-safari-swipe').isVisible(), false);
   await page.locator('.atc-welcome').tap();
@@ -275,11 +281,6 @@ async function play() {
     assert.deepEqual(await page.evaluate(()=>window.attempts),Array(5).fill('hide'));
     return;
   }
-  const settings = () => page.evaluate(async () => {
-    const {getSettings,quality} = await import('/js/settings.js');
-    const {resScale,viewChunks,preset,graphicsApi} = getSettings();
-    return {resScale,viewChunks,preset,graphicsApi,choice:quality.choice};
-  });
   const original = await settings();
   assert.equal(original.choice,'auto');
   await page.getByRole('button',{name:'Začít v Pardubicích',exact:true}).tap();
@@ -372,6 +373,36 @@ async function play() {
   console.log('Play resumed with released controls',original);
 }
 
+async function savedCharacter() {
+  const film = [];
+  page.on('request',req=>{
+    if (new URL(req.url()).pathname.startsWith('/film/')) film.push(req.url());
+  });
+  await page.locator('.atc-welcome').tap();
+  await checked('.fp-stage canvas');
+  const original = await settings();
+  assert.equal(original.choice,'auto');
+  await page.getByRole('button',{name:'Pokračovat, kde jsem skončil',exact:true}).tap();
+  await page.waitForFunction(()=>document.querySelector('#enter-label')?.textContent==='Připravuji okolí postavy',null,{timeout:420000});
+  await rotate(tall);
+  assert.ok(await page.locator('#enter-overlay').isVisible());
+  await rotate(bars);
+  await checked('#atc-webgpu');
+  await page.waitForFunction(()=>window.__atc?.game?.mode==='play' && !document.querySelector('#enter-overlay'),null,{timeout:150000});
+  const [x,z] = await page.evaluate(()=>[__atc.player.pos.x,__atc.player.pos.z]);
+  assert.ok(Math.hypot(x-1331,z+599)<6, 'Saved street in Pardubice');
+  assert.equal(await page.locator('.welcome-film').count(),0);
+  assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('atc-mobile-entering'))?.phase),
+    'První chvíle ve městě');
+  await walk();
+  await page.waitForFunction(()=>!sessionStorage.getItem('atc-mobile-entering'),null,{timeout:75000});
+  await checked('#atc-webgpu');
+  await walk();
+  assert.equal(await page.locator('.mobile-start-help, .welcome-film').count(),0);
+  assert.deepEqual(film,[]);
+  assert.deepEqual(await settings(),original);
+}
+
 async function newCharacter() {
   const press = locator => mobile ? locator.tap() : locator.click();
   const scenes = new Set();
@@ -449,6 +480,10 @@ async function newCharacter() {
     } finally { await page.keyboard.up('w'); }
     return;
   }
+  await walk();
+}
+
+async function walk() {
   await page.locator('.touch-pad').waitFor();
   const pad=await page.locator('.touch-pad').boundingBox();
   const cdp=await page.context().newCDPSession(page);
@@ -469,7 +504,8 @@ try {
   const url = server.resolvedUrls.local[0];
   browser = await chromium.launch({channel:'chrome',headless:true,args:['--mute-audio']});
   page = await browser.newPage({viewport:tall,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block',
-    ...(['guide','denied','resume','intro'].includes(CASE) && {userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'})});
+    ...(CASE==='saved' && {deviceScaleFactor:3}),
+    ...(['guide','denied','resume','saved','intro'].includes(CASE) && {userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'})});
   await page.routeWebSocket('**/*',ws=>ws.close());
   await page.route('**/*',r=>{
     const u=r.request().url();
@@ -480,9 +516,13 @@ try {
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message.slice(0,200));});
   page.on('console',m=>{if (/^Film shot|WebGPU:|\[welcome film\]/.test(m.text())) console.log(m.text().slice(0,180));});
   await page.addInitScript(scenario=>{
-    if (['guide','denied','resume','intro'].includes(scenario)) {
+    if (['guide','denied','resume','saved','intro'].includes(scenario)) {
       Object.defineProperties(screen,{width:{value:440},height:{value:956}});
     }
+    if (scenario==='saved') localStorage.setItem('atc-save-free-p-'+'1'.repeat(32),JSON.stringify({
+      v:3,money:2500,played:130,savedAt:10,look:'1-m06-m06',freeCharacter:{name:'Marek',realistic:true},
+      pos:{x:1331,z:-599,h:1.55}
+    }));
     if (scenario==='resume') sessionStorage.setItem('atc-region-arrival',JSON.stringify({
       to:'cz',pose:{x:92800,z:62087,heading:0},t:Date.now(),
       carry:{live:{name:'Test',choice:{mode:'single',freeroam:true,realistic:true}}}
@@ -502,7 +542,7 @@ try {
       };
     }
   },CASE);
-  if (CASE==='denied' || CASE==='resume') {
+  if (['denied','resume','saved'].includes(CASE)) {
     await page.setViewportSize(bars);
     await page.goto(url+'hra',{waitUntil:'domcontentloaded'});
   } else {
@@ -516,7 +556,7 @@ try {
     } else await page.locator('header .play').click();
   }
   await page.waitForURL(url+'hra');
-  if (mobile && CASE!=='denied' && CASE!=='resume') {
+  if (mobile && !['denied','resume','saved'].includes(CASE)) {
     await page.locator('#atc-rotate[open]').waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#atc-menu').count(),0);
@@ -541,6 +581,7 @@ try {
     await layout();
     await guide();
   } else if (CASE==='intro') await newCharacter();
+  else if (CASE==='saved') await savedCharacter();
   else if (CASE!=='resume') await play();
   assert.deepEqual(errors,[]);
   console.log('PASS', CASE);

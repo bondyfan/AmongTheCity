@@ -2,8 +2,8 @@
 //
 // Up close a human is a skinned mesh whose pose is computed every frame it is
 // on screen (js/characters/human.js). A figure twenty pixels tall does not need
-// that. Its walk, its standing and its sitting are baked ONCE per modelled
-// person into a float texture: one row per frame of a clip, three texels per
+// that. Its walk, its standing and its sitting use a table of poses shared
+// by copies of a model: one row per frame of a clip, three texels per
 // bone (the top three rows of the skinning matrix). WebGPU interpolates the
 // two neighbouring frames of each gait directly into the upload palette.
 //
@@ -18,6 +18,7 @@ import { patchPeopleMaterial } from '../peoplemat.js';
 import { figureMatrices, skinMatrices } from './skinpose.js';
 import { motionSet, roleClip } from './avatars.js';
 import { sampleClip } from './clipbank.js';
+import { MOBILE } from '../mobile.js';
 
 const FAR_FPS = 20;       // rows a second for a walk
 const IDLE_FPS = 6;       // standing still barely moves at this distance
@@ -59,10 +60,37 @@ function farMaterial(av) {
   return m;
 }
 
-/**
- * Bake the far rows of one avatar. Returns the table { clip -> { row, frames,
- * fps } } it also leaves on av.farRows. Pure arithmetic until the DataTexture.
- */
+// WebGPU reads at most four rows together. Keep the most recent ones
+// for adjacent frames and other walkers using the same model. Touching a
+// cached row must protect it while the other three are being collected.
+const POSE_SLOTS = 16;
+function recentPoses(stride, list, put) {
+  const data = new Float32Array(stride * POSE_SLOTS);
+  const keys = new Int32Array(POSE_SLOTS).fill(-1);
+  const used = new Float64Array(POSE_SLOTS);
+  let time = 0;
+  function offset(row) {
+    let slot = 0;
+    for (let i = 0; i < POSE_SLOTS; i++) {
+      if (keys[i] === row) {
+        used[i] = ++time;
+        return i * stride;
+      }
+      if (used[i] < used[slot]) slot = i;
+    }
+    let e;
+    if (row) for (const clip of list) {
+      if (row < clip.row + clip.frames) { e = clip; break; }
+    }
+    put(data, slot, e, e ? row - e.row : 0);
+    keys[slot] = row;
+    used[slot] = ++time;
+    return slot * stride;
+  }
+  return { data, offset };
+}
+
+/** Return the clip table and keep the original row numbers for every renderer. */
 export function bakeFar(av) {
   if (av.farRows) return av.farRows;
   motionSet(av);
@@ -78,9 +106,13 @@ export function bakeFar(av) {
   // row 0 is the bind pose: what a body with no clip at all stands in
   let rows = 1;
   for (const e of list) { e.row = rows; rows += e.frames; }
-  const W = n * 3, data = new Float32Array(W * rows * 4);
+  const W = n * 3;
   const local = new Float32Array(n * 4), hip = [0, 0, 0], fig = new Float32Array(n * 16), skin = new Float32Array(n * 16);
-  const put = (row) => {
+  const put = (data, row, e, f) => {
+    if (e) {
+      sampleClip(e.clip, (f / e.frames) * e.dur, local, hip);
+      figureMatrices(av.rig, local, hip, av.root, fig);
+    } else figureMatrices(av.rig, av.rig.restQ, null, av.root, fig);
     skinMatrices(fig, av.inv, n, skin);
     for (let i = 0; i < n; i++) {
       const o = (row * W + i * 3) * 4, s = i * 16;
@@ -88,25 +120,37 @@ export function bakeFar(av) {
       for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) data[o + r * 4 + c] = skin[s + c * 4 + r];
     }
   };
-  figureMatrices(av.rig, av.rig.restQ, null, av.root, fig); put(0);
-  const table = new Map();
-  for (const e of list) {
-    for (let f = 0; f < e.frames; f++) {
-      sampleClip(e.clip, (f / e.frames) * e.dur, local, hip);
-      figureMatrices(av.rig, local, hip, av.root, fig);
-      put(e.row + f);
-    }
-    table.set(e.clip, e);
+  function allRows() {
+    const data = new Float32Array(W * rows * 4);
+    put(data, 0);
+    for (const e of list)
+      for (let f = 0; f < e.frames; f++) put(data, e.row + f, e, f);
+    return data;
   }
-  const tex = new THREE.DataTexture(data, W, rows, THREE.RGBAFormat, THREE.FloatType);
+  const lazy = MOBILE && rows > POSE_SLOTS;
+  const tex = new THREE.DataTexture(lazy ? null : allRows(), W, rows, THREE.RGBAFormat, THREE.FloatType);
+  if (lazy) {
+    tex.poseRows = recentPoses(W * 4, list, put);
+    // A caller requesting the whole texture still gets the original
+    // contiguous array. Retire the partial cache on that first read.
+    Object.defineProperty(tex.image, 'data', { configurable:true, enumerable:true, get() {
+      const data = allRows();
+      Object.defineProperty(this, 'data', { configurable:true, enumerable:true, writable:true, value:data });
+      tex.poseRows = null;
+      return data;
+    } });
+    Object.defineProperty(av, 'farData', { configurable:true, enumerable:true, get:() => tex.image.data });
+  } else av.farData = tex.image.data;
+  const table = new Map();
   const next = tex.userData.nextPoseRow = new Uint16Array(rows);
   for (const e of list) {
+    table.set(e.clip, e);
     for (let i = 0; i < e.frames; i++) next[e.row + i] = e.row + (i + 1) % e.frames;
   }
   tex.minFilter = tex.magFilter = THREE.NearestFilter;
   tex.generateMipmaps = false;
   tex.needsUpdate = true;
-  av.farTex = tex; av.farRows = table; av.farData = data; av.farWidth = W;
+  av.farTex = tex; av.farRows = table; av.farWidth = W;
   return table;
 }
 

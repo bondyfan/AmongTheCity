@@ -62,8 +62,13 @@ export class MobileStart extends FirstFrame {
     };
   }
 
-  begin(label) {
+  begin(label, choice) {
     this.stop();
+    // Older local characters use the welcome checkpoint instead of resumePos.
+    // Keep only the decision, never the character or their coordinates.
+    this.savedView = !!(choice?.mode === 'single' && choice.freeroam && !choice.freeOpening &&
+      !choice.restartFree && !choice.race && !choice.memory &&
+      (choice.resumePos || (choice.welcome && choice.freeCheckpoint != null)));
     this.percent = 0;
     this.host.document.addEventListener('visibilitychange', this.visibility);
     this.host.document.addEventListener('atc:orientation', this.visibility);
@@ -150,6 +155,7 @@ export class MobileStart extends FirstFrame {
     this.clear?.();
     this.label = this.dismiss = this.clear = this.frame = this.oldest = null;
     this.problem = this.interrupted = this.live = false;
+    this.savedView = false;
     this.opening = null;
   }
 

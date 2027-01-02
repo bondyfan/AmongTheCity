@@ -66,12 +66,12 @@ function characters(panel) {
   }};
 }
 
-function begin(text, deferEffects = false) {
-  setLoadingAudio(true, deferEffects);
+function begin(text, choice) {
+  mobileStart?.begin(text, choice);
+  setLoadingAudio(true, !!mobileStart && (choice?.freeOpening === 'start' || mobileStart.savedView));
   mount();
   work = bootProgress();
   destination(null);
-  mobileStart?.begin(text);
   label.textContent = text;
   cancelAnimationFrame(animation);
   animation = 0;
@@ -82,8 +82,7 @@ function begin(text, deferEffects = false) {
 }
 
 function enter(choice) {
-  begin(choice.mode === 'server' ? 'Připojuji se' : 'Načítám hru',
-    !!mobileStart && choice.freeOpening === 'start');
+  begin(choice.mode === 'server' ? 'Připojuji se' : 'Načítám hru', choice);
   if (catalogueReady) {
     paint(work.step('people'));
     mobileStart?.progress(visible);

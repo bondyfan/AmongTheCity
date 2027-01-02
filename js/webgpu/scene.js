@@ -614,7 +614,7 @@ export class SceneDraws {
       return 1+start/16;
     }
     if (!texture || !o.instanceColor) return 0;
-    const { width, data } = texture.image;
+    const { width } = texture.image;
     const start = this.boneCount;
     this.boneCount += width/3*16;
     this.bones = reserve(this.bones,this.boneCount);
@@ -625,7 +625,9 @@ export class SceneDraws {
       if (walk) poseDistantWalker(walk,this.bones,start);
       return 1+start/16;
     }
-    let at = Math.round(color.getX(i))*width*4;
+    const row = Math.round(color.getX(i));
+    const data = texture.poseRows?.data ?? texture.image.data;
+    let at = texture.poseRows ? texture.poseRows.offset(row) : row*width*4;
     for (let b=start; b<this.boneCount; b+=16,at+=12) {
       for (let col=0; col<4; col++) {
         const j = b+4*col;

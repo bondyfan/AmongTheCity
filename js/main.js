@@ -5808,6 +5808,9 @@ function tick(src) {
     if (hospitalExit?.waiting || ((fromInterval || document.hidden) && (raceArrival || welcome?.filming || hospitalExit))) return;
     // No world frame is needed behind the opaque loading screen.
     if (game.mode === 'boot' || (MOBILE && (document.hidden || graphicsLost))) return;
+    // A timer tick during a slow load must not render the saved street
+    // in one go before the visible frame can stage its uploads.
+    if (fromInterval && mobileStart?.savedView && revealWorld && !net) return;
     // render ONCE per fire, after every sub-step — rendering inside the
     // sub-step loop turned a throttled hidden tab into 20 draws per second of
     // covered time and froze the main thread solid
@@ -5893,10 +5896,14 @@ function tick(src) {
     if (renderer.shadowMap.needsUpdate) cullPeopleShadows(camera, gs.shadowRes >= 4096 ? 60 : 45, scene.userData.shadowSlope);
     traders?.vision.begin(renderer, scene, camera, player);
     if (game.mode === 'play' && sky) eyeExposure.begin(renderer, sky, world, camera, elapsed);
-    if (restoreOpeningCamera && mobileStart && !net) {
+    // A returning character uses the actual street camera. The loading
+    // cover still waits for the full draw and its completed submission.
+    const savedView = mobileStart?.savedView && revealWorld && visible && !welcome?.filming &&
+      graphics.inWorld && graphics.backend && !mobileStart.frame;
+    if ((restoreOpeningCamera || savedView) && mobileStart && !net) {
       try {
         if (graphics.backend.stageOpening({renderer,scene,camera,sky,settings:gs,climate,lightPools,player,world})) {
-          loading.phase('Připravuji záběr nádraží');
+          loading.phase(savedView ? 'Připravuji okolí postavy' : 'Připravuji záběr nádraží');
           return;
         }
       } catch (error) { return graphics.fail(error); }

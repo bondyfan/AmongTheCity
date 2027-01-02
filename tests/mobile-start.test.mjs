@@ -37,6 +37,27 @@ function phone() {
   return { host, start, timers };
 }
 
+test('only a returning solo character stages the saved view, including the older local slot', () => {
+  const { host, start } = phone();
+  const choice = { mode:'single', freeroam:true, resumePos:{x:1331,z:-599} };
+  start.begin('Načítám hru',choice);
+  assert.equal(start.savedView,true);
+  host.hide(true);
+  host.hide(false);
+  assert.equal(start.savedView,true);
+  assert.doesNotMatch(host.sessionStorage.getItem('atc-mobile-entering'),/1331/);
+  start.entered();
+  assert.equal(start.savedView,false);
+  start.begin('Načítám hru',{mode:'single',freeroam:true,welcome:true,freeCheckpoint:0});
+  assert.equal(start.savedView,true);
+  for (const other of [{mode:'server'},{freeroam:false},{race:{}},{memory:{}},{restartFree:true},
+    {freeOpening:'start'},{freeOpening:'replay'},{resumePos:null}]) {
+    start.begin('Načítám hru',{...choice,...other});
+    assert.equal(start.savedView,false);
+  }
+  start.stop();
+});
+
 test('only real progress resets a stall, hidden time and character selection do not count', () => {
   const { host, start, timers } = phone();
   start.begin('Načítám postavy');

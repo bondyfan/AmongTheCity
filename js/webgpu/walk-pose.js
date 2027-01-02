@@ -2,7 +2,9 @@
 // the clips have different frame counts. Interpolate directly into the
 // existing palette. No extra storage buffers, draws or per-walker arrays.
 export function writeWalkPose(out, start, texture, a, b, weight) {
-  const { width, data } = texture.image;
+  const { width } = texture.image;
+  const cache = texture.poseRows;
+  const data = cache?.data ?? texture.image.data;
   const next = texture.userData.nextPoseRow;
   const rowA = Math.floor(a), rowB = Math.floor(b);
   const fa = a - rowA, fb = b - rowB;
@@ -11,6 +13,12 @@ export function writeWalkPose(out, start, texture, a, b, weight) {
   const stride = width * 4;
   let ia = rowA * stride, ib = next[rowA] * stride;
   let ic = rowB * stride, id = next[rowB] * stride;
+  if (cache) {
+    ia = cache.offset(rowA);
+    ib = cache.offset(next[rowA]);
+    ic = cache.offset(rowB);
+    id = cache.offset(next[rowB]);
+  }
   const end = ia + stride;
   for (let j = start; ia < end; j += 16) {
     for (let k = j; k < j + 3; k++, ia += 4, ib += 4, ic += 4, id += 4) {
