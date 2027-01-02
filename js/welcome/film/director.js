@@ -29,17 +29,30 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     const surface = world?.heightAt?.(x, z, floor + 1);
     return Number.isFinite(surface) ? surface : floor;
   };
-  const warm = opening && rehearsal({ ctx, mobile, prepare, release, rig, sites, approach });
+  const stationOnly = !!opening?.reel;
+  const warm = opening && !stationOnly ? rehearsal({ ctx, mobile, prepare, release, rig, sites, approach }) : null;
   const extended = !!opening && !reduced;
-  if (extended && mobile) sound.prepareDialogue?.();
-  const shots = extended ? freeShots : originalShots;
+  // A buffered reel gives us 8.7 seconds to prepare the voices. Prepare
+  // the arrival view under the loading cover even on a slow connection.
+  const videoFirst = mobile && extended && !!protect('montage', () => opening.montage?.ready?.(0));
+  let holdWorld = videoFirst;
+  let dialoguePending = !stationOnly && mobile && extended;
+  function prepareDialogue() {
+    if (!dialoguePending) return;
+    dialoguePending = false;
+    sound.prepareDialogue?.();
+  }
+  if (!videoFirst) prepareDialogue();
+  const shots = stationOnly ? [byName.street, byName.terminal] : extended ? freeShots : originalShots;
+  if (stationOnly) t = byName.street.start;
   const shown = new Set();
-  let scoreStarted = false, paused = false, resumeScore = false, cue;
+  let scoreStarted = stationOnly, paused = false, resumeScore = stationOnly, cue;
   function pictureReady() {
     if (closed || paused || !extended) return;
     if (!scoreStarted) {
       scoreStarted = true;
       protect('score', () => sound.startScore?.());
+      prepareDialogue();
     } else if (resumeScore) {
       resumeScore = false;
       protect('score resume', () => sound.resumeScore?.());
@@ -57,11 +70,17 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
   }
   let previous;
   let priming = !!warm && !mobile, cursor = 0, insert, flightRoot, flights;
-  let centrePending = mobile && extended;
-  function prepareCentre() {
-    if (!centrePending) return;
-    centrePending = false;
-    sites?.prepareCentre?.();
+  if (stationOnly) cursor = inserts.findIndex(cut => cut.name === 'station');
+  let centrePending = !stationOnly && mobile && extended, centre, centreProgress = 0;
+  let platformPending = mobile && extended;
+  function prepareCentre(progress) {
+    if (!mobile || !extended || (!centrePending && progress <= centreProgress)) return;
+    centreProgress = Math.min(1, progress);
+    if (centrePending) {
+      centrePending = false;
+      centre = sites?.prepareCentre?.(progress < 1);
+    }
+    centre?.advance?.(centreProgress);
   }
   const preparedFlights = new Set();
   function approach(name, target) {
@@ -99,6 +118,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     const prepared = sets.get(shot);
     if (prepared || (prepared === null && t < shot.start)) return prepared;
     const make = factories[shot.name];
+    if (centrePending && shot === byName.kitchen) sites?.prepareYard?.();
     if (!make || (sites && !protect(shot.name, () => sites.ready(shot.name)))) return null;
     const root = new Group();
     root.name = 'welcome-film/' + shot.name;
@@ -141,6 +161,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     const { chapter, name, from, to } = cut;
     if (chapter != null) {
       const movie = opening.montage;
+      if (mobile && chapter === 1) sites?.releaseYard?.();
       const playing = protect('montage', () => movie?.play(chapter, () => {
         if (closed || paused) return;
         if (mobile && !scoreStarted && overlay.videoVisible?.() === false) return;
@@ -149,11 +170,13 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
       }));
       if (chapter < 2) protect('cue', () => movie?.prepare(chapter + 1));
       if (!playing) {
-        if (chapter < 2) prepareCentre();
-        else if (mobile) protect('decoder', () => movie?.dispose?.());
+        if (chapter === 0) prepareDialogue();
+        if (chapter === 1) prepareCentre(0);
+        if (mobile && chapter === 2) protect('decoder', () => movie?.dispose?.());
         return;
       }
       if (chapter === 1) release(byName.kitchen);
+      if (mobile && chapter > 0) ctx.releaseFilmView?.();
       sound.pause();
       overlay.insert('montage-' + chapter, true);
       return { cut, elapsed: 0 };
@@ -162,6 +185,11 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
       const room = prepare(byName.kitchen);
       if (room) return { cut, elapsed: 0, room };
       return;
+    }
+    if (mobile && name === 'window' && !protect('montage', () => opening.montage?.ready?.(1))) {
+      // Re-cue a detached decoder before the live camera reaches the cat.
+      protect('cue', () => opening.montage?.prepare(1));
+      sites?.prepareYard?.()?.prepareDoors();
     }
     const scene = cut.feature && prepare(cut);
     if (cut.feature) {
@@ -183,8 +211,8 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
       last: validView(last) ? last : null, incoming };
   }
   function finishInsert() {
-    // A missing kitchen or failed decoder must leave the live route ready.
-    if (insert.cut.chapter === 0 && !scoreStarted) prepareCentre();
+    if (insert.cut.chapter === 1) prepareCentre(0);
+    if (insert.cut.chapter === 0 && !scoreStarted) prepareDialogue();
     if (insert.cut === byName.pursuit) sites?.releaseJunction?.();
     if (insert.cut.name === 'window') flights?.endWindow?.();
     if (insert.scene) release(insert.cut);
@@ -212,8 +240,10 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
       }
       const { cut, elapsed, scene, first, last, incoming, room } = insert;
       if (cut.chapter != null) {
-        if (mobile && cut.chapter === 0 && !scoreStarted) return true;
-        if (cut.chapter === 1) prepareCentre();
+        if (mobile && cut.chapter === 0 && (holdWorld || !scoreStarted)) return true;
+        if (cut.chapter === 1 && elapsed >= .6)
+          prepareCentre((elapsed - .6) / (cut.duration * .55));
+        if (mobile && cut.chapter > 0) return true;
         protect('rehearsal', () => warm.underVideo(cut.chapter, elapsed, previous));
         return true;
       }
@@ -340,7 +370,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
       // Decode under the existing cover. Don't spend film time or skip the
       // opening sound while waiting. A slow connection can still join later.
       const delay = waiting + step;
-      if ((delay < .35 && sound.pending?.()) ||
+      if ((delay < .35 && sound.pending?.(videoFirst)) ||
           (delay < .75 && (factories.arrival === null || (sites && !sites.ready('arrival'))))) {
         waiting = delay;
         return;
@@ -348,6 +378,21 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     }
     t += t === 0 && waiting ? Math.min(step, .001) : step;
     if (t >= filmEnd - 1e-8) skip();
+  }
+  // Sample only the incoming view under a mobile cover. The visible
+  // actor will resume on the regular film clock when the reel ends.
+  function firstView(shot = shots[0]) {
+    const first = prepare(shot);
+    if (!first) return;
+    const visible = first.root.visible;
+    first.root.visible = true;
+    const view = protect(shot.name, () => first.actor.sample(0));
+    if (!validView(view)) {
+      first.root.visible = visible;
+      return;
+    }
+    rig.frame(view, shot.start);
+    return rig.restore;
   }
   function afterCamera() {
     if (closed) return;
@@ -366,19 +411,18 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     if (t === 0) {
       // The first aerial view can stall a cold renderer. Let the normal
       // render loop draw it behind the opaque fade while audio decodes.
-      if (!waiting) return;
-      const first = prepare(shots[0]);
-      if (first) {
-        first.root.visible = true;
-        const opening = protect('arrival', () => first.actor.sample(0));
-        if (validView(opening)) rig.frame(opening, 0);
-      }
+      if (!waiting || videoFirst) return;
+      firstView();
       return;
     }
     let view;
     while (index < shots.length) {
       if (betweenShots()) return;
       const shot = shots[index];
+      // A missing or truncated chapter still gets the same route. Spread
+      // the outstanding blocks over live frames instead of a single cut.
+      if (centre && centreProgress < 1 && shot === byName.palac)
+        prepareCentre((t - shot.start) / 2);
       if (t < shot.end) {
         const set = prepare(shot);
         if (set) {
@@ -417,6 +461,13 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     // Keep the walker's ordinary breathing idle, but avoid the random
     // overhead stretch just as the lens passes the face.
     if (shots[index].name === 'terminal') {
+      // The sweep opens the horizon at 7.5 s. Retire only old views
+      // behind the camera before that turn, never at the handoff.
+      const local = t - byName.terminal.start;
+      if (platformPending && local >= 6.5 && local < 7.5) {
+        platformPending = false;
+        ctx.releaseFilmView?.(30);
+      }
       const state = ctx.player._cit?.state;
       if (state !== portrait) releasePortrait();
       if (state?.calm === false) {
@@ -430,5 +481,30 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     const time = t;
     if (overlay.show(time, shots[index].name, extended) !== false) cue = () => sound.sync(time);
   }
-  return { update, afterCamera, presented, skip, dispose, pause };
+  return {
+    update, afterCamera, presented, skip, dispose, pause,
+    primeOpening() {
+      if (stationOnly && !closed) {
+        prepare(byName.terminal);
+        return firstView(byName.street);
+      }
+      if (!mobile || !extended || closed || cursor || t) return;
+      const restore = firstView();
+      if (restore) holdWorld = true;
+      return restore;
+    },
+    primeCut() {
+      if (!mobile || closed || !insert?.cut.chapter || insert.prepared) return;
+      // Let the decoder present its first pictures and the city stream
+      // the new cells. A missing set can become ready on a later tick.
+      if (insert.elapsed < insert.cut.duration / 5) return;
+      const restore = firstView(insert.cut.chapter === 1 ? byName.palac : byName.street);
+      if (restore) insert.prepared = true;
+      return restore;
+    },
+    get coversWorld() {
+      const chapter = insert?.cut.chapter;
+      return !closed && (chapter === 0 ? holdWorld : mobile && chapter > 0);
+    },
+  };
 }

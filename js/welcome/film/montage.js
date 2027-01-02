@@ -1,3 +1,4 @@
+import { CARDS } from './cards.js';
 import { ease } from './cut.js';
 import { prepareMix } from './montage/mix.js';
 
@@ -37,13 +38,6 @@ function framing(chapter, frame) {
   const pan = 41 + 14 * ease(frame, 0, 52);
   return pan + '% calc(30% + var(--road-travel, 1) * ' + tilt + '%)';
 }
-
-const CARDS = [
-  [{ from:0, end:144, html:'<b>Praha</b><small>Staré Město</small>' },
-   { from:288, end:432, html:'<b>Pardubice</b><small>Třída Míru</small>' }],
-  [],
-  [{ from:36, end:144, html:'<b>Among</b><b>The City</b>' }],
-];
 
 function quality(mobile, reduced) {
   const net = globalThis.navigator?.connection;
@@ -238,10 +232,14 @@ export function createMontage({ mobile, reduced } = {}) {
     return true;
   }
 
+  function ready(index) {
+    return active === -1 && !!video && !loadingCompact && styled && requested === index && !!mix?.ready() &&
+      video.readyState >= 3 && !video.seeking && !video.error &&
+      Math.abs(video.currentTime - cuts[index][0]) <= .02 && buffered(video, cuts[index][0]);
+  }
+
   function play(index, visible) {
-    if (active !== -1 || !video || loadingCompact || !styled || requested !== index || !mix?.ready() ||
-        video.readyState < 3 || video.seeking || video.error ||
-        Math.abs(video.currentTime - cuts[index][0]) > .02 || !buffered(video, cuts[index][0])) return false;
+    if (!ready(index)) return false;
     active = index;
     onPicture = visible;
     layer.dataset.chapter = index;
@@ -315,5 +313,5 @@ export function createMontage({ mobile, reduced } = {}) {
     video = layer = card = mix = null;
   }
 
-  return { prepare, play, update, pause, dispose };
+  return { prepare, ready, play, update, pause, dispose };
 }

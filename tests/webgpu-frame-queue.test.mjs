@@ -14,7 +14,7 @@ const source=readFileSync(new URL('../js/main.js',import.meta.url),'utf8');
 const first=source.indexOf('let _lastRaf = 0;');
 const timer=source.slice(first,source.indexOf('}, 66);',first)+7);
 const tick=source.slice(source.indexOf('function tick(src) {'),source.indexOf('wetlands?.update(camera.position',first));
-const loop=tick.slice(0,tick.lastIndexOf('if (game.mode'))+'submit(); } finally {} }';
+const loop=tick.slice(0,tick.lastIndexOf('if (game.mode'))+'submit(); } finally {restoreOpeningCamera?.();} }';
 const photoStart=source.indexOf('const photoRenderer =',source.indexOf('function updateHorizon('));
 const pumpEnd='orthoMgr?.pump?.(photoRenderer);';
 const pump=source.slice(photoStart,source.indexOf(pumpEnd,photoStart)+pumpEnd.length);
@@ -59,6 +59,7 @@ function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false,cove
     net:{},game:{mode:'play'},MOBILE:mobile,graphicsLost:false,raceSession:race?{}:null,
     policeRadio:{},streetDispatch:{active:true,stop(){this.active=false;}},police:null,placement:null,world:null,spaceflight:null,roomCars:null,
     pickupVisit:null,antiStrike:null,playerHit:null,hospitalExit:null,welcome:null,raceArrival:null,
+    revealWorld:covered,mobileStart:null,career:{welcomeReady:()=>true},loading:{phase(){}},
     lawnSpray:{stop(){}},cropRustle:{stop(){}},shopping:no,visiting:no,shadowPressure:no,getSettings:()=>({}),
     fistsBusy:no,fistsTaken:no,anyPanelOpen:no,shopFillsView:no,$id:id=>covered && id==='enter-overlay',
     phone:null,dealer:null,traders:null,quality:{frame(){}},
@@ -67,7 +68,7 @@ function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false,cove
   const step='function stepGame(dt,visible,deferUploads){record(dt,visible);'+pump+'}';
   const start=runInNewContext(timer+'\n'+step+'\n'+loop+'\ntick',env);
   return {
-    requests,callbacks,steps,meter,writes,backend,document:env.document,streetDispatch:env.streetDispatch,
+    env,requests,callbacks,steps,meter,writes,backend,document:env.document,streetDispatch:env.streetDispatch,
     soloPortrait(value){env.net=null;env.needsLandscape=value;},
     get photos(){return photos;},get submitted(){return submitted;},
     get timerInstalled(){return !!interval;},
@@ -131,6 +132,146 @@ test('a covered mobile frame keeps simulation live without duplicate submissions
   assert.ok(h.meter.every(([,sample])=>!sample));
   h.requests[0].resolve();
   await Promise.resolve();
+  h.raf(17);
+  assert.equal(h.submitted,2);
+  assert.ok(h.photos>0);
+});
+
+test('opening uploads share UV windows, respect rotation and never confirm a picture',async t=>{
+  const h=harness(t,{mobile:true,covered:true});
+  const atlas={isTexture:true}, sign={isTexture:true}, uploads=[];
+  const tile=()=>({material:{map:{isTexture:true,sharedAtlas:atlas}}});
+  const {backend}=h;
+  backend.cache={items:new Map()};
+  Object.assign(backend.draws,{
+    prepare(){ assert.ok(this.openingGeometry instanceof Set); },
+    opaque:[tile(),tile()],blended:[{material:{map:sign}}],afterRain:[tile()],
+  });
+  backend.textures.map=(cache,map)=>{
+    uploads.push(map);
+    cache.items.set(map,{texture:{width:2048,height:2048}});
+  };
+  assert.equal(backend.stageOpening({}),true);
+  assert.equal(backend.draws.openingGeometry,null);
+  h.soloPortrait(true);
+  h.begin();h.raf(250);
+  h.soloPortrait(false);
+  h.document.hidden=true;
+  h.raf(500);
+  h.document.hidden=false;
+  h.timer(500);
+  assert.deepEqual(uploads,[]);
+  h.raf(17);h.raf(17);
+  assert.deepEqual(uploads,[atlas]);
+  assert.equal(backend.pending.length,0);
+  h.requests[0].resolve();
+  await Promise.resolve();
+  h.raf(17);
+  assert.deepEqual(uploads,[atlas,sign]);
+  h.requests[1].resolve();
+  await Promise.resolve();
+  h.raf(17);
+  assert.equal(backend.openingUploads,null);
+  assert.equal(backend.stageOpening({}),false);
+  assert.equal(h.submitted,0);
+  assert.deepEqual(h.steps,[]);
+  h.raf(17);
+  assert.equal(h.submitted,1);
+  assert.deepEqual(h.steps,[[.017,.017]]);
+});
+
+test('the first station upload copies the largest atlas before meshes without painting deferred signs',t=>{
+  const {backend}=harness(t,{mobile:true,covered:true});
+  const mesh={isBufferGeometry:true};
+  const sign={isTexture:true,source:{get data(){assert.fail('premature raster');}}};
+  const map=width=>({isTexture:true,source:{data:{width,height:1024}}});
+  const small=map(1024), large=map(4096);
+  const tile={isTexture:true,sharedAtlas:large};
+  Object.assign(backend.draws,{
+    prepare(){ this.openingGeometry.add(mesh); },
+    opaque:[sign,small,tile,large].map(map=>({material:{map}})),
+    blended:[],afterRain:[],
+  });
+  assert.ok(backend.stageOpening({}));
+  assert.deepEqual([...backend.openingUploads.sources],[large,small,sign,mesh]);
+});
+
+test('a later covered cut stages one view while time runs and can end mid-upload',async t=>{
+  const h=harness(t,{mobile:true});
+  const {backend,env}=h;
+  h.soloPortrait(false);
+  const events=[];
+  Object.assign(env,{renderer:{},scene:{},camera:{},sky:{},climate:{},lightPools:{},player:{}});
+  env.welcome={filming:true,coversWorld:true,primeCut(){
+    events.push('stage');
+    return ()=>events.push('restore');
+  }};
+  backend.openingStaged=true;
+  Object.assign(backend.draws,{
+    prepare(){},opaque:[{material:{map:{isTexture:true}}}],blended:[],afterRain:[],
+  });
+  backend.textures.map=()=>events.push('map');
+  backend.cache={items:new Map()};
+  h.begin();
+  h.raf(17);h.raf(17);
+  assert.deepEqual(events,['stage','restore','map']);
+  assert.equal(h.steps.length,2);
+  assert.equal(h.submitted,0);
+  h.soloPortrait(true);
+  h.raf(500);
+  assert.equal(h.steps.length,2);
+  h.soloPortrait(false);
+  env.welcome.coversWorld=false;
+  h.raf(17);
+  assert.equal(backend.openingUploads,null);
+  assert.equal(h.submitted,1);
+  h.requests[0].resolve();
+  await Promise.resolve();
+  assert.equal(backend.pending.length,1);
+});
+
+test('failed opening uploads reach the mobile GPU error handler without a draw',async t=>{
+  const h=harness(t,{mobile:true,covered:true});
+  const failure=Error('lost');
+  let issue;
+  h.soloPortrait(false);
+  h.env.graphics.fail=error=>{ issue=error; };
+  h.backend.openingUploads={sources:[{isTexture:true}].values()};
+  h.backend.textures.map=()=>{};
+  h.backend.cache={items:new Map()};
+  h.begin();
+  h.requests[0].reject(failure);
+  await Promise.resolve();
+  h.raf(17);
+  assert.equal(issue,failure);
+  assert.equal(h.submitted,0);
+  assert.equal(h.backend.pending.length,0);
+});
+
+test('mobile uses one confirmed opening view and resumes rendering at the first live cut',async t=>{
+  const h=harness(t,{mobile:true,covered:true});
+  const events=[];
+  h.env.welcome={filming:true,coversWorld:false,primeOpening(){
+    events.push('station');
+    return ()=>events.push('restore');
+  }};
+  h.env.mobileStart={frame:{done:false},canReveal(){
+    events.push('confirmed');
+    this.opening=h.backend;
+    h.env.welcome.coversWorld=true;
+  }};
+  h.begin();
+  assert.deepEqual(events,['station','restore']);
+  h.requests[0].resolve();
+  await Promise.resolve();
+  h.env.mobileStart.frame.done=true;
+  for(let i=0;i<60;i++) h.raf(17);
+  assert.deepEqual(events,['station','restore','confirmed']);
+  assert.equal(h.steps.length,60);
+  assert.equal(h.submitted,1);
+  assert.equal(h.photos,0);
+  h.env.revealWorld=false;
+  h.env.welcome.coversWorld=false;
   h.raf(17);
   assert.equal(h.submitted,2);
   assert.ok(h.photos>0);

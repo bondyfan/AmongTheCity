@@ -31,9 +31,10 @@ export class MobileViewCache {
     this.retire(cache, this.cut);
     this.cut = 0;
   }
-  retire(cache, cut) {
+  retire(cache, cut, keep) {
     for (const [source, entry] of cache.items) {
       if (entry.used >= cut || entry.partial) continue;
+      if (keep && (keep.has(source) || keep.has(entry.texture))) continue;
       // Small, frequently reused props stay on the normal cache lifetime.
       if ((source.isBufferGeometry && entry.vertices?.size >= 262144) ||
           (source.isTexture && entry.texture?.width * entry.texture?.height >= 262144)) entry.free();

@@ -65,7 +65,7 @@ export function titles(skip, pause, reduced) {
     return !fade.isConnected || Number(fade.style.opacity) < .96;
   }
   return {
-    show, insert,
+    show, insert, root,
     cheer(elapsed) {
       const text = elapsed >= .45 && elapsed < 2.35 ? 'Jo! Jo! Góóól!' : '';
       if (caption.textContent !== text) caption.textContent = text;

@@ -5672,6 +5672,7 @@ function showFatal(err) {
 // harnesses (living off the interval path) kept passing.
 function tick(src) {
   const fromInterval = src === 'interval';
+  let restoreOpeningCamera;
   if (!fromInterval) {
     _lastRaf = performance.now();
     graphics.schedule(tick);
@@ -5686,6 +5687,12 @@ function tick(src) {
     // Keep the frame chain alive. Only a connected city needs to keep
     // exchanging state while the controls are unavailable.
     if (needsLandscape && !net) return;
+    if (MOBILE && graphics.backend?.openingUploads && !graphics.backend.openingUploads.video && !net) {
+      if (fromInterval || document.hidden || graphicsLost) return;
+      try { graphics.backend.pumpOpening(); }
+      catch (error) { graphics.fail(error); }
+      return;
+    }
     if (!soloPoliceOff && (policeRadio.active || (police && wanted.stars()))) {
       const s = getSettings();
       const audible = s.volume > 0 && s.chatVoice !== false && !document.hidden && !graphicsLost &&
@@ -5772,6 +5779,16 @@ function tick(src) {
     // The failure shot uses real frame time. Never feed an interval's
     // accumulated second to the slow-motion clock or the restored city.
     const visible = !fromInterval && !document.hidden && !needsLandscape;
+    // Let the film use the completed city submission before another draw
+    // can replace the prepared view with the player's street camera.
+    if (visible && revealWorld && welcome?.filming && mobileStart?.frame?.done && !mobileStart.opening)
+      mobileStart.canReveal(graphics,true,loading.phase);
+    // Keep the prepared station still behind the decoder. The visible
+    // world and its simulation resume together on the first live frame.
+    if (!net && welcome?.waitingForReel && (mobileStart?.opening || !revealWorld)) {
+      if (visible && revealWorld && !graphicsLost && mobileStart.picture(graphics,true)) reveal();
+      return;
+    }
     const scale = net ? 1 : visible ? failureFrame(Math.min(elapsed,.1)) :
       failureLocked() || failureSpeed()<1 ? 0 : 1;
     remaining *= scale;
@@ -5779,7 +5796,10 @@ function tick(src) {
       const dt = Math.min(remaining, 0.05);
       remaining -= dt;
       if (failureLocked()) break;
-      stepGame(dt, visible ? Math.min(elapsed,.5)*scale : 0, deferUploads, dt/scale);
+      // Held film locations still need the regular aerial photo strips
+      // before the cut on presets that use them.
+      stepGame(dt, visible ? Math.min(elapsed,.5)*scale : 0,
+        deferUploads || (MOBILE && welcome?.coversWorld && !world?._streamHold), dt/scale);
     }
     if (visible && !net) showFailureMotion();
     playerHit?.update(Math.min(elapsed,.05), camera);
@@ -5811,7 +5831,28 @@ function tick(src) {
     }
     // The fallback timer has already advanced the simulation and peers.
     // It must not bypass the GPU wait installed by graphics.schedule().
+    // Keep simulation and media clocks running. Check after stepGame so
+    // a finished or interrupted video returns to a live draw on this tick.
     if (deferUploads) return;
+    if (MOBILE && welcome?.coversWorld) {
+      const backend = graphics.backend;
+      if (visible && backend && !net) {
+        try {
+          if (backend.openingUploads) backend.pumpOpening();
+          else {
+            restoreOpeningCamera = welcome.primeCut();
+            if (restoreOpeningCamera)
+              backend.stageOpening({renderer,scene,camera,sky,settings:gs,climate,lightPools,player,world},true);
+          }
+        } catch (error) { graphics.fail(error); }
+      }
+      return;
+    }
+    // A skip, a failed decoder or a slow device can end the cover early.
+    // The live draw will populate any remaining entries through the cache.
+    if (MOBILE && graphics.backend?.openingUploads?.video) graphics.backend.openingUploads = null;
+    if (visible && revealWorld && (mobileStart || welcome?.waitingForReel) && !mobileStart?.opening && graphics.backend &&
+        welcome?.filming && career.welcomeReady()) restoreOpeningCamera = welcome.primeOpening();
     const sceneDt = elapsed * failureSpeed();
     if (game.mode === 'play' && !fromInterval && !document.hidden)
       wetlands?.update(camera.position, gs, climate, performance.now(), waterPlay?.boats);
@@ -5852,6 +5893,14 @@ function tick(src) {
     if (renderer.shadowMap.needsUpdate) cullPeopleShadows(camera, gs.shadowRes >= 4096 ? 60 : 45, scene.userData.shadowSlope);
     traders?.vision.begin(renderer, scene, camera, player);
     if (game.mode === 'play' && sky) eyeExposure.begin(renderer, sky, world, camera, elapsed);
+    if (restoreOpeningCamera && mobileStart && !net) {
+      try {
+        if (graphics.backend.stageOpening({renderer,scene,camera,sky,settings:gs,climate,lightPools,player,world})) {
+          loading.phase('Připravuji záběr nádraží');
+          return;
+        }
+      } catch (error) { return graphics.fail(error); }
+    }
     const drawn = graphics.inWorld && graphics.backend && graphics.render({
       renderer, scene, camera: projectionCamera(camera,antiStrike?.tickets), sky, settings: gs, climate, lightPools, player,
       opening: !!welcome?.filming,
@@ -5947,6 +5996,7 @@ function tick(src) {
     if (raceArrival || raceChoice?.organizerBet) cancelArrival(err);
     else showFatal(err);
   } finally {
+    restoreOpeningCamera?.();
     eyeExposure.end(renderer);
     traders?.vision.finish();
   }
@@ -6982,7 +7032,7 @@ window.addEventListener('atc:look', async () => {
   player.reskin();
 });
 
-async function start(choice, playLoadingMusic, connectSettings) {
+async function start(choice, playLoadingMusic, connectSettings, reel) {
   if (document.documentElement.classList.contains('db-returning') && choice.mode==='single' && !choice.race) {
     try { ({beginCityReveal}=await import('./race/organizer-finale.js')); }
     catch (error) { console.warn('[Dubina] Načtení kamery návratu',error); }
@@ -7093,11 +7143,12 @@ async function start(choice, playLoadingMusic, connectSettings) {
   // Keep Nastavení > Kampaně reachable even during the hospital call.
   if (choice.memory) $id('atc-gear').style.visibility = 'visible';
   premiumOwner = gameAccount()?.uid ?? null;
-  if (career.welcome()) welcomeModules = prepareWelcome(career.welcome().phase);
+  if (career.welcome()) welcomeModules = prepareWelcome(career.welcome().phase, null, reel);
   else if (career.freeOpening() || career.freeMeet()) {
     const discovery = choice.freeId && choice.realistic && career.freeOpening() !== 'replay';
-    welcomeModules = prepareWelcome(career.kubaCampaign()?.phase ?? 'film', discovery ? null : career.freeOpening() ?? 'meet');
+    welcomeModules = prepareWelcome(career.kubaCampaign()?.phase ?? 'film', discovery ? null : career.freeOpening() ?? 'meet', reel);
   }
+  if (reel && welcomeModules?.reel !== reel) reel.dispose();
   // what a crossing to another region carries (js/regions.js enterRegion)
   setCarryHook(() => ({ ...career.live(), name: getPlayerName() }));
   if (net || raceChoice) shareWorld(); // co-op and races have their own world rules
@@ -7210,8 +7261,8 @@ function leaveCity() {
   if (_heliClaims.size) { _heliClaims.clear(); try { applyHeliVisibility(); } catch {} }
 }
 
-export function startGame(choice, playLoadingMusic, connectSettings) {
-  return start(choice, playLoadingMusic, connectSettings).catch(err => {
+export function startGame(choice, playLoadingMusic, connectSettings, reel) {
+  return start(choice, playLoadingMusic, connectSettings, reel).catch(err => {
     trialArrival?.dispose();
     trialArrival=null;
     streetDispatch?.stop(true);
@@ -7483,6 +7534,10 @@ function mountWelcome() {
   Object.defineProperty(host, 'police', { get: () => police });
   host.past = memoryHost(host, () => !net && !raceChoice && graphics.active === 'webgpu' && handsFree(), gameAccount);
   host.filmCache = () => graphics.active === 'webgpu' ? graphics.backend?.cache : null;
+  if (mobileStart) host.releaseFilmView = (keepFrames = 0) => {
+    const cache = host.filmCache();
+    if (cache) graphics.backend.mobileViews?.retire(cache, cache.frame - keepFrames);
+  };
   if (mobileStart) host.openingPicture = video => {
     if (revealWorld && !graphicsLost && mobileStart.picture(graphics, video)) reveal();
     return !revealWorld && !graphicsLost;

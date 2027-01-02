@@ -27,8 +27,16 @@ function fixture() {
       views.advance(cache,{camera:{position:{x,z:0}},opening,player:{inCar}});
     }
   }
-  return {cache,freed,mesh,photo,draw};
+  return {cache,freed,mesh,photo,draw,views};
 }
+
+test('a covered cut can release the very last view while keeping shared bindings',()=>{
+  const {cache,freed,mesh,photo,views}=fixture();
+  const apartment=mesh(),sign=photo(),shared=mesh(),atlas=photo(),light=photo(),loading=photo(true);
+  views.retire(cache,cache.frame+1,new Set([shared,atlas,cache.get(light).texture]));
+  assert.deepEqual(freed,[apartment,sign]);
+  for(const key of [shared,atlas,light,loading])assert.ok(cache.items.has(key));
+});
 
 test('a hard cut retires stale large GPU copies but keeps shared or incomplete uploads',()=>{
   const {cache,freed,mesh,photo,draw}=fixture();

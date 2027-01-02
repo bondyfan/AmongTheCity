@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { shots, captions, filmEnd, needsSeek } from '../js/welcome/film/cut.js';
-import { downtown } from '../js/welcome/film/downtown.js';
+import { downtown, holdCourtyard } from '../js/welcome/film/downtown.js';
 register(new URL('./three-alias.mjs', import.meta.url));
 const T = await import('three');
 const { direct } = await import('../js/welcome/film/director.js');
@@ -151,6 +151,70 @@ test('the site and drill share a cut, missing cranes do not cost the drill or it
     film.skip();
     clean();
   }
+});
+
+test('the mobile window flight has ground, parked cars and a city behind the cat', () => {
+  const world = {built:new Map()};
+  const yard = holdCourtyard(world);
+  const held = world._streamHold;
+  // Sample the centre and sides of the actual 185 m, 33 degree camera
+  // at the end of the tracking shot, in a landscape Safari tab.
+  for (const z of [0,45,95,140,185]) for (const u of [-1,0,1]) {
+    const side = z * Math.tan(16.5 * Math.PI / 180) * 956 / 376 * u;
+    const cx = Math.floor((361 + z*.664 + side*.741) / 120);
+    const cz = Math.floor((-294 - z*.741 + side*.664) / 120);
+    assert.equal(held.cells.get(cx+','+cz)?.lod,'full');
+  }
+  assert.equal(held.cells.has('7,-5'),false);
+  yard.prepareDoors();
+  assert.ok(world._streamHold.cells.has('7,-5'));
+  assert.ok(world._streamHold.cells.has('3,-3'));
+  assert.equal(held.cells.has('7,-5'),false);
+  yard.release();
+  assert.equal(world._streamHold,undefined);
+  const replacement = holdCourtyard(world);
+  const external = world._streamHold = {cells:new Map()};
+  assert.equal(holdCourtyard(world),undefined);
+  replacement.prepareDoors();
+  replacement.release();
+  assert.equal(world._streamHold,external);
+});
+
+test('return only new courtyard blocks still outside the player view and chase', () => {
+  const dropped = [];
+  const world = {built:new Map([['4,-5',{}]]),edgeX:25,edgeZ:-122,edgeR:240,
+    _requeueCells(keys){ dropped.push(...keys); }};
+  const yard = holdCourtyard(world);
+  yard.prepareDoors();
+  yard.release();
+  yard.release();
+  assert.deepEqual(dropped.sort(),['3,-4','3,-5','4,-3','4,-4']);
+});
+
+test('a covered mobile transfer requests the complete downtown route in order', () => {
+  const world = {built:new Map()};
+  const route = downtown(world,true,true);
+  const start = world._streamHold;
+  assert.deepEqual([...start.cells.keys()],['7,-5','8,-5']);
+  route.advance(0);
+  assert.equal(world._streamHold,start);
+  route.advance(.5);
+  assert.equal(world._streamHold.cells.size,11);
+  assert.equal(start.cells.size,2);
+  route.advance(1);
+  const expected={built:new Map()};
+  downtown(expected,true);
+  assert.deepEqual(world._streamHold,expected._streamHold);
+  route.releaseCentre();
+  route.advance(1);
+  assert.equal(world._streamHold.cells.size,5);
+  route.release();
+  assert.equal(world._streamHold,undefined);
+  const second=downtown(world,true,true);
+  const external=world._streamHold={cells:new Map()};
+  second.advance(.7);
+  second.release();
+  assert.equal(world._streamHold,external);
 });
 
 test('only the two sight lines are held and an external route is never evicted', () => {

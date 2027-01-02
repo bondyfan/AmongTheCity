@@ -1,0 +1,18 @@
+.wf-montage.wf-reel { z-index: 161; pointer-events: auto; touch-action: none }
+.wf-reel video { object-fit: contain; pointer-events: none }
+.welcome-film.wf-reel-labels { z-index: 162 }
+.wf-reel ~ .welcome-film:not(.wf-reel-labels) { visibility: hidden }
+.wf-reel .wf-buffer, .wf-reel .wf-resume {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%,-50%);
+  font: 650 clamp(15px,2.4vh,24px)/1.25 system-ui,sans-serif;
+  color: #fff9ee;
+  padding: .8em 1.4em;
+  border-radius: 2em;
+  background: #080b10df;
+  white-space: nowrap;
+}
+.wf-reel .wf-resume { border: 1px solid #ffda8b; cursor: pointer; touch-action: manipulation }
+.wf-reel:has(.wf-resume:not([hidden])) .wf-buffer { margin-top: -3.4em }

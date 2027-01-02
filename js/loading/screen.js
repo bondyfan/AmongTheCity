@@ -66,8 +66,8 @@ function characters(panel) {
   }};
 }
 
-function begin(text) {
-  setLoadingAudio(true);
+function begin(text, deferEffects = false) {
+  setLoadingAudio(true, deferEffects);
   mount();
   work = bootProgress();
   destination(null);
@@ -82,7 +82,8 @@ function begin(text) {
 }
 
 function enter(choice) {
-  begin(choice.mode === 'server' ? 'Připojuji se' : 'Načítám hru');
+  begin(choice.mode === 'server' ? 'Připojuji se' : 'Načítám hru',
+    !!mobileStart && choice.freeOpening === 'start');
   if (catalogueReady) {
     paint(work.step('people'));
     mobileStart?.progress(visible);

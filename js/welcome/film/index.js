@@ -4,6 +4,7 @@ import { direct } from './director.js';
 import { titles } from './overlay.js';
 import { soundtrack } from './sound.js';
 import { locations } from './locations.js';
+import { sweep, crossing } from './terminal/sweep.js';
 import './film.css';
 
 // The city, shot modules and silent soundtrack preparation run together.
@@ -28,20 +29,35 @@ function loadScenes(entries) {
     });
   }
 }
-loadScenes(files);
+function stationFlight({ctx,ground,mobile}) {
+  return {
+    prepare() {},
+    sample(name,u) {
+      if (name === 'station') return sweep(ctx,ground,(u-1)*crossing,mobile);
+    },
+    dispose() {},
+  };
+}
 
 // Both free profiles and the menu replay request these assets. Either
 // import may fail independently, or finish after a skip during city loading.
-export function prepareOpening(reduced = reduceMotion()) {
+export function prepareOpening(reduced = reduceMotion(), reel = null) {
   let closed = false;
   const opening = {
-    reduced,
+    reduced, reel,
     dispose() {
       if (closed) return;
       closed = true;
       opening.montage?.dispose();
     },
   };
+  if (reel) {
+    loadScenes(Object.fromEntries(Object.entries(files).filter(([file]) =>
+      file === './street/index.js' || file === './terminal/index.js')));
+    opening.createFlights = stationFlight;
+    return opening;
+  }
+  loadScenes(files);
   if (!reduced) {
     loadScenes(featureFiles);
     import('./montage.js').then(({ createMontage }) => {
@@ -57,10 +73,12 @@ export function prepareOpening(reduced = reduceMotion()) {
 }
 
 export function mount(ctx, sound = soundtrack(), opening) {
+  if (!opening) loadScenes(files);
   const reduced = opening?.reduced ?? reduceMotion();
   const overlay = titles(() => film.skip(), () => film.pause(), reduced);
   const film = direct(ctx, factories, {
-    mobile: MOBILE, reduced, overlay, sound, opening, sites: locations(ctx, !!opening && !reduced, MOBILE),
+    mobile: MOBILE, reduced, overlay, sound, opening,
+    sites: locations(ctx, !!opening && !reduced, MOBILE, !!opening?.reel),
     now: () => performance.now() / 1000,
   });
   return film;

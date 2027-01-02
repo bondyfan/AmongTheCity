@@ -70,14 +70,22 @@ export function soundtrack(extended = false, mobile = MOBILE) {
   }
   function sync(t) {
     prepareDialogue?.();
-    prepareEffects?.();
     if (!audio) prepare();
     if (extended && !abort.signal.aborted) {
-      // The drill comes before dinner even though its reel offset is later.
-      if (audio && !requestedFamily) loadFamily();
       score.follow(t);
-      const street = byName.street;
-      effects?.scene(t >= street.start && t < street.end ? 'street' : null, t - street.start);
+      // The first live effect belongs to the island. Let the train enter
+      // before decoding the next reel alongside the first visible city.
+      if (staged && t >= byName.terminal.start) {
+        // The last effect ended with the station insert. Keep dialogue
+        // and score live all the way through the camera handoff.
+        effects?.dispose();
+        effects = family = null;
+      } else if (!staged || t >= byName.arrival.end / 4) {
+        prepareEffects?.();
+        if (audio && !requestedFamily) loadFamily();
+        const street = byName.street;
+        effects?.scene(t >= street.start && t < street.end ? 'street' : null, t - street.start);
+      }
     }
     if (failed || abort.signal.aborted) return;
     try {
@@ -130,6 +138,7 @@ export function soundtrack(extended = false, mobile = MOBILE) {
   return {
     sync, syncInsert, pause, dispose, prepareDialogue,
     startScore: score?.startScore, pauseScore: score?.pauseScore, resumeScore: score?.resumeScore,
-    pending: () => !abort.signal.aborted && (!!score?.pending() || (!!audio && !failed && !buffer)),
+    pending: (videoFirst = false) => !abort.signal.aborted &&
+      (!!score?.pending() || (!videoFirst && !!audio && !failed && !buffer)),
   };
 }

@@ -7,6 +7,7 @@ import { safariToolbar } from './safari-toolbar.js';
 let installPrompt, installed = false;
 let toolbar, requesting = false, wasFull = false, interrupted = false, optedOut = false;
 const attempted = new Set();
+let nameFocusedAt = -Infinity;
 function onHomeScreen() {
   // Installing does not switch the current tab to the installed app.
   return navigator.standalone || matchMedia('(display-mode: standalone)').matches
@@ -34,13 +35,17 @@ function canEnter() {
 function enterOnPlay(event) {
   if (!event.isTrusted || requesting || optedOut) return;
   const target = event.target;
+  // Safari can notify us of the system exit before focusin, or after
+  // the field has already blurred. Remember the gesture that opens it.
+  if (toolbar && event.type === 'click' && fullscreenElement() &&
+      target.closest?.('.fp-new, .fp-name input')) nameFocusedAt = performance.now();
   let step;
   if (event.type === 'pointerup') {
     if (attempted.size || event.pointerType !== 'touch' || !event.isPrimary ||
         !target.closest?.('#game canvas, .touch-controls, .welcome-film, #enter-overlay')) return;
     step = 'resume';
   } else if (target.closest?.('#atc-menu .atc-menu-btn')) step = 'menu';
-  else if (target.closest?.('.fp .fp-go')) step = 'character';
+  else if (target.closest?.('.fp .fp-play')) step = 'character';
   else return;
   if (attempted.has(step) || !canEnter() || toolbar?.expanded()) return;
   attempted.add(step);
@@ -73,9 +78,14 @@ async function enterFullscreen(button) {
 
 function refresh() {
   const full = !!fullscreenElement();
-  // An exit may be reported at the next rotation. Only retry if the tab
-  // actually went into the background or portrait while still fullscreen.
-  if (wasFull && !full && !document.hidden && !interrupted) optedOut = true;
+  // iPhone Safari can leave fullscreen as the name keyboard opens. Wait
+  // for the actual play tap. Never request it on a focus or blur event.
+  if (wasFull && !full && !document.hidden && !interrupted) {
+    if (toolbar && performance.now()-nameFocusedAt < 1200)
+      attempted.delete('character');
+    else optedOut = true;
+    nameFocusedAt = -Infinity;
+  }
   interrupted = full && (document.hidden || needsLandscape);
   wasFull = full;
   toolbar?.schedule();
@@ -227,6 +237,9 @@ export function initWebApp() {
   document.getElementById('hud')?.append(fullscreenControl());
   if (MOBILE) {
     toolbar = safariToolbar(canEnter, toggleFullscreen, !!fullscreenRequest());
+    if (toolbar) document.addEventListener('focusin', event => {
+      if (event.target.matches?.('.fp-name input')) nameFocusedAt = performance.now();
+    });
     document.addEventListener('click', enterOnPlay, true);
     document.addEventListener('pointerup', enterOnPlay, true);
     function resume() {

@@ -2,23 +2,32 @@ import { peopleReady } from '../../characters/avatars.js';
 import { lightKitchen } from './kitchen/lighting.js';
 import { updateRoom } from '../../roomlight.js';
 import { setCarLod } from '../../vehicles.js';
-import { downtown } from './downtown.js';
+import { downtown, holdCourtyard } from './downtown.js';
 import { paving } from './paving.js';
 
 // CityWorld already streams this tile around the free start. Do not shift
 // focus to the camera: that would unload the player's traffic and interiors.
 // Check readiness again at the cut if data was absent during the pre-roll.
-export function locations(ctx, extended = false, mobile = false) {
+export function locations(ctx, extended = false, mobile = false, stationOnly = false) {
   const { scene, camera, world } = ctx;
   const sim = world.interiors;
   // The mobile edit requests the full street route after the station.
   // A direct cut can also request it if a prior set failed to load.
-  let centre;
-  function prepareCentre() {
-    if (!closed) centre ??= downtown(world, extended);
+  let centre, yard;
+  function prepareYard() {
+    if (!closed && extended && mobile && !centre) yard ??= holdCourtyard(world);
+    return yard;
+  }
+  function releaseYard() {
+    yard?.release();
+    yard = null;
+  }
+  function prepareCentre(staged = false) {
+    releaseYard();
+    if (!closed) centre ??= downtown(world, extended, staged);
     return centre;
   }
-  const road = extended && !mobile && ctx.filmCache?.() && typeof createImageBitmap === 'function'
+  const road = !stationOnly && extended && !mobile && ctx.filmCache?.() && typeof createImageBitmap === 'function'
     ? paving(ctx) : null;
   const station = () => world.stationPassages?.nearby(0, 0)?.platformsGroup;
   function ready(name) {
@@ -59,7 +68,7 @@ export function locations(ctx, extended = false, mobile = false) {
     }
   }
   let closed = false;
-  if (!extended || !mobile) prepareCentre();
+  if (!stationOnly && (!extended || !mobile)) prepareCentre();
   // Chatter runs after the camera. Keep the actual NPCs, dialogue and
   // simulation running. Exclude only the text sprites drawn over their heads
   // (chatbubbles.js) so an unrelated line cannot obscure a gesture.
@@ -104,6 +113,7 @@ export function locations(ctx, extended = false, mobile = false) {
   }
   function dispose() {
     closed = true;
+    releaseYard();
     restoreCars();
     road?.dispose();
     centre?.release();
@@ -116,6 +126,6 @@ export function locations(ctx, extended = false, mobile = false) {
     road?.dispose();
     centre?.releaseCentre();
   }
-  return { ready, interior, leave, dispose, prepareCentre, releaseCentre, detailCars,
+  return { ready, interior, leave, dispose, prepareYard, releaseYard, prepareCentre, releaseCentre, detailCars,
     releaseJunction: () => centre?.release(), paving: road?.request };
 }

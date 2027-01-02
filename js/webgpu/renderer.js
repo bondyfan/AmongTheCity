@@ -1,6 +1,7 @@
 import { WORLD_SAMPLES } from './world-samples.js';
 import { MobileViewCache } from './mobile-view-cache.js';
 import { MobileDrive } from './mobile-drive.js';
+import { sceneBuffers } from './scene-buffers.js';
 import { MobileSurfaces } from './mobile-surfaces.js';
 import { prepareDesktopSurfaces } from './desktop-surfaces.js';
 import { GARMENT } from './garments.js';
@@ -456,6 +457,82 @@ export class WorldRenderer {
       this.glassResolve=this.wetGlass.createView();
       this.glassView=this.textures.group(this.textures.white,false,this.wetGlass);
     }
+  }
+
+  // Use the incoming camera's real visibility pass once, while still covered.
+  // Nothing here acquires a swap chain texture or signals a presented frame.
+  stageOpening(frame, video = false) {
+    if (this.openingUploads || (!video && this.openingStaged)) return false;
+    const {draws,cache,device} = this;
+    const meshes = new Set(), maps = new Set();
+    draws.openingGeometry = meshes;
+    try {
+      draws.prepare(frame,cache,device);
+    } finally {
+      draws.openingGeometry = null;
+    }
+    for (const list of [draws.opaque,draws.blended,draws.afterRain]) {
+      for (const draw of list) {
+        const map = draw.poster ?? draw.material?.map;
+        // UV windows of one atlas share the upload in Textures.surface.
+        if (map?.isTexture && !map.isVideoTexture) maps.add(map.sharedAtlas ?? map);
+      }
+    }
+    // Copy large images while the station's vertex buffers are still
+    // unallocated. Reading a deferred sign's image would paint it early.
+    const images = [...maps];
+    if (!video) {
+      const pixels = new Map();
+      for (const map of images) {
+        const image = map.source && Object.getOwnPropertyDescriptor(map.source,'data')?.value;
+        pixels.set(map, image?.width * image?.height || 0);
+      }
+      images.sort((a,b) => pixels.get(b) - pixels.get(a));
+    }
+    const sources = video ? [...meshes,...images] : [...images,...meshes];
+    if (video && this.mobileViews) {
+      // No new world frame has advanced the cache under the video.
+      // Release the outgoing view before uploading its replacement,
+      // retaining shared meshes, atlas images and the lighting bindings.
+      const {stone,relief,grain,field,leaves,mask,windows,sky} = this.textures;
+      const keep = new Set([stone,relief,grain,field,leaves,mask,windows,sky,...sources]);
+      keep.delete(undefined);
+      this.mobileViews.retire(cache,cache.frame+1,keep);
+    }
+    this.openingStaged = true;
+    this.openingUploads = {sources:sources.values(),video};
+    return true;
+  }
+
+  pumpOpening() {
+    const {openingUploads:batch,cache,device} = this;
+    if (batch.error) throw batch.error;
+    if (batch.waiting) return;
+    const until = performance.now() + 8;
+    let bytes = 0, count = 0;
+    do {
+      const {value:source,done} = batch.sources.next();
+      if (done) {
+        if (!count) { this.openingUploads = null; return; }
+        break;
+      }
+      if (source.isTexture) {
+        this.textures.map(cache,source);
+        const texture = cache.items.get(source)?.texture;
+        if (texture) bytes += texture.width * texture.height * 4;
+      } else {
+        const entry = cache.items.get(source);
+        if (entry && !entry.vertices) {
+          sceneBuffers(device,entry,source);
+          bytes += entry.vertices.size + (entry.indices?.size ?? 0);
+        }
+      }
+      count++;
+    } while (bytes < 4*1024*1024 && count < 96 && performance.now() < until);
+    // Only the subsequent full render belongs in the presentation queue.
+    batch.waiting = true;
+    device.queue.onSubmittedWorkDone().then(() => { batch.waiting = false; },
+      error => { batch.error = error || new Error('WebGPU opening upload'); });
   }
 
   render(frame) {

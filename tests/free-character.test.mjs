@@ -48,6 +48,19 @@ test('first play requires a custom name and a complete creator look before reser
   assert.ok(!disk.has(FREE_SAVE_KEY) && !disk.has(welcomeKey()));
 });
 
+test('reopening a new character after an interrupted load still starts the film', () => {
+  for (const realistic of [true,false]) {
+    const first = createFreeCharacter('Test ' + Number(realistic),hg,realistic,'');
+    const profile = freeProfiles().profiles.find(p => p.freeId === first.freeId);
+    assert.ok(profile.state.freeCharacter.initial && !profile.resume);
+    assert.equal(freeChoice(profile,hg,'resume'),null);
+    const retry = freeChoice(profile,hg,'start',realistic);
+    assert.equal(retry.freeOpening,'start');
+    assert.equal(retry.freeId,first.freeId);
+    assert.equal(retry.realistic,realistic);
+  }
+});
+
 test('old saves without a height, standalone looks and v1 migration stay selectable', () => {
   disk.set(LOOK_KEY,old.look);
   assert.equal(freeProfiles().profiles.length,0);

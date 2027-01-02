@@ -320,15 +320,16 @@ export function chooseFreeCharacter() {
         function confirm() {
           if (!cz) return redirect();
           actions.replaceChildren(el('p','','Nahradíš postup a inventář postavy „'+p.name+'“. Vzhled zůstane stejný.'),
-            button('Potvrdit nový začátek',() => start('restart'),'fp-go'),
+            button('Potvrdit nový začátek',() => start('restart'),'fp-go fp-play'),
             button('Zpět',() => roster(p),'fp-link'));
           actions.lastChild.focus();
         }
-        if (cz && p.saved) contents.append(button('Přehrát filmový úvod',() => start('replay'),'fp-link'));
+        if (cz && p.saved) contents.append(button('Přehrát filmový úvod',() => start('replay'),'fp-link fp-play'));
         if (p.resume && cz) contents.append(button('Začít znovu v Pardubicích',confirm,'fp-link'));
         contents.append(deleteButton(p));
         const primary = p.resume ? button('Pokračovat, kde jsem skončil',() => start('resume'),'fp-go')
           : button('Začít v Pardubicích',() => cz ? start('start') : redirect(),'fp-go');
+        if (p.resume || cz) primary.classList.add('fp-play');
         actions.append(primary,newButton());
       }
 
@@ -378,6 +379,7 @@ export function chooseFreeCharacter() {
         editor=creatorFields(fields,look,portrait,preview,{compact:true,go,back,source:'creator/free',
           cancel:() => begin(name,code),
           onStep(step) {
+            go.classList.toggle('fp-play',step===2);
             view.hidden=step===0;
             detail=step===2 ? 'torso' : 'face';
             rule.hidden=step!==2;

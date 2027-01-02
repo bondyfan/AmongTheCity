@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { createServer } from 'vite';
 
 const { ATC_HEAVY_SLOT, PLAYWRIGHT_MODULE, CAPTURE_DIR, CASE = 'guide' } = process.env;
-if (!ATC_HEAVY_SLOT || !['desktop', 'guide', 'play', 'denied', 'resume'].includes(CASE)) throw Error('Run via atc-heavy with a valid CASE');
+if (!ATC_HEAVY_SLOT || !['desktop', 'desktop-intro', 'guide', 'play', 'denied', 'resume', 'intro'].includes(CASE)) throw Error('Run via atc-heavy with a valid CASE');
 const { chromium } = await import(PLAYWRIGHT_MODULE || 'playwright-core');
-const mobile = CASE !== 'desktop';
+const mobile = !CASE.startsWith('desktop');
 const tall = { width:440, height:956 }, wide = { width:956, height:440 };
 const bars = { width:956, height:376 };
 let server, browser, page;
@@ -371,6 +371,97 @@ async function play() {
   assert.deepEqual(await page.evaluate(()=>window.attempts),['hide']);
   console.log('Play resumed with released controls',original);
 }
+
+async function newCharacter() {
+  const press = locator => mobile ? locator.tap() : locator.click();
+  const scenes = new Set();
+  page.on('request',req=>{
+    const scene = new URL(req.url()).pathname.match(/welcome[/]film[/](\w+)[/]index.js$/);
+    if (scene) scenes.add(scene[1]);
+  });
+  await press(page.locator('.atc-welcome'));
+  await checked('.fp-stage canvas');
+  if (mobile) await page.waitForFunction(()=>!!document.fullscreenElement);
+  await press(page.locator('.fp-new.fp-go'));
+  await page.locator('.fp-name input').fill('Test');
+  // Safari can report its system exit after the field has already blurred.
+  if (mobile) await page.evaluate(()=>{ document.activeElement.blur(); return document.exitFullscreen(); });
+  await press(page.getByText('Vybrat vzhled',{exact:true}));
+  for (let i=0;i<2;i++) await press(page.getByRole('button',{name:'Další',exact:true}));
+  if (mobile) assert.deepEqual(await page.evaluate(()=>window.attempts),['hide']);
+  await press(page.getByRole('button',{name:'Začít v Pardubicích',exact:true}));
+  if (mobile) {
+    await page.waitForFunction(()=>!!document.fullscreenElement);
+    assert.deepEqual(await page.evaluate(()=>window.attempts),['hide','hide']);
+  }
+  await page.waitForFunction(()=>document.querySelector('.wf-reel-labels')?.dataset.shot==='montage-0',null,{timeout:35000});
+  const resolution=await page.evaluate(()=>{
+    const film=document.querySelector('.wf-reel-labels');
+    window.shots=[film.dataset.shot];
+    const video=document.querySelector('.wf-reel video');
+    window.openingFrames=[];
+    video.requestVideoFrameCallback(function sample(now,frame) {
+      if (!video.isConnected) return;
+      window.openingFrames.push(frame.mediaTime);
+      video.requestVideoFrameCallback(sample);
+    });
+    const observe = new MutationObserver(records=>{
+      for (const {target} of records) {
+        const name = target.dataset.shot;
+        if (target.matches('.welcome-film') && name && name!==window.shots.at(-1)) {
+          window.shots.push(name);
+          console.log('Film shot',name);
+        }
+      }
+    });
+    observe.observe(document.body,{attributes:true,subtree:true,attributeFilter:['data-shot']});
+    return [video.videoWidth,video.videoHeight];
+  });
+  assert.deepEqual(resolution,[2560,1440]);
+  if (mobile) {
+    await rotate(tall);
+    const paused = () => page.evaluate(()=> {
+      const v=document.querySelector('.wf-reel video');
+      return [v.paused,v.currentTime];
+    });
+    const before = await paused();
+    assert.ok(before[0]);
+    await page.waitForTimeout(800);
+    assert.deepEqual(await paused(),before);
+    await rotate(wide);
+  }
+  await checked('#atc-webgpu');
+  await page.waitForFunction(()=>window.shots.includes('terminal') && !document.querySelector('.welcome-film'),null,{timeout:145000});
+  await checked('#atc-webgpu');
+  const shots=await page.evaluate(()=>window.shots);
+  const frames=await page.evaluate(()=>window.openingFrames);
+  console.log('Reel',shots,frames.length,frames[0],frames.at(-1),'live scenes',[...scenes]);
+  assert.ok(frames.length>400 && frames.at(-1)>58 && frames[0]<2);
+  assert.deepEqual([...scenes].sort(),['street','terminal']);
+  assert.deepEqual(shots,['montage-0','arrival','island','pernerka','mason','hockey','kitchen',
+    'window','montage-1','palac','cigarette','miru','pursuit','montage-2','street','station','terminal']);
+  assert.equal(await page.locator('.mobile-start-help').count(),0);
+  if (!mobile) {
+    const start=await page.evaluate(()=>[__atc.player.pos.x,__atc.player.pos.z]);
+    await page.keyboard.down('w');
+    try {
+      await page.waitForFunction(([x,z])=>Math.hypot(__atc.player.pos.x-x,__atc.player.pos.z-z)>.5,start,{timeout:8000});
+    } finally { await page.keyboard.up('w'); }
+    return;
+  }
+  await page.locator('.touch-pad').waitFor();
+  const pad=await page.locator('.touch-pad').boundingBox();
+  const cdp=await page.context().newCDPSession(page);
+  const start=await page.evaluate(()=>[__atc.player.pos.x,__atc.player.pos.z]);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:pad.x+pad.width/2,y:pad.y+8}]});
+  try {
+    await page.waitForFunction(([x,z])=>__atc.input.touch.active &&
+      Math.hypot(__atc.player.pos.x-x,__atc.player.pos.z-z)>.5,start,{timeout:5000});
+  } finally {
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }
+  await page.waitForFunction(()=>!__atc.input.touch.active);
+}
 try {
   server = await createServer({configFile:false,resolve:{alias:{three:join(process.cwd(),'libs/three.module.js')}},
     server:{host:'127.0.0.1',port:5453,watch:null,hmr:false},logLevel:'error'});
@@ -378,7 +469,7 @@ try {
   const url = server.resolvedUrls.local[0];
   browser = await chromium.launch({channel:'chrome',headless:true,args:['--mute-audio']});
   page = await browser.newPage({viewport:tall,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block',
-    ...(['guide','denied','resume'].includes(CASE) && {userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'})});
+    ...(['guide','denied','resume','intro'].includes(CASE) && {userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'})});
   await page.routeWebSocket('**/*',ws=>ws.close());
   await page.route('**/*',r=>{
     const u=r.request().url();
@@ -387,9 +478,9 @@ try {
     return u.startsWith(url) && r.request().method()==='GET' ? r.continue() : r.abort();
   });
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message.slice(0,200));});
-  page.on('console',m=>{if (/WebGPU:|\[welcome film\]/.test(m.text())) console.log(m.text().slice(0,180));});
+  page.on('console',m=>{if (/^Film shot|WebGPU:|\[welcome film\]/.test(m.text())) console.log(m.text().slice(0,180));});
   await page.addInitScript(scenario=>{
-    if (['guide','denied','resume'].includes(scenario)) {
+    if (['guide','denied','resume','intro'].includes(scenario)) {
       Object.defineProperties(screen,{width:{value:440},height:{value:956}});
     }
     if (scenario==='resume') sessionStorage.setItem('atc-region-arrival',JSON.stringify({
@@ -399,8 +490,8 @@ try {
     if (scenario==='guide') {
       Object.defineProperty(document,'fullscreenEnabled',{value:false});
       Object.defineProperty(document,'webkitFullscreenEnabled',{value:false});
-    } else if (['play','denied','resume'].includes(scenario)) {
-      localStorage.setItem('atc-save-free', JSON.stringify({v:3,freeCharacter:{name:'Test',initial:true},
+    } else if (['play','denied','resume','intro'].includes(scenario)) {
+      if (scenario!=='intro') localStorage.setItem('atc-save-free', JSON.stringify({v:3,freeCharacter:{name:'Test',initial:true},
         money:2500,played:0,savedAt:10,look:'1-m01-m01'}));
       window.attempts=[];
       const request=Element.prototype.requestFullscreen;
@@ -430,7 +521,7 @@ try {
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#atc-menu').count(),0);
     if (CASE==='guide') await snap('rotate');
-    await rotate(wide);
+    await rotate(CASE==='intro'?bars:wide);
   }
   if (CASE==='resume') {
     await page.locator('#enter-overlay .loading-footer').waitFor({timeout:50000});
@@ -444,11 +535,13 @@ try {
   if (!mobile) {
     assert.equal(await page.locator('#atc-rotate').isVisible(),false);
     await page.setViewportSize({width:1280,height:720});
-    await nativeToggle();
+    if (CASE==='desktop-intro') await newCharacter();
+    else await nativeToggle();
   } else if (CASE==='guide') {
     await layout();
     await guide();
-  } else if (CASE!=='resume') await play();
+  } else if (CASE==='intro') await newCharacter();
+  else if (CASE!=='resume') await play();
   assert.deepEqual(errors,[]);
   console.log('PASS', CASE);
 } finally {

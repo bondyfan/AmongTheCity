@@ -5,11 +5,12 @@ import { freeCaptions, features, freeShots, inserts, openingLength, openingTimeo
 import { downtown } from '../js/welcome/film/downtown.js';
 import { paving } from '../js/welcome/film/paving.js';
 import { createWelcome } from '../js/welcome/flow.js';
+import { picture, reelCuts, reelLength } from '../js/welcome/film/reel-cut.js';
 register(new URL('./three-alias.mjs', import.meta.url));
 const { Group, PerspectiveCamera, Scene } = await import('three');
 const { direct } = await import('../js/welcome/film/director.js');
 
-function run({ mobile = false, reduced = false, missing = [], videos = true, missingVideo, skip, pause, breakChase, stuck, terminal } = {}) {
+function run({ mobile = false, reduced = false, missing = [], videos = true, missingVideo, skip, pause, breakChase, stuck, terminal, buffering = false, reel = false } = {}) {
   const scene = new Scene(), camera = new PerspectiveCamera(65, 16/9, .15, 750);
   const ctx = { scene, camera, world: {}, player: { y: 1, pos: { x: 0, z: 0 } },
     finishFilm() { ended++; } };
@@ -17,11 +18,15 @@ function run({ mobile = false, reduced = false, missing = [], videos = true, mis
   const order = [], starts = [], times = [], requests = [], warmed = [], views = [], problems = [];
   const score = [], cues = [], live = [], walk = [], bus = [];
   const centre = [], squareLookups = [], decoderClosed = [];
+  const yard = [], blocks = [];
+  const dialogue = [], train = [], retired = [];
+  ctx.releaseFilmView = frames => retired.push([last,frames,times.at(-1)?.[1]]);
   const factories = {};
   for (const [i, shot] of [...shots, ...features].entries()) {
     if (missing.includes(shot.name)) continue;
     factories[shot.name] = ({root}) => ({
       sample(t, from, to) {
+        if (shot.name === 'arrival' && !train.length) train.push(last);
         if (breakChase && shot.name === 'pursuit' && t > 2) return null;
         if (shot.name === 'miru' && t < 0) walk.push(t);
         if (shot.name === 'terminal' && t < 0) bus.push(t);
@@ -36,7 +41,9 @@ function run({ mobile = false, reduced = false, missing = [], videos = true, mis
     if (last !== name) order.push(last = name);
   }
   const opening = {
-    montage: {
+    reel,
+    montage: reel ? undefined : {
+      ready(i) { return videos && i !== missingVideo; },
       prepare(i) { requests.push(i); },
       play(i, visible) { this.visible = visible; left = [13, 37, 19][i]; return videos && i !== missingVideo; },
       dispose() { decoderClosed.push(last); },
@@ -62,9 +69,16 @@ function run({ mobile = false, reduced = false, missing = [], videos = true, mis
     mobile, reduced, opening, now: () => now,
     sites: { ready(name) { if (name === 'palac') squareLookups.push(last); return true; },
       interior(point) { return lit = point[1] === 3; }, leave() { lit = false; },
-      prepareCentre() { centre.push(last); } },
+      prepareYard() {
+        if (!yard.length) yard.push(['hold',last]);
+        return {prepareDoors(){ yard.push(['doors',last]); }};
+      },
+      releaseYard() { yard.push(['release',last]); },
+      prepareCentre() { centre.push(last); return {advance(u){ blocks.push(u); }}; } },
     overlay: { show(t, name) { show(name); }, insert: show, dispose() {} },
     sound: {
+      pending() { return buffering && now < .22; },
+      prepareDialogue() { dialogue.push([last,score.length]); },
       pause() {}, sync(t) { times.push([last, t]); },
       syncInsert(name,t) {
         cues.push([name,t]);
@@ -76,12 +90,30 @@ function run({ mobile = false, reduced = false, missing = [], videos = true, mis
       resumeScore() { score.push('resume'); }, dispose() { score.push('dispose'); },
     },
   });
+  if (mobile && buffering) {
+    const restore = film.primeOpening();
+    assert.equal(typeof restore,'function');
+    assert.deepEqual(score,[]);
+    restore();
+    assert.equal(camera.fov,65);
+  }
   let paused = false;
+  const primed = new Set();
   for (let frame = 0; frame < 2300 && !ended; frame++) {
     now += .05;
     film.update(.05);
     film.afterCamera();
-    film.presented();
+    if (film.coversWorld) {
+      assert.match(last,/^montage-[012]$/);
+      const restore = film.primeCut();
+      if (restore) {
+        assert.notEqual(last,'montage-0');
+        assert.ok(!primed.has(last));
+        primed.add(last);
+        restore();
+      }
+      assert.equal(camera.fov,65);
+    } else film.presented();
     if (last === 'window' && camera.far !== 14) problems.push('lost window depth');
     if (skip === (last || 'loading')) { film.skip(); film.skip(); }
     if (!paused && last && pause === last) {
@@ -98,15 +130,61 @@ function run({ mobile = false, reduced = false, missing = [], videos = true, mis
   assert.deepEqual(problems, []);
   assert.equal(lit, false);
   assert.equal(flightClosed, +!!starts.length);
-  return { order, times, requests, starts, views, pauses, warmed, score, cues, live, walk, bus, centre, squareLookups, decoderClosed };
+  return { order, times, requests, starts, views, pauses, warmed, score, cues, live, walk, bus, centre, squareLookups, decoderClosed, dialogue, train, primed, retired, yard, blocks };
 }
 
 const order = ['montage-0','arrival','island','pernerka','mason','hockey','kitchen','window','montage-1',
   'palac','cigarette','miru','pursuit','montage-2','street','station','terminal'];
 
+test('Ultra master uses all 3521 pictures in order before the playable camera',()=>{
+  assert.equal(reelLength,3521/60);
+  assert.deepEqual(reelCuts.map(c=>c.name),order.slice(0,-3));
+  for (const cut of reelCuts) {
+    assert.equal(picture(cut.first/60).local,0);
+    assert.equal(picture((cut.first+cut.count-1)/60).name,cut.name);
+  }
+  assert.equal(picture(reelLength).name,'montage-2');
+});
+
+test('the station handoff on both platforms needs no downtown, train, kitchen or second score',()=>{
+  for (const mobile of [false,true]) {
+    const r=run({mobile,reel:true,buffering:true});
+    assert.deepEqual(r.order,order.slice(-3));
+    assert.deepEqual(r.score,['resume','dispose']);
+    assert.deepEqual(r.starts,['station']);
+    for (const key of ['requests','centre','squareLookups','yard','train','warmed','live'])
+      assert.deepEqual(r[key],[],key);
+  }
+});
+
+test('only the mobile sweep retires the old platform view before the horizon opens',()=>{
+  const platform=run({mobile:true}).retired.filter(([name])=>name==='terminal');
+  assert.equal(platform.length,1);
+  const [,frames,time]=platform[0];
+  assert.equal(frames,30);
+  const local=time-shots.at(-1).start;
+  assert.ok(local>=6.4 && local<7.5);
+  assert.deepEqual(run().retired,[]);
+  assert.deepEqual(run({mobile:true,skip:'terminal'}).retired.filter(([name])=>name==='terminal'),[]);
+});
+
+test('mobile prepares one live view before video, and starts dialogue on the first picture', () => {
+  const reel = run({mobile:true,buffering:true});
+  assert.deepEqual(reel.order,order);
+  assert.deepEqual(reel.dialogue,[['montage-0',1]]);
+  assert.deepEqual(reel.train,[undefined]);
+  const live = run({mobile:true,buffering:true,videos:false});
+  assert.deepEqual(live.train,[undefined]);
+  assert.deepEqual(live.dialogue,[[undefined,0]]);
+  const failed = run({mobile:true,missingVideo:0});
+  assert.equal(failed.order[0],'arrival');
+  assert.deepEqual(failed.dialogue,[[undefined,0]]);
+});
+
 test('mobile retains every shot and cue without holding the flat and downtown behind the train', () => {
   const r = run({mobile:true});
   assert.deepEqual(r.order,order);
+  assert.deepEqual([...r.primed],['montage-1','montage-2']);
   assert.deepEqual(r.score,['start','dispose']);
   assert.deepEqual(r.starts,['island','window','station']);
   assert.deepEqual(r.cues.map(([name])=>name), run().cues.map(([name])=>name));
@@ -117,6 +195,21 @@ test('mobile retains every shot and cue without holding the flat and downtown be
   assert.deepEqual(r.decoderClosed,['montage-2']);
   assert.deepEqual(run({mobile:true, skip:'montage-0'}).centre,[]);
   assert.deepEqual(run({mobile:true, videos:false}).order,order.filter(name=>!name.startsWith('montage')));
+});
+
+test('the courtyard is held from the flat pre-roll through the cut, independently of video', () => {
+  for (const missingVideo of [undefined,0]) {
+    const r = run({mobile:true,missingVideo});
+    assert.deepEqual(r.yard,[['hold','pernerka'],['release','window']]);
+    assert.deepEqual(r.centre,['montage-1']);
+  }
+  const live = run({mobile:true,missingVideo:1});
+  assert.deepEqual(live.yard,[['hold','pernerka'],['doors','kitchen'],['release','window']]);
+  assert.deepEqual(live.requests,[1,1,2]);
+  assert.equal(live.blocks[0],0);
+  assert.ok(live.blocks.some(u=>u>0 && u<1));
+  assert.equal(live.blocks.at(-1),1);
+  assert.deepEqual(run().yard,[]);
 });
 
 test('mobile can leave the window without streaming the square and tolerates missing video', () => {

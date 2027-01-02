@@ -7,10 +7,13 @@ import { stopPreview } from './menu-film.js';
 import { initWebApp } from './webapp.js';
 import { initSettings, getSettings } from './settings.js';
 import { restoreAccount } from './account.js';
-import { soloStore } from './account-saves.js';
+import { soloKey, soloStore } from './account-saves.js';
 import { freeSlot } from './free-slots.js';
 import { arrivalChoice } from './regionboot.js';
-import { resumeVisit, welcomeRoute } from './welcome/return.js';
+import { resumeVisit, welcomeRoute, welcomeStore } from './welcome/return.js';
+import { freeFilm } from './welcome/free-menu.js';
+import { arrival, regionId, regionKey } from './regions.js';
+import { reduceMotion } from './welcome/film/cut.js';
 import { resumeMemory } from './welcome/memories/index.js';
 import { fillCampaigns } from './campaignmenu.js';
 import { loading } from './loading/screen.js';
@@ -52,6 +55,23 @@ function playLoadingMusic() {
   music.play().catch(() => {});
 }
 
+function firstFilm(choice) {
+  if (choice.mode !== 'single' || !choice.freeroam || arrival() || regionId() !== 'cz') return false;
+  if (choice.welcome) {
+    const store = welcomeStore();
+    const { state } = store.peek();
+    return store.key === choice.welcomeOwner && (choice.restartFree || !state.welcome ||
+      (state.welcome.phase === 'film' && state.freeCharacter?.initial));
+  }
+  const mode = freeFilm(choice, regionId(), arrival());
+  if (!mode || choice.freeOwner !== soloKey(freeSlot(choice.freeId))) return false;
+  if (mode === 'replay') return true;
+  const store = soloStore(regionKey(freeSlot(choice.freeId)));
+  const { state, reason } = store.peek();
+  return choice.restartFree || reason === 'empty' || state.freeCharacter?.initial;
+}
+
+let reel;
 async function launch() {
   const restoring = restoreAccount();
   initWebApp();
@@ -76,6 +96,15 @@ async function launch() {
   if (!choice) choice = await showMenu(playLoadingMusic);
 
   if (needsLandscape) await waitForLandscape();
+  if (getSettings().graphicsApi === 'webgpu' && navigator.gpu && !reduceMotion() && firstFilm(choice)) {
+    stopPreview();
+    try {
+      const { startReel } = await import('./welcome/film/reel.js');
+      document.getElementById('loading-music')?.pause();
+      reel = await startReel(choice);
+    } catch (error) { console.warn('[welcome film] video', error); }
+    if (!reel) playLoadingMusic();
+  }
   loading.enter(choice);
   await paintBeforeWork();
   // Start fetching the selected renderer alongside the game. GraphicsApi
@@ -84,10 +113,11 @@ async function launch() {
     import('./webgpu/renderer.js').catch(() => {});
   const { startGame } = await import('./main.js');
   loading.step('code');
-  await startGame(choice, playLoadingMusic, connectSettings);
+  await startGame(choice, playLoadingMusic, connectSettings, reel);
 }
 
 launch().catch(error => {
+  reel?.dispose();
   stopPreview();
   document.getElementById('loading-music')?.pause();
   loading.fail(error);

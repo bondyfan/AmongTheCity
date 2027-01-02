@@ -40,6 +40,17 @@ export async function freePortrait(canvas, signal, failed, picker=false) {
   const device = await adapter.requestDevice();
   if (signal.aborted) { device.destroy(); return; }
   const main = {canvas,context:canvas.getContext('webgpu'),rows:[]};
+  // The head, clothes and gallery can all use the same atlas. Only the
+  // pixels are shared. Each row still supplies its own UV transform.
+  const images = new Map();
+  function releaseImage(row) {
+    if (!row.pixels) return;
+    if (--row.pixels.users === 0) {
+      images.delete(row.image);
+      row.pixels.texture.destroy();
+    }
+    row.image = row.pixels = null;
+  }
   let tile, person, frame, drag, rewindFrame, disposed = false, yaw = -.30, face = false;
   const camera = new PerspectiveCamera(28,1,.05,12);
   camera.coordinateSystem = WebGPUCoordinateSystem;
@@ -57,6 +68,9 @@ export async function freePortrait(canvas, signal, failed, picker=false) {
     person?.dispose();
     main.context?.unconfigure();
     tile?.context.unconfigure();
+    images.clear();
+    main.rows.length = 0;
+    if (tile) tile.rows.length = 0;
     device.destroy();
   }
   function fail() {
@@ -109,14 +123,20 @@ export async function freePortrait(canvas, signal, failed, picker=false) {
     }
     row.locks = closeup && portrait.locks;
     const map = m.map, image = map?.image;
-    if (!row.texture || image !== row.image) {
-      row.texture?.destroy();
+    if (!row.pixels || image !== row.image) {
+      releaseImage(row);
       row.image = image;
-      const size = [image?.width || 1, image?.height || 1];
-      row.texture = device.createTexture({size,format:'rgba8unorm-srgb',
-        usage:GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT});
-      if (image) device.queue.copyExternalImageToTexture({source:image},{texture:row.texture},size);
-      else device.queue.writeTexture({texture:row.texture},new Uint8Array([255,255,255,255]),{},size);
+      row.pixels = images.get(image);
+      if (!row.pixels) {
+        const size = [image?.width || 1, image?.height || 1];
+        const texture = device.createTexture({size,format:'rgba8unorm-srgb',
+          usage:GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT});
+        if (image) device.queue.copyExternalImageToTexture({source:image},{texture},size);
+        else device.queue.writeTexture({texture},new Uint8Array([255,255,255,255]),{},size);
+        row.pixels = {texture, users:0};
+        images.set(image,row.pixels);
+      }
+      row.pixels.users++;
     }
     transform.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     transform.toArray(uniforms);
@@ -150,7 +170,7 @@ export async function freePortrait(canvas, signal, failed, picker=false) {
     row.view = upload(device,row.view,uniforms,GPUBufferUsage.UNIFORM);
     row.pose = upload(device,row.pose,pose,GPUBufferUsage.STORAGE);
     const shared = [{binding:1,resource:{buffer:row.pose}}, {binding:7,resource:{buffer:row.strands}},
-      {binding:2,resource:row.texture.createView()}, {binding:3,resource:sampler}];
+      {binding:2,resource:row.pixels.texture.createView()}, {binding:3,resource:sampler}];
     row.shadow = device.createBindGroup({layout:caster.getBindGroupLayout(0),entries:[
       {binding:0,resource:{buffer:row.light}}, ...shared,
     ]});
@@ -234,6 +254,7 @@ export async function freePortrait(canvas, signal, failed, picker=false) {
         if (av && clothes) prepare(mesh,rows[count++] ??= {},av,surface,false,clothes,true);
       }
     });
+    for (let i=count;i<rows.length;i++) releaseImage(rows[i]);
     const encoder = device.createCommandEncoder();
     const shadow = encoder.beginRenderPass({colorAttachments:[],
       depthStencilAttachment:{view:depth.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'}});

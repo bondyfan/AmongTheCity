@@ -293,6 +293,25 @@ test('the original short film keeps its one local dialogue file', async () => {
   assert.equal(starts[0].bus,filmOutput);
 });
 
+test('the mobile station effect ends before the last orbit while speech and score remain live',async()=>{
+  film=soundtrack(true,true);
+  film.prepareDialogue();
+  await setImmediate();
+  film.startScore();
+  film.sync(2);
+  await setImmediate();
+  film.pause();
+  film.syncInsert('station',.2);
+  const station=fx().at(-1);
+  assert.ok(station.bus);
+  film.sync(byName.terminal.start+.03);
+  assert.equal(station.bus,null);
+  assert.equal(starts.at(-1).buffer.duration,files['mesto.mp3']);
+  assert.equal(score().length,1);
+  assert.equal(score()[0].stopTime,undefined);
+  film.dispose();
+});
+
 test('mobile downloads all tracks but expands dialogue and live effects in separate phases', async t => {
   const decoded = [];
   t.mock.method(ctx, 'decodeAudioData', async file => {
@@ -303,11 +322,16 @@ test('mobile downloads all tracks but expands dialogue and live effects in separ
   await setImmediate();
   assert.equal(requests.length, 3);
   assert.deepEqual(decoded, ['mezi-mesty.mp3']);
+  assert.equal(film.pending(true),false);
+  assert.equal(film.pending(),true);
   film.prepareDialogue();
   await setImmediate();
   assert.deepEqual(decoded, ['mezi-mesty.mp3', 'mesto.mp3']);
   film.startScore();
   film.sync(.1);
+  await setImmediate();
+  assert.deepEqual(decoded, ['mezi-mesty.mp3', 'mesto.mp3']);
+  film.sync(2);
   await setImmediate();
   assert.deepEqual(decoded.slice(2).sort(), ['akce.mp3', 'hokej.mp3', 'vecere.mp3']);
   film.syncInsert('island', .12);

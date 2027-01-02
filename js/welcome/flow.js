@@ -22,23 +22,24 @@ const files = import.meta.env?.MODE ? import.meta.glob([
 ]) : {};
 
 // Start fetching alongside the world. One broken scene cannot block the rest.
-export function prepareWelcome(phase = 'film', freeMode = null) {
+export function prepareWelcome(phase = 'film', freeMode = null, reel = null) {
   const modules = {};
   // A new character with realistic rules now enters through the local
   // welcome profile. Keep the same picture and music for both free slots.
   const opening = phase === 'film' && (freeMode == null || freeMode === 'start' || freeMode === 'replay');
-  const reduced = opening && reduceMotion();
+  if (opening && reel) modules.reel = reel;
+  const reduced = opening && !reel && reduceMotion();
   for (const [file, load] of Object.entries(files)) {
     const name = file.split('/')[1];
     if (name === 'film' ? phase !== 'film' : freeMode === 'replay') continue;
     if (freeMode && name === 'discovery') continue;
     // The menu gesture has unlocked the audio context. Fetch and decode
     // alongside the city, but leave playback to the first camera frame.
-    if (name === 'film') modules.filmSound = soundtrack(opening && !reduced);
+    if (name === 'film') modules.filmSound = reel?.sound ?? soundtrack(opening && !reduced);
     modules[name] = null;
     load().then(m => {
       if (name === 'film' && !modules.filmSound) return;
-      if (name === 'film' && opening) modules.opening = m.prepareOpening(reduced);
+      if (name === 'film' && opening) modules.opening = m.prepareOpening(reduced, reel);
       modules[name] = m.mount;
     }).catch(err => {
       console.warn('[welcome]', name, err);
@@ -148,6 +149,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       }
       delete modules.filmSound;
       delete modules.opening;
+      delete modules.reel;
     }
   }
 
@@ -208,6 +210,14 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
   if (filming()) cinema(true);
   return {
     get filming() { return filming(); },
+    get waitingForReel() { return filming() && modules.reel?.playing; },
+    get coversWorld() { return filming() && live.get('film')?.coversWorld; },
+    primeCut() { return live.get('film')?.primeCut?.(); },
+    primeOpening() {
+      if (started || !filming() || !ctx.loanCar || !ctx.trains || !modules.opening || modules.opening.reduced) return;
+      mount();
+      return live.get('film')?.primeOpening?.();
+    },
     answer() {
       const kuba = live.get('kuba');
       return !!(canInteract(ctx) && kuba?.ringing && kuba.answer());
@@ -244,6 +254,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     checkAttempt: () => story?.checkAttempt() || live.get('kuba')?.checkAttempt?.(),
     update(dt, seconds = dt) {
       if (disposed || leaving || failureLocked() || !ready()) return;
+      if (filming() && modules.reel?.playing) return;
       stepWalk(ctx,dt);
       if (!started) {
         started = true;
@@ -252,7 +263,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
         if (race && campaign && organizerMission(state)) return raceFailure(race);
         // A reload mid-film resumes at the station with control.
         if (filming() && !free) ctx.save();
-        if (skipTime != null) finishFilm();
+        if (skipTime != null || modules.reel?.skipped) finishFilm();
         if (disposed) return;
       }
       if (filming()) {

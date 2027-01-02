@@ -54,13 +54,19 @@ export function setOpeningAudio(active) {
 
 // The loading cover and the opening can overlap. Releasing either must
 // never unmute the street while the other one is still on screen.
-export function setLoadingAudio(active) {
+export function setLoadingAudio(active, deferEffects = false) {
+  if (active && deferEffects) warmAfterCover ??= new Set();
   if (loadingActive === active) return;
   loadingActive = active;
   focusWorld();
 }
 
 function focusWorld() {
+  if (!loadingActive && !openingActive && warmAfterCover) {
+    const queued = warmAfterCover;
+    warmAfterCover = null;
+    warmInOrder(queued);
+  }
   if (!worldOutput) return;
   const t = ctx.currentTime;
   const level = worldOutput.gain;
@@ -75,6 +81,14 @@ function focusWorld() {
 const buffers = new Map();   // name → AudioBuffer, or null = known missing
 const loading = new Map();   // name → in-flight fetch+decode Promise
 const warmOnUnlock = new Set();
+let warmAfterCover;
+
+// The mobile opening has its own soundtrack. Stage speculative street
+// effects one at a time once the street is audible. A real request can still
+// load any sound immediately, sharing the same in-flight promise.
+async function warmInOrder(names) {
+  for (const name of names) await loadBuffer(name);
+}
 
 export function initAudio() {
   if (!ctx) {
@@ -111,7 +125,7 @@ export function initAudio() {
     film = ctx.createGain();
     film.gain.value = volume;
     film.connect(ctx.destination);
-    for (const name of warmOnUnlock) loadBuffer(name);
+    warmSounds(warmOnUnlock);
     warmOnUnlock.clear();
   }
   // we are called FROM user gestures, so resume() is legal here (and a no-op
@@ -1883,7 +1897,8 @@ function rubble(t, v) {
 // Timing-critical cues never queue a late shot (or a whole burst) behind a
 // fetch. Warm the shared cache on draw, use the fallback on a cold miss.
 export function warmSounds(names, deferUntilUnlock = false) {
-  if (ctx) for (const name of names) loadBuffer(name);
+  if (ctx && warmAfterCover) for (const name of names) warmAfterCover.add(name);
+  else if (ctx) for (const name of names) loadBuffer(name);
   else if (deferUntilUnlock) for (const name of names) warmOnUnlock.add(name);
 }
 

@@ -385,7 +385,11 @@ export class SceneDraws {
     const first = this.count;
     const count = o.isInstancedMesh ? Math.min(o.count,o.instanceMatrix.count) : 1;
     if (count < 1) return;
-    const buffers = sceneBuffers(device,cache.get(g),g);
+    const buffers = cache.get(g);
+    // The covered opening collects the same visible geometry as a real
+    // draw. Walker LOD already needs its index during collection.
+    if (this.openingGeometry && !o.hgWalkers) this.openingGeometry.add(g);
+    else sceneBuffers(device,buffers,g);
     const pos = o.matrixWorld.elements, eye = camera.position;
     const draw = { buffers, material:m, start, size:end-start, first, count, order:o.renderOrder, blocks:null, kind:-1,
       facade:undefined, retained:undefined, leaves:undefined, boughs:undefined, crown:undefined,

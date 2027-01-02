@@ -1,0 +1,4 @@
+/film/uvod-ultra-01/index.m3u8
+  Content-Type: application/vnd.apple.mpegurl
+/film/uvod-ultra-01/*.m4s
+  Content-Type: video/iso.segment
