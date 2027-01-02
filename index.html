@@ -36,6 +36,9 @@
     <symbol id="down" viewBox="0 0 24 24">
       <path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
+    <symbol id="download" viewBox="0 0 24 24">
+      <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
   </svg>
 
   <header>
@@ -159,9 +162,48 @@
       </div>
       <footer>
         <a href="/soukromi">Ochrana soukromí</a>
+        <a class="trailer-link" href="#trailery" aria-haspopup="dialog" aria-controls="trailery">
+          <svg aria-hidden="true"><use href="#play"/></svg>Trailery ke stažení
+        </a>
         <a href="#uvod">Zpět nahoru <svg aria-hidden="true"><use href="#down"/></svg></a>
       </footer>
     </section>
   </main>
+  <dialog id="trailery" aria-label="Trailery Among The City">
+    <div class="trailer-panel">
+      <div class="trailer-bar">
+        <div class="trailer-options" role="group" aria-label="Formát traileru">
+          <button type="button" data-cut="wide" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="5" width="22" height="14" rx="2"/></svg>
+            Na šířku <small>4K</small>
+          </button>
+          <button type="button" data-cut="tall" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="1" width="12" height="22" rx="2"/></svg>
+            Na výšku <small>1080p</small>
+          </button>
+        </div>
+        <button type="button" class="trailer-close" aria-label="Zavřít trailery" autofocus>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="trailer-screen">
+        <button type="button" class="trailer-cover">
+          <span><svg aria-hidden="true"><use href="#play"/></svg><strong></strong><time datetime="PT2M6S">2:06</time></span>
+        </button>
+        <div class="trailer-media"></div>
+      </div>
+      <div class="trailer-actions">
+        <a class="trailer-youtube" href="https://youtu.be/-IuuZAsckc0" target="_blank" rel="noopener">
+          YouTube 4K
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        </a>
+        <a class="trailer-save" href="/trailery/mobil-804380734d8e.mp4?stahnout" download="Among-The-City-1080x1920.mp4">
+          <svg aria-hidden="true"><use href="#download"/></svg>
+          Stáhnout na výšku <small>MP4 · 360 MB</small>
+        </a>
+      </div>
+      <div class="trailer-error" role="status"></div>
+    </div>
+  </dialog>
 </body>
 </html>

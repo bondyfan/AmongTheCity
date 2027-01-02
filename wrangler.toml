@@ -6,3 +6,8 @@ compatibility_date = "2026-07-25"
 [[services]]
 binding = "GAME_ACCOUNTS"
 service = "among-the-city-coop"
+
+# Only the explicitly listed cuts are served by /trailery/*.
+[[r2_buckets]]
+binding = "TRAILERS"
+bucket_name = "amongthecity-trailers"

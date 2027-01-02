@@ -165,3 +165,110 @@ const observer = new IntersectionObserver(entries => {
   }
 }, { threshold: 0.51 });
 document.querySelectorAll('.scene').forEach(section => observer.observe(section));
+
+// Do not load either provider on the landing page. Even the posters wait for the dialog.
+function setupTrailers() {
+  const panel = document.getElementById('trailery');
+  const cover = panel.querySelector('.trailer-cover');
+  const media = panel.querySelector('.trailer-media');
+  const error = panel.querySelector('.trailer-error');
+  const options = panel.querySelectorAll('button[data-cut]');
+  const youtube = new URL(panel.querySelector('.trailer-youtube').href);
+  const localClip = new URL(panel.querySelector('.trailer-save').href).pathname;
+
+  function stop() {
+    const video = media.querySelector('video');
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+    media.replaceChildren();
+    error.textContent = '';
+    cover.hidden = false;
+  }
+
+  function select(cut) {
+    if (panel.dataset.cut === cut) return;
+    stop();
+    panel.dataset.cut = cut;
+    for (const button of options) button.setAttribute('aria-pressed', String(button.dataset.cut === cut));
+    cover.querySelector('strong').textContent = cut === 'wide' ? 'Přehrát na YouTube' : 'Přehrát';
+    cover.setAttribute('aria-label', cut === 'wide' ? 'Přehrát 4K trailer na YouTube' : 'Přehrát trailer na výšku');
+  }
+
+  function open() {
+    if (panel.open) return;
+    select(matchMedia('(orientation: portrait)').matches ? 'tall' : 'wide');
+    panel.showModal();
+  }
+  document.querySelector('.trailer-link').addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    open();
+  });
+  const deepLink = () => {
+    if (location.hash === '#trailery') open();
+    else if (panel.open) panel.close();
+  };
+  window.addEventListener('hashchange', deepLink);
+  deepLink();
+
+  for (const button of options) button.addEventListener('click', () => select(button.dataset.cut));
+  cover.addEventListener('click', () => {
+    cover.hidden = true;
+    error.textContent = '';
+    if (panel.dataset.cut === 'wide') {
+      const player = document.createElement('iframe');
+      player.title = 'Among The City, 4K trailer na YouTube';
+      player.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+      player.allowFullscreen = true;
+      player.referrerPolicy = 'strict-origin-when-cross-origin';
+      player.src = 'https://www.youtube-nocookie.com/embed' + youtube.pathname + '?autoplay=1&playsinline=1&rel=0';
+      media.append(player);
+      player.focus();
+      return;
+    }
+    const video = document.createElement('video');
+    video.controls = true;
+    video.playsInline = true;
+    video.poster = assets + 'trailer-vyska.webp';
+    video.setAttribute('aria-label', 'Among The City, trailer na výšku');
+    video.addEventListener('error', () => {
+      if (!video.isConnected) return;
+      stop();
+      error.textContent = 'Přehrávání se nezdařilo. Zkus to znovu nebo si stáhni MP4.';
+    });
+    video.src = localClip;
+    media.append(video);
+    video.focus();
+    video.play().catch(() => { /* The built-in play control remains available. */ });
+  });
+
+  // Native Escape and focus handling. Dragging out of the panel is not an outside click.
+  let outsidePointer = null;
+  function onBackdrop(event) {
+    if (event.target !== panel) return false;
+    // Touch input can capture the pointer, keeping its target even when it moves inside.
+    const r = panel.getBoundingClientRect();
+    return event.clientX < r.left || event.clientX >= r.right ||
+      event.clientY < r.top || event.clientY >= r.bottom;
+  }
+  panel.addEventListener('pointerdown', e => {
+    outsidePointer = e.isPrimary && e.button === 0 && onBackdrop(e) ? e.pointerId : null;
+  });
+  panel.addEventListener('pointercancel', () => { outsidePointer = null; });
+  panel.addEventListener('pointerup', e => {
+    const outside = e.pointerId === outsidePointer && onBackdrop(e);
+    outsidePointer = null;
+    if (outside) panel.close();
+  });
+  panel.querySelector('.trailer-close').addEventListener('click', () => panel.close());
+  panel.addEventListener('close', () => {
+    if (panel.open) return;
+    outsidePointer = null;
+    stop();
+    if (location.hash === '#trailery') history.replaceState(history.state, '', location.pathname + location.search);
+  });
+}
+setupTrailers();

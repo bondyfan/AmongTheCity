@@ -164,6 +164,29 @@ try {
   console.log(`Verified ${gallery.size} scenes and ${portraits.size} alternate portrait captures.`);
   assert.deepEqual(requests.filter(path => /^\/(?:js\/(?!landing\.js)|account\/|data\/|assets\/(?!landing\/)|viewport\.js|health)/.test(path)), []);
   console.log('Gallery: 20 choices, six viewport sizes, no game requests', JSON.stringify(errors));
+  assert(!requests.some(path => path.includes('/trailer-') || path.endsWith('.mp4') || path.startsWith('/embed/')));
+  const trailers = page.locator('#trailery');
+  for (const [width, height, cut] of [[1280,720,'wide'], [390,844,'tall']]) {
+    await page.setViewportSize({ width, height });
+    await scene('start');
+    await page.locator('footer .trailer-link').click();
+    assert.equal(await trailers.getAttribute('data-cut'), cut);
+    await trailers.locator('button[aria-pressed=false]').click();
+    assert.notEqual(await trailers.getAttribute('data-cut'), cut);
+    assert.equal(await trailers.locator('iframe, video').count(), 0);
+    const box = await trailers.boundingBox();
+    assert.ok(box.x >= 0 && box.y >= 0 && box.width <= width && box.height <= height);
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.down();
+    await page.mouse.move(2, 2);
+    await page.mouse.up();
+    assert.ok(await trailers.isVisible());
+    if (cut === 'wide') await page.keyboard.press('Escape');
+    else await page.mouse.click(2, 2);
+    await trailers.waitFor({ state: 'hidden' });
+    assert.ok(await page.locator('footer .trailer-link:focus').count());
+  }
+  assert(!requests.some(path => path.endsWith('.mp4') || path.startsWith('/embed/')));
   await page.setViewportSize({width:1280,height:720});
   for (const cta of ['header .play', '#start .play']) {
     await page.goto(base);
