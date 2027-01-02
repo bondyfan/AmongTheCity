@@ -9,6 +9,45 @@ if (!process.env.ATC_HEAVY_SLOT) throw Error('Run using atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const cacheDir = await mkdtemp(join(tmpdir(), 'atc-landing-'));
 const out = process.env.CAPTURE_DIR;
+
+async function checkTouchScroll(page, base) {
+  await page.goto(base);
+  await page.locator('#uvod button').first().waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
+  });
+  const position = () => page.evaluate(() => scrollY);
+  async function drag(dx, dy) {
+    const { width, height } = page.viewportSize();
+    const x = Math.round(width * .65), y = Math.round(height * .53);
+    await touch('touchStart', x, y);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', x + dx * i / 8, y + dy * i / 8);
+    // Pause before lifting so the test measures snapping without inertial scrolling.
+    await page.waitForTimeout(140);
+    const held = await position();
+    await touch('touchEnd');
+    await page.waitForTimeout(500);
+    const end = await position();
+    assert.ok(Math.abs(end - held) < 3, `Scrolled back from ${held} to ${end} after release`);
+    return end;
+  }
+  const first = await drag(0, -112);
+  assert.ok(first > 60 && first < 135);
+  assert.ok(await drag(8, -112) > first + 60);
+  const back = await drag(0, 112);
+  assert.ok(Math.abs(back - first) < 15);
+  assert.equal(await page.locator('#uvod button').first().getAttribute('aria-pressed'), 'true');
+  assert.equal(await drag(-152, 0), back);
+  await page.locator('#uvod button:nth-child(2)[aria-pressed=true]').waitFor();
+  await page.locator('.hero .explore').tap();
+  await page.waitForFunction(() => Math.abs(document.querySelector('#svet').getBoundingClientRect().top) < 2);
+  const world = await position();
+  assert.ok(await drag(0, -104) > world + 50);
+  console.log('Mobile: short drags hold their position, reverse scrolling, swipe and chapter link passed.');
+}
+
 let server, browser, page;
 try {
   if (out) await mkdir(out, { recursive: true });
@@ -144,6 +183,9 @@ try {
   assert.equal(page.url(), base + 'hra?region=cz#vyzva/9b1d2451-c39d-47e7-9e03-3d8434975572');
   assert.deepEqual(errors, []);
   console.log('Both CTAs and legacy race link passed.');
+  await page.close();
+  page = await browser.newPage({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  await checkTouchScroll(page, base);
 } finally {
   await page?.close().catch(() => {});
   await browser?.close();

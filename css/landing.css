@@ -20,7 +20,6 @@
   background: #101117;
   color: #fffbf6;
   font: 550 16px/1.5 Montserrat, system-ui, sans-serif;
-  scroll-snap-type: y proximity;
 }
 * { box-sizing: border-box }
 body, h1, h2, p { margin: 0 }
@@ -96,8 +95,8 @@ nav a[aria-current]::after, nav a:hover::after { transform: scaleX(1) }
   position: relative;
   isolation: isolate;
   min-height: 100vh;
-  min-height: 100dvh;
-  scroll-snap-align: start;
+  /* Keep section boundaries still when the mobile browser toolbar retracts. */
+  min-height: 100svh;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -245,6 +244,8 @@ footer svg { transform: rotate(180deg); width: 1.6em; height: 1.6em }
   html { scroll-behavior: smooth }
   .explore svg { animation: nudge 2s ease-in-out infinite }
   @keyframes nudge { 50% { transform: translateY(4px) } }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
   @supports (animation-timeline: view()) {
     .scene:not(.hero) .copy { animation: lift linear both; animation-timeline: view(); animation-range: entry 0% entry 75% }
     @keyframes lift { from { opacity: 0; translate: 0 32px } }
@@ -252,7 +253,6 @@ footer svg { transform: rotate(180deg); width: 1.6em; height: 1.6em }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important }
-  html { scroll-snap-type: none }
 }
 @media (max-width: 900px) {
   nav { gap: 18px }
